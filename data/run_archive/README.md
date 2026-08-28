@@ -18,6 +18,7 @@ would destroy the baseline for the one instrument we trust. Archived here 2026-0
 | `corvid_rebrand_control` | — | 4.03 | 26 | 2270 | 40.7% | **first Qwen3.8 offline run.** Corvid rebrand control, no behaviour change. 16/25 non-zero, cap efficiency 81.8%. 32 analyzer read-timeouts burned ~14.5% of total game time; `tr87` spent its full 7920 s and 136 k tokens for 0 actions |
 | `corvid_bundle_v1` | — | 1.84 | 13 | 1107 | — | **REGRESSION — do not ship.** L1 timeout cut + L2 thinking cap + L3/L4 prompt. `LOCAL_ANALYZER_MAX_OUTPUT=2500` halved play; see "The thinking cap backfires" below |
 | `l5l6_run` | — | 2.80 | 18 | 2095 | 45.4% | **REGRESSION — confounded.** L1 timeout cut + L3/L4 prompt + L5 durable memory + L6 supervisor, L2 reverted to server default. 264 analyzer timeouts burned 40% of all game time; see "The timeout cut backfires too" below. Says nothing about L5/L6 |
+| `noveltygate_probe_v11` | — | 0.37 | 3 | 194 | 27.3% | **NOT AN ARM DRAW — quota-capped validation only.** Kernel v11, `novelty-gate` active, run capped to 1500 s so a Save & Run could finish inside the 1 h weekly quota. Per-game budget 7920 s → 529 s, so games got 7.8 actions each. The gate **fired 0 times and could not have**; see "A capped run cannot test an arm" below. Its one real measurement is prefix cache at 65–75% |
 
 **No artifacts exist for the 1.28 or 1.48 submissions.** The 1.48 came from the fork kernel, whose
 last session was the scored rerun itself — `kaggle kernels output` returns 404 for it. Old kernel
@@ -162,6 +163,50 @@ On `corvid_rebrand_control` they report **40.7%** and **5.8%** for the same run.
 the trustworthy one — it is the metric with the r = −0.797 correlation, and the regex has to
 distinguish real events from the system prompt, which embeds the same key in every event. Gate on
 `dead_action_rate.py`; treat `score_run.py`'s dead-action line as indicative only.
+
+## A capped run cannot test an arm — `noveltygate_probe_v11`
+
+`kaggle kernels push` always starts a Save & Run, and Kaggle wants that run to complete before
+the version can be submitted. The full schedule needs ~2.5 h against a 1 h weekly GPU quota, so
+the notebook's wall-clock guard now caps **interactive runs only**
+(`CORVID_INTERACTIVE_BUDGET_S`, default 1500 s). `TRUE_SUBMISSION` keeps `target.max_runtime_s`
+untouched, and `_local_validate.py` asserts that the cap cannot reach a scored rerun.
+
+It worked — the run completed, 25/25 games played, no functional errors (the 48 "analyzer request
+failed" lines all fall in a 51 s window at the 529 s deadline, with the read timeout dynamically
+shortened to 69.7 s: in-flight requests cut at the wall, not faults). But:
+
+| | `corvid_rebrand_control` | `noveltygate_probe_v11` |
+|---|---|---|
+| actions | 2270 | 194 |
+| actions / game | 90.8 | **7.8** |
+| longest dead run | **126** | **5** |
+| halts at patience 8 | 43 | **0** |
+
+`novelty-gate` needs 9 consecutive dead actions. The longest streak the run produced was 5, so
+the gate was **arithmetically incapable of firing** — confirmed twice, by 0 occurrences of
+`revisited_state` in the log and by replaying the run's own frames through
+`tools/calibrate_prediction_gate.py`.
+
+**Two numbers look much better and both are artifacts. Do not bank either.**
+
+*Dead-action rate 40.7% → 27.3%.* The gate never fired, so it cannot be the cause. The
+composition gives it away: 86.8% of this run's dead actions "changed nothing" versus the
+control's 41.7%. Short games are dominated by early ineffective actions; long games accumulate
+*revisits*. A different regime, not an improvement.
+
+*Prefix cache 36.1% → 65-75%,* sustained through the busy phase at 25 concurrent requests, not
+just the tail. Also an artifact — histories never grew long enough to trigger trimming.
+
+That second one is still the run's one durable finding, because it **measures** what the tree had
+only inferred: with no trimming the cache sits near 71%, so the control's 36.1% is the measured
+price of `_drop_oldest_history_block` evicting from the front. GPU KV usage climbing 10% → 29%
+across the run is the histories growing. Note this does *not* license raising the context window
+to avoid trimming — `ctxwindow_v1` did exactly that and lost 42% of its actions.
+
+**The general lesson:** a run shortened to fit a quota validates the pipeline and nothing else.
+Before reading any arm off a capped run, check that the run was long enough for the arm's
+trigger condition to occur at all.
 
 ## Interpreting them
 
