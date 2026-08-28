@@ -83,8 +83,17 @@ def check_schedule(joined: str) -> list[tuple[str, bool, str]]:
     # budget is capped separately -- a run killed part-way leaves no completed version to
     # submit. The scored rerun must still see the full 32400 s, and the assertion that it
     # does is the one that protects the score.
+    # Read the cap out of the built notebook rather than restating it, so the assertion cannot
+    # drift from the value that ships. 0 means "no cap": the interactive run then gets the deploy
+    # target's own 7920 s per game and is directly comparable to corvid_rebrand_control.
+    cap_match = re.search(r'INTERACTIVE_BUDGET_S = float\(os\.environ\.get\(\s*'
+                          r'"CORVID_INTERACTIVE_BUDGET_S",\s*([0-9.]+)\)\)', source)
+    cap = float(cap_match.group(1)) if cap_match else -1.0
+    interactive_label = (f"interactive queue capped to {cap:.0f}s to fit the GPU quota"
+                         if cap > 0 else
+                         "interactive queue UNCAPPED: full budget, comparable to the control")
     for label, true_submission, games, waves, clamped in [
-        ("interactive queue is capped to fit the GPU quota", False, 25, 1, True),
+        (interactive_label, False, 25, 1, cap > 0),
         ("scored 25-game rerun keeps the full budget", True, 25, 1, False),
         ("110-game rerun queue is clamped to fit 4 waves", True, 110, 4, True),
     ]:

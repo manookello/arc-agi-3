@@ -34,6 +34,17 @@ from rebrand_corvid import ACTIVE_ARMS, rebrand_text  # noqa: E402  (needs the p
 # every other lever, so the experiment is defined in one place.
 _ENABLE_THINKING = "false" if "no-thinking" in ACTIVE_ARMS else "true"
 
+# Seconds an interactive Save & Run may spend, or 0 for "no cap, use the deploy target's own
+# budget". A cap exists because an interactive run spends the weekly GPU quota and a run killed
+# part-way leaves no completed version to submit -- but a capped run is ALSO not comparable to
+# `corvid_rebrand_control`, because per-game budget drives actions per game and actions per game
+# drives everything else. `noveltygate_probe_v11` ran at 1500 and produced 7.8 actions/game
+# against the control's 90.8, which was enough to validate the pipeline and nothing else.
+#
+# 0 = the full 7920 s per game, ~2.6 h of quota, and the only setting whose RHAE and dead-action
+# rate can be read against the control's 4.03 and 40.7%.
+INTERACTIVE_BUDGET_DEFAULT = 0
+
 SOURCE_NB = REPO_ROOT / "kaggle_submission_llm_stock" / "_upstream" / "duck-qwen3-8-27b-fp8.ipynb"
 OUT = HERE / "corvid-arc3-solver.ipynb"
 METADATA = HERE / "kernel-metadata.json"
@@ -224,7 +235,8 @@ PATCHES: list[tuple[str, str, str]] = [
         "# Cap the budget for interactive runs only, so Save & Run finishes and the version is\n"
         "# submittable. A real rerun (TRUE_SUBMISSION) keeps target.max_runtime_s untouched and\n"
         "# is what actually gets scored, so this cannot affect the score.\n"
-        "INTERACTIVE_BUDGET_S = float(os.environ.get(\"CORVID_INTERACTIVE_BUDGET_S\", 1500))\n"
+        f"INTERACTIVE_BUDGET_S = float(os.environ.get(\"CORVID_INTERACTIVE_BUDGET_S\", "
+        f"{INTERACTIVE_BUDGET_DEFAULT}))\n"
         "soft_end = None\n"
         "budget = float(getattr(target, \"max_runtime_s\", 0.0) or 0.0)\n"
         "if not TRUE_SUBMISSION and INTERACTIVE_BUDGET_S > 0:\n"
