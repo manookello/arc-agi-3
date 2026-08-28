@@ -1,0 +1,175 @@
+# Run archive — offline Kaggle runs, paired with their leaderboard score
+
+Every historical run artifact previously lived only in per-session Claude scratchpads under
+`%TEMP%`, which are cleaned without warning. `tools/dead_action_rate.py` — the only offline metric
+that has ever correlated with the leaderboard — needs `intermediate_states.pkl`, so losing these
+would destroy the baseline for the one instrument we trust. Archived here 2026-08-06.
+
+| dir | LB | offline mean | levels | actions | dead-action rate | notes |
+|---|---|---|---|---|---|---|
+| `v5log_LB1.15` | 1.15 | 1.10 | 15 | 2520 | 47.4% | `evaluation.json` only — no actions data, no pkl |
+| `v8out_LB1.03` | 1.03 | 3.05 | 19 | 3933 | 49.2% | 8 h/game shape, not comparable to the 2.2 h runs |
+| `v15_LB1.15` | 1.15 | 1.09 | 15 | 2895 | 45.7% | window 24576, KV fp8, frontier ON |
+| `v18_LB1.05` | 1.05 | 1.73 | 16 | 1999 | 46.3% | window 32768, KV auto, frontier OFF, anchor fix |
+| `imgfix_unsubmitted` | — | 1.03 | 12 | 1604 | 42.0% | image fixes; prefix cache collapsed 63%→35% |
+| `hud-run-output_LB1.05` | 1.05 | 0.96 | 10 | — | 54.6% | `evaluation.json` only |
+| `hud-run-v2_LB0.83` | 0.83 | 2.46 | 16 | — | 57.2% | ACTION7 regression; `evaluation.json` only |
+| `klog_LB1.05` | 1.05 | 1.98 | 18 | — | 52.0% | `evaluation.json` only |
+| `corvid_rebrand_control` | — | 4.03 | 26 | 2270 | 40.7% | **first Qwen3.8 offline run.** Corvid rebrand control, no behaviour change. 16/25 non-zero, cap efficiency 81.8%. 32 analyzer read-timeouts burned ~14.5% of total game time; `tr87` spent its full 7920 s and 136 k tokens for 0 actions |
+| `corvid_bundle_v1` | — | 1.84 | 13 | 1107 | — | **REGRESSION — do not ship.** L1 timeout cut + L2 thinking cap + L3/L4 prompt. `LOCAL_ANALYZER_MAX_OUTPUT=2500` halved play; see "The thinking cap backfires" below |
+| `l5l6_run` | — | 2.80 | 18 | 2095 | 45.4% | **REGRESSION — confounded.** L1 timeout cut + L3/L4 prompt + L5 durable memory + L6 supervisor, L2 reverted to server default. 264 analyzer timeouts burned 40% of all game time; see "The timeout cut backfires too" below. Says nothing about L5/L6 |
+
+**No artifacts exist for the 1.28 or 1.48 submissions.** The 1.48 came from the fork kernel, whose
+last session was the scored rerun itself — `kaggle kernels output` returns 404 for it. Old kernel
+versions are unrecoverable via the API (`kernels pull <k>/<version>` 403s even on public kernels;
+`kernels output` silently ignores the version and returns the latest run). Its only offline
+validation was a 6-game probe that scored 0.00 on every game.
+
+## Reading these
+
+```
+python tools/run_report.py     data/run_archive/v18_LB1.05  data/run_archive/v15_LB1.15
+python tools/dead_action_rate.py data/run_archive/v15_LB1.15 data/run_archive/v18_LB1.05
+python tools/paired_compare.py   data/run_archive/v15_LB1.15 data/run_archive/v18_LB1.05
+python tools/vllm_throughput.py  data/run_archive/v18_LB1.05 data/run_archive/imgfix_unsubmitted
+```
+
+## Noise calibration — read this before believing any single result
+
+**The leaderboard.** `arc-agi-3-duck-solver-stock` was submitted unchanged on 2026-08-19 and again on
+2026-08-20. Same notebook, same dataset, same model. It scored **2.16** and then **1.57**. So at least
+**±0.6 of LB movement is not attributable to code**, and a single submission is close to
+uninformative. The honest expectation for any one submission of the 2.18-era config is nearer **1.95**
+(the mean of 2.18, 2.16, 1.57) than 2.18.
+
+**Offline.** The stock 2026-08-19 run and `corvid_rebrand_control` are the same configuration up to a
+rename. `tools/paired_compare.py` over the 25 shared games:
+
+| metric | delta | 90% CI | P(better) |
+|---|---|---|---|
+| `levels_completed` | **+0.000** | [−0.36, +0.32] | 0.47 |
+| `final_score` | **−0.666** | [−3.47, +1.88] | 0.35 |
+
+Both runs completed 26 levels; 13 of 25 games tied exactly. This is the project's first null
+calibration, and it is the reference point for "what does no change look like". Note that even
+`turn_economics` metrics move on a null pair (actions/game 77 → 91, p99 turn tokens 31.6k → 39.9k), so
+treat single-run deltas there as directional only.
+
+## The thinking cap backfires — `LOCAL_ANALYZER_MAX_OUTPUT` is coupled to the context budget
+
+Setting `LOCAL_ANALYZER_MAX_OUTPUT=2500` to buy more turns per game did the exact opposite: turns/game
+fell 22.1 → 9.4 and levels 26 → 13. The cap itself worked (p99 turn tokens 39,930 → 21,360, and
+actions/turn actually rose 4.10 → 4.71 from the batching prompt). What killed it was a second-order
+effect, measured end to end:
+
+| link | control | bundle |
+|---|---|---|
+| `max_output_tokens` | server default | 2500 |
+| `reply_reserve_tokens` (`tool_agent.py:937` — `self._max_output_tokens or 512`) | 512 | 2500 |
+| `context_budget_tokens` (`tool_agent.py:945-948`) | 31,744 | 29,756 |
+| prefix cache hit rate | 36.1% | 21.7% |
+| prefill tokens | 18.3M | 24.5M (+34%) |
+| generated tokens | 3.46M | 3.13M (−9%) |
+
+A 6.3% smaller context budget forces history trimming more often; every trim changes the prompt
+prefix and invalidates the cache; the GPU then burns its time re-prefilling instead of generating. The
+GPU was saturated in both runs (~24.7 running requests, 0% idle, all 25 games using their full 7920 s)
+— this was never idleness, it was misspent compute. Note the same failure mode is recorded above for
+`imgfix_unsubmitted` ("prefix cache collapsed 63%→35%").
+
+**Before touching any analyzer knob, check what else it feeds.** And treat `Prefix cache hit rate` in
+`vllm-openai-server.log` as a first-class gate: it moves before, and more legibly than, the score.
+
+## The timeout cut backfires too — `analyzer_timeout` 900 → 300 costs more than it saves
+
+Same shape as the thinking cap: a lever aimed at reclaiming wasted time made the waste worse. The
+rationale was sound on its face — the control logged 32 read-timeouts at 900 s each, 14.5% of all
+game time producing nothing. Cutting to 300 s makes each one cheaper. It also converts every
+slow-but-successful request into a failure:
+
+| | `corvid_rebrand_control` | `l5l6_run` |
+|---|---|---|
+| `analyzer_timeout` (from `solver.pkl`) | 900.0 | 300.0 |
+| analyzer timeouts | 32 | **264** |
+| total game-seconds | 198,136 | 198,144 |
+| seconds lost to timeouts | 28,800 (14.5%) | **79,200 (40.0%)** |
+| acting turns/game | 22.1 | 15.8 |
+| prefix cache hit | 36.1% | 25.5% |
+| levels | 26 | 18 |
+
+Both runs had an identical budget, so this is purely how it was spent. The turn deficit (553 → 396)
+is fully explained by the extra dead time, and the level deficit follows the turns. The cache drop
+is downstream too: `tool_agent.analyze` sets `preserve_history = False` in its `RequestException`
+handler, so every timeout rolls back the turn's history and forces a re-prefill.
+
+**A timeout is not a budget knob.** It is the point at which you give up on work already paid for.
+Lowering it only helps if the requests it kills were never going to return — and at 900 s most of
+them were.
+
+## The run is token-bound, so redistributing the budget cannot help — `batching_v1`
+
+`batching_v1` (2026-08-25) enabled `ACTIVE_ARMS = {"batching"}` alone against
+`corvid_rebrand_control`. The mechanism moved exactly as designed and the outcome did not:
+
+| | control | batching_v1 |
+|---|---|---|
+| mean batch% | 65.6 | **75.5** |
+| actions / acting turn | 4.10 | **4.45** |
+| acting turns | 553 | **478** |
+| actions | 2270 | **2126** |
+| generated tokens | 2,841,553 | 2,750,800 |
+| levels | 26 | 22 |
+| mean score | 4.03 | 4.02 |
+| dead-action rate | 40.7% | **42.0%** |
+
+`score_run.py` failed 4/4 gates, `dead_action_rate.py` FAIL, `paired_compare.py` NOT PROVEN
+(levels P=0.73, final_score P=0.51).
+
+The reason it could not have worked is in `vllm-openai-server.log`, and it is the same in both
+runs: **25 concurrent requests, 0 waiting, ~450 tok/s, KV cache 44%, 0 idle samples out of
+~795.** The GPU is saturated for the whole 132 minutes. The clock does not buy turns, it buys a
+fixed **~2.8M generated tokens**, so `actions = 2.8M / tokens-per-action` — and batching never
+touched tokens-per-action (1252 → 1294). It bought +8.5% actions per turn and paid −13.6% turns
+for it, because planning a longer sequence costs more thinking per turn.
+
+**Check whether a lever adds to the token budget or only moves it around.** Only two things
+raise actions: lowering tokens-per-action, or raising throughput (prefix cache is 36%, so 64%
+of every prompt is re-prefilled and prefill competes with generation for the same GPU).
+
+Two findings worth keeping out of the wreckage. `tr87` went **0 → 93 actions**: it had been
+burning its entire clock on `analysis_step: 1`, yielding at 60 s without ever emitting an
+action, and the "commit a sequence" framing broke the loop. And `tu93` committed a **single
+blind 51-action batch** (98% batch, 1 acting turn) and went 12.10 → 0.00 — the prompt's claim
+that "a long batch is not a gamble" is false when the world model is wrong, so any future
+batching language needs a confidence gate.
+
+## Confounded arms are worse than no arm
+
+`l5l6_run` was pushed believing it differed from `corvid_rebrand_control` only by L5/L6. It differed
+by L1 + L3/L4 + `time-budget-line` as well, because those already sat in `rebrand_corvid.py`'s
+`PATCHES` and in `build_notebook.py`'s, and only L2 had been neutralised. The run cost a GPU day and
+cannot attribute its own result.
+
+**Before pushing an arm, diff the levers, not the intent.** `solver.pkl` and `corvid_setup_env.json`
+are in every run output and carry the effective config — compare them against the baseline you plan
+to score against, rather than trusting that the tree only contains what you just added.
+
+## The two dead-action instruments disagree
+
+`tools/dead_action_rate.py` reads `intermediate_states.pkl` and compares real frames;
+`tools/score_run.py` regexes `"board_changed"` out of the transcripts and dedupes by `action_num`.
+On `corvid_rebrand_control` they report **40.7%** and **5.8%** for the same run. The pkl-based one is
+the trustworthy one — it is the metric with the r = −0.797 correlation, and the regex has to
+distinguish real events from the system prompt, which embeds the same key in every event. Gate on
+`dead_action_rate.py`; treat `score_run.py`'s dead-action line as indicative only.
+
+## Interpreting them
+
+Do **not** gate on offline mean: across these runs it is *anti*-correlated with the LB
+(r = −0.617), because `ft09` alone carries 74–91% of its variance. Gate on pooled dead-action rate
+(r = −0.797, permutation p = 0.019), and report the trimmed mean — dropping
+`ft09 vc33 ar25 re86` cuts run-to-run sd from 0.773 to 0.216.
+
+Also remember these are all the **public 25** games, which are not the eval set: the scored rerun
+plays 110 unseen private games, and the public 25 are saturated (all 25 beatable by
+non-intelligent strategies; 18 win via an `ACTION6(0,0)` engine bypass).

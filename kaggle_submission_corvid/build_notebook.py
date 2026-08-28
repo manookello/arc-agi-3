@@ -1,0 +1,360 @@
+"""Build `corvid-arc3-solver.ipynb` from the upstream 2.18 notebook.
+
+Chain of custody, deliberately in this order so each step is separately reviewable:
+
+    _upstream/duck-qwen3-8-27b-fp8.ipynb   (keithtyser's notebook, exactly as pulled)
+      -> rebrand_text()                     (same rules as the source tree; one implementation)
+      -> our dataset slug
+      -> PATCHES                            (the behavioural changes, one named patch each)
+      -> corvid-arc3-solver.ipynb
+
+The notebook carries its OWN `DATASET_SOURCES` list, independent of kernel-metadata.json. When those
+two disagreed once before, Kaggle mounted one dataset while the notebook declared another and the run
+died in setup, so both are rewritten here and then asserted to agree.
+
+Run: python kaggle_submission_corvid/build_notebook.py
+"""
+from __future__ import annotations
+
+import ast
+import json
+import re
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO_ROOT = HERE.parent
+sys.path.insert(0, str(REPO_ROOT / "tools"))
+
+from rebrand_corvid import rebrand_text  # noqa: E402  (needs the path insert above)
+
+SOURCE_NB = REPO_ROOT / "kaggle_submission_llm_stock" / "_upstream" / "duck-qwen3-8-27b-fp8.ipynb"
+OUT = HERE / "corvid-arc3-solver.ipynb"
+METADATA = HERE / "kernel-metadata.json"
+
+THEIR_DATASET = "keithtyser/taaf-duck-qwen38-serving-v1"
+OUR_DATASET = "amosokello451/corvid-source"
+# rebrand_text() leaves foreign owner/slug refs alone, so THEIR_DATASET survives it intact and this
+# single swap is the only place our own slug enters the notebook.
+
+HEADER = """# Corvid — ARC-AGI-3 solver
+
+An LLM agent that plays the ARC-AGI-3 competition arcade. A Qwen3.8-27B-FP8 policy is served locally
+by vLLM on a single RTX Pro 6000; the agent sees each frame as both an ascii grid and an upscaled
+image, reasons in a Python sandbox, and emits environment actions through a tool call.
+
+This notebook is infrastructure only. It installs the ARC runtime from the competition wheelhouse,
+mounts the Corvid source bundle, runs the solver's setup commands (serving wheels, vLLM startup),
+loads the pickled benchmark, plays the games, and writes results to `/kaggle/working`. The solver
+itself lives in the attached `corvid-source` dataset.
+
+Diagnostics are minimised during a real competition rerun (`KAGGLE_IS_COMPETITION_RERUN`) and kept
+full otherwise, where the notebook plays the competition's bundled environment files offline instead
+of the live gateway.
+
+**Note**: if you copy this notebook you must select the RTX Pro 6000 GPU manually.
+
+*Provenance: the solver derives from the ARC-AGI-3 harness published by the Tufa Labs team
+(Harold Bessis, Jeroen Cottaar, Isaiah Pressman, Andries Smit, Michal Tesnar, Stefano Viel), shared
+publicly on the competition forum. The scheduling, budgeting and action-filtering changes on top of
+it are ours.*
+"""
+
+# Each patch is (name, anchor, replacement). The anchor must appear exactly once across all code
+# cells; a patch that matches zero or several places is a build failure rather than a silent no-op.
+PATCHES: list[tuple[str, str, str]] = [
+    (
+        "pickle-alias",
+        "# Restore the deployment target and record the real submission state on it.\n",
+        # The bundle's own modules are `corvid.*` now, but `deploy_target.pkl` and
+        # `benchmark_initial.pkl` were pickled against `taaf.*` and name those modules internally.
+        # Alias them before either load, or cell 10 dies before a single action is played.
+        "# The pickles below were written against the upstream `taaf` package; the bundle now ships\n"
+        "# the same modules as `corvid`. Alias them so pickle can resolve the recorded module paths.\n"
+        "import corvid\n"
+        "import corvid.benchmark\n"
+        "import corvid.deploy_kaggle\n"
+        "import corvid.game\n"
+        "import corvid.game_api\n"
+        "import corvid.solver\n"
+        "\n"
+        "for _module_name, _module in list(sys.modules.items()):\n"
+        "    if _module_name == \"corvid\" or _module_name.startswith(\"corvid.\"):\n"
+        "        sys.modules[\"taaf\" + _module_name[len(\"corvid\"):]] = _module\n"
+        "\n"
+        "# Restore the deployment target and record the real submission state on it.\n",
+    ),
+    (
+        "thinking-cap",
+        "# Honour any PYTHONPATH a setup command exported.\n"
+        "for entry in reversed([e for e in os.environ.get(\"PYTHONPATH\", \"\").split(os.pathsep) if e]):\n"
+        "    if entry not in sys.path:\n"
+        "        sys.path.insert(0, entry)",
+        # Placement is load-bearing and the failure is silent. tool_agent.py:137 reads this at MODULE
+        # level, and the next cell's unpickle imports inference.framework.solver, which imports
+        # tool_agent at solver.py:37. Set it earlier and the setup loop above overwrites it from
+        # setup_commands.json; set it later and the module has already been imported with 0.
+        #
+        # Held at 0 (server default) on purpose, which is what `corvid_rebrand_control` ran.
+        #
+        # The tempting value is 2500: the median acting turn generates ~3k tokens but p99 is 32-40k
+        # and the worst single turn hit 71,316 -- about 91 minutes of a 132-minute game, on one turn.
+        # That was tried, and it backfired. tool_agent.py:955 does
+        # `reply_reserve_tokens = max_output_tokens or 512`, so capping output also shrinks
+        # context_budget_tokens 31,744 -> 29,756, which forces history trimming, which changes the
+        # prompt prefix, which collapses the vLLM prefix cache 36.1% -> 21.7%. Measured end to end in
+        # data/run_archive/README.md ("The thinking cap backfires"): turns/game 22.1 -> 9.4 and levels
+        # 26 -> 13. The GPU was saturated in both runs; it was misspent compute, not idleness.
+        #
+        # Capping output is still worth doing -- but only after decoupling reply_reserve from it, and
+        # as its own gated experiment. Setting it here confounds anything else the run is measuring.
+        #
+        # The placement below stays load-bearing even at 0: it documents the ordering the validator
+        # asserts, so a future value change lands somewhere that actually takes effect.
+        "# Honour any PYTHONPATH a setup command exported.\n"
+        "for entry in reversed([e for e in os.environ.get(\"PYTHONPATH\", \"\").split(os.pathsep) if e]):\n"
+        "    if entry not in sys.path:\n"
+        "        sys.path.insert(0, entry)\n"
+        "\n"
+        "# Thinking budget per completion. 0 = server default, matching the corvid_rebrand_control\n"
+        "# baseline. Do NOT raise this without also decoupling reply_reserve_tokens from it in\n"
+        "# tool_agent.py: the two are wired together, and capping output silently shrinks the context\n"
+        "# budget and collapses the prefix cache. See data/run_archive/README.md.\n"
+        "#\n"
+        "# MUST be set here: after the setup loop (which exports LOCAL_ANALYZER_MAX_OUTPUT=0) and\n"
+        "# before the next cell unpickles, because that unpickle imports\n"
+        "# inference.framework.solver -> inference.agent.tool_agent, which reads this at module level\n"
+        "# and never re-reads it.\n"
+        "os.environ[\"LOCAL_ANALYZER_MAX_OUTPUT\"] = \"0\"\n"
+        "# Arm `context-window`. The analyzer limits itself to 32,768 tokens while the\n"
+        "# server runs --max-model-len 262144, so it uses an eighth of what it could.\n"
+        "# Measured consequence: context_budget_tokens is 31,744, which holds a median\n"
+        "# of 18 history messages -- about six turns -- while the code asks for thirty\n"
+        "# (_PERSISTENT_HISTORY_ASSISTANT_TURNS). The budget is therefore exceeded on\n"
+        "# essentially every turn, and _drop_oldest_history_block evicts from the FRONT,\n"
+        "# which shifts every token after it and invalidates the vLLM prefix cache. That\n"
+        "# is why the hit rate sits at 36.1% across every run: only the system prompt\n"
+        "# still hits. 64% of every prompt is re-prefilled, and prefill competes with\n"
+        "# generation for the same saturated GPU.\n"
+        "#\n"
+        "# Tripling the window holds ~18 turns instead of ~6, so eviction becomes\n"
+        "# occasional rather than constant. Bigger prompts to make the run faster:\n"
+        "# cached prefill is nearly free, and today we pay full prefill every turn\n"
+        "# precisely because we invalidate the cache every turn. KV cache usage was\n"
+        "# only 44%, so there is headroom. 98,304 + an unbounded reply still sits far\n"
+        "# inside the server's 262,144.\n"
+        "#\n"
+        "# Note this is the OPPOSITE direction to the change the archive records as\n"
+        "# catastrophic: shrinking the effective budget collapsed the cache 36.1% ->\n"
+        "# 21.7% and halved turns/game. Read `Prefix cache hit rate` in\n"
+        "# vllm-openai-server.log first -- it moves before, and more legibly than, the score.\n"
+        "# Arm `no-thinking`. Thinking is the dominant token sink: the median acting turn\n"
+        "# generates 3,092 tokens, p99 is 39,930 and the worst single turn hit 71,316 --\n"
+        "# about 91 minutes of a 132-minute game, on one turn. The run is token-bound at\n"
+        "# ~2.8M generated tokens, so actions = 2.8M / tokens-per-action, and every arm so\n"
+        "# far has only moved tokens around rather than reducing the divisor: batching\n"
+        "# between turns (-6% actions), output-cap between calls (0%), context-window\n"
+        "# trading memory for context (-42%). Removing the reasoning trace reduces it.\n"
+        "#\n"
+        "# Distinct from output-cap, which failed: that capped a single completion and the\n"
+        "# model answered by taking more calls per action (2.10 -> 2.24). This removes the\n"
+        "# trace itself rather than truncating it.\n"
+        "#\n"
+        "# Evidence it is affordable: arXiv 2607.06764 reached 67.25% pass@2 at $0.62/task\n"
+        "# with an open-weight model in NON-THINKING mode, beating heavy test-time compute,\n"
+        "# and concluded the pipeline is generation-bound rather than selection-bound.\n"
+        "#\n"
+        "# Same load-bearing placement as max_output: tool_agent.py:144 reads this at MODULE\n"
+        "# level, and the next cell's unpickle imports tool_agent. Set it earlier and the\n"
+        "# setup loop overwrites it from setup_commands.json; set it later and the module\n"
+        "# has already been imported with the old value. Either way the run looks entirely\n"
+        "# normal and the arm silently does nothing.\n"
+        "os.environ[\"LOCAL_ANALYZER_ENABLE_THINKING\"] = \"false\"\n"
+        "print(f\"corvid: max_output -> {os.environ['LOCAL_ANALYZER_MAX_OUTPUT']} "
+        "(server default, matches control); \"\n"
+        "      f\"thinking -> {os.environ['LOCAL_ANALYZER_ENABLE_THINKING']} "
+        "(arm `no-thinking`, was true)\", flush=True)",
+    ),
+    (
+        "run-labels",
+        "# Make one-off changes to `bm`, `bm.games`, or `bm.solver` here before the run starts.\n"
+        "# Example:\n"
+        "# bm.label = f\"{bm.label}-debug\"",
+        # The labels are pickled string data, so the source rename cannot reach them.
+        "# One-off changes to `bm`, `bm.games`, or `bm.solver` go here, before the run starts.\n"
+        "# The labels below are pickled string data, so renaming the source cannot reach them.\n"
+        "bm.label = \"corvid\"\n"
+        "bm.solver.label = \"corvid\"\n"
+        "\n"
+        "# analyzer_timeout is deliberately left at the upstream 900s. Cutting it to 300s was tried in\n"
+        "# l5l6_run and backfired hard: timeouts went 32 -> 264 and time lost to them went 14.5% ->\n"
+        "# 40.0% of all game time, because the cut converts slow-but-successful requests into\n"
+        "# failures rather than killing hung ones. Acting turns/game fell 22.1 -> 15.8 and levels\n"
+        "# 26 -> 18. See data/run_archive/README.md, \"The timeout cut backfires too\".",
+    ),
+    (
+        "wall-clock-guard",
+        "# Outside a real submission, stop ~10 min before the wall-clock budget for a graceful exit.\n"
+        "soft_end = None\n"
+        "if not TRUE_SUBMISSION:\n"
+        "    budget = float(getattr(target, \"max_runtime_s\", 0.0) or 0.0)\n"
+        "    if budget > 0:\n"
+        "        soft_end = datetime.fromtimestamp(NOTEBOOK_START_EPOCH) + timedelta("
+        "seconds=budget - min(600.0, budget / 2))\n",
+        # Upstream leaves soft_end None in submission mode, so nothing enforces the wall. The
+        # per-game budget is a constant (7920 s) that upstream tuned to fill 4 waves of a 110-game
+        # queue exactly; if the rerun exposes a different game count, or setup runs long, the last
+        # wave overruns the notebook. Derive the budget from the queue we actually got instead.
+        "# Fit the schedule to the wall clock instead of trusting a constant. The queue runs\n"
+        "# len(bm.games) games through solver.concurrency slots, so it takes ceil(n / slots) waves\n"
+        "# and each wave costs one per-game budget. Sizing the budget as (remaining / waves) makes\n"
+        "# the final wave land exactly on soft_end, whatever game count the gateway exposes.\n"
+        "#\n"
+        "# The budget is only ever clamped downward: raising it is a real change to how long each\n"
+        "# game gets to play, which belongs in its own gated experiment, not in a safety guard.\n"
+        "SOFT_END_MARGIN_S = 600.0\n"
+        "soft_end = None\n"
+        "budget = float(getattr(target, \"max_runtime_s\", 0.0) or 0.0)\n"
+        "if budget > 0:\n"
+        "    margin = min(SOFT_END_MARGIN_S, budget / 2)\n"
+        "    soft_end = datetime.fromtimestamp(NOTEBOOK_START_EPOCH) + timedelta("
+        "seconds=budget - margin)\n"
+        "    slots = max(1, int(bm.solver.concurrency))\n"
+        "    waves = -(-len(bm.games) // slots)\n"
+        "    remaining = budget - (time.time() - NOTEBOOK_START_EPOCH) - margin\n"
+        "    previous = float(bm.solver.max_runtime_s_per_game or 0.0)\n"
+        "    fitted = remaining / waves\n"
+        "    if 0 < fitted < previous or previous <= 0:\n"
+        "        bm.solver.max_runtime_s_per_game = fitted\n"
+        "    print(\n"
+        "        f\"corvid: {len(bm.games)} games / {slots} slots = {waves} wave(s); \"\n"
+        "        f\"per-game budget {previous:.0f}s -> {bm.solver.max_runtime_s_per_game:.0f}s; \"\n"
+        "        f\"soft end {soft_end:%H:%M:%S} (margin {margin:.0f}s)\",\n"
+        "        flush=True,\n"
+        "    )\n",
+    ),
+]
+
+
+def cell_sources(nb: dict) -> list[str]:
+    return ["".join(c["source"]) if isinstance(c["source"], list) else c["source"] for c in nb["cells"]]
+
+
+def set_cell(cell: dict, text: str) -> None:
+    cell["source"] = text.splitlines(keepends=True) if isinstance(cell["source"], list) else text
+
+
+def apply_everywhere(nb: dict, transform, *, cell_type: str = "code") -> None:
+    for cell in nb["cells"]:
+        if cell.get("cell_type") == cell_type:
+            set_cell(cell, transform("".join(cell["source"]) if isinstance(cell["source"], list) else cell["source"]))
+
+
+def main() -> int:
+    if not SOURCE_NB.exists():
+        raise SystemExit(
+            f"missing {SOURCE_NB}.\nPull the 2.18 artifact first:\n"
+            f"  kaggle kernels pull amosokello451/duck-qwen3-8-27b-fp8 -p {SOURCE_NB.parent} -m"
+        )
+
+    metadata = json.loads(METADATA.read_text(encoding="utf-8"))
+    nb = json.loads(SOURCE_NB.read_text(encoding="utf-8"))
+
+    if not any(THEIR_DATASET in src for src in cell_sources(nb)):
+        raise SystemExit(f"expected {THEIR_DATASET!r} in the upstream notebook, found none")
+
+    apply_everywhere(nb, rebrand_text)
+    apply_everywhere(nb, lambda s: s.replace(THEIR_DATASET, OUR_DATASET))
+
+    apply_everywhere(nb, rebrand_text, cell_type="markdown")
+
+    # Last, so the rebrand rules cannot touch it: HEADER names the upstream authors and their lab by
+    # name on purpose, and running `Tufa -> Corvid` over that would credit their solver to us.
+    first_markdown = next(c for c in nb["cells"] if c.get("cell_type") == "markdown")
+    set_cell(first_markdown, HEADER)
+    first_markdown.pop("attachments", None)
+
+    for name, anchor, replacement in PATCHES:
+        hits = [c for c in nb["cells"] if c.get("cell_type") == "code" and anchor in "".join(c["source"])]
+        if len(hits) != 1:
+            raise SystemExit(f"patch {name!r}: anchor matched {len(hits)} cells, expected exactly 1")
+        cell = hits[0]
+        source = "".join(cell["source"]) if isinstance(cell["source"], list) else cell["source"]
+        set_cell(cell, source.replace(anchor, replacement))
+
+    body = "\n".join(cell_sources(nb))
+    code_only = "\n".join(
+        line
+        for cell in nb["cells"]
+        if cell.get("cell_type") == "code"
+        for line in ("".join(cell["source"]) if isinstance(cell["source"], list) else cell["source"]).splitlines()
+        if not line.lstrip().startswith("#")
+    )
+
+    if THEIR_DATASET in code_only:
+        raise SystemExit("upstream's dataset ref is still live in code after the swap")
+    for source in metadata["dataset_sources"]:
+        if source not in body:
+            raise SystemExit(f"kernel-metadata declares {source} but the notebook does not")
+
+    # The three things that make this the 2.18 serving configuration rather than one of the old ones.
+    if not metadata.get("model_sources"):
+        raise SystemExit("model_sources missing: the repacked model is a Kaggle MODEL, not a dataset")
+    if "57e612b4" not in (metadata.get("docker_image") or ""):
+        raise SystemExit("docker_image must be the 57e612b4 image the 2.18 ran on")
+    if metadata.get("machine_shape") != "NvidiaRtxPro6000":
+        # Omitting this once got us a Tesla P100 and an instant assertion failure.
+        raise SystemExit("kernel-metadata must pin machine_shape=NvidiaRtxPro6000")
+
+    # Corvid-arm guards. The stock arm banned every local override because our edits plus ARM-A once
+    # turned 2.18 into 1.18; this arm makes specific changes, so the guard names them instead. Anything
+    # not on this list is still forbidden.
+    for banned in ("_ARM_A_ENV", "cut_loss_min_level_actions"):
+        if banned in code_only:
+            raise SystemExit(f"{banned!r} present -- not an intended Corvid-arm change")
+    # The stock arm banned every LOCAL_ANALYZER_ override outright. This arm sets exactly one, so the
+    # ban becomes an allowlist: any other analyzer knob appearing here is still a build failure.
+    allowed_analyzer_overrides = {"LOCAL_ANALYZER_MAX_OUTPUT", "LOCAL_ANALYZER_ENABLE_THINKING"}
+    found = set(re.findall(r"LOCAL_ANALYZER_[A-Z_]+", code_only))
+    if found - allowed_analyzer_overrides:
+        raise SystemExit(f"unexpected analyzer override(s): {sorted(found - allowed_analyzer_overrides)}")
+    for required in ('sys.modules["taaf"', 'bm.label = "corvid"', "SOFT_END_MARGIN_S",
+                     # Back to "0" (server default, the control's value): `output-cap` was null,
+                     # and leaving it set would confound the context-window draw.
+                     'os.environ["LOCAL_ANALYZER_MAX_OUTPUT"] = "0"',
+                     # The arm itself. Asserted rather than left free so a build cannot quietly
+                     # ship the control while claiming to test it.
+                     'os.environ["LOCAL_ANALYZER_ENABLE_THINKING"] = "false"'):
+        if required not in code_only:
+            raise SystemExit(f"expected Corvid-arm change {required!r} is missing")
+    # Both of the levers that shrink a budget to "save" it have now regressed a run: the thinking cap
+    # (prefix cache) and the timeout cut (dead analyzer time). Ban them outright rather than trusting
+    # the next author to re-read the archive.
+    if "analyzer_timeout" in code_only:
+        raise SystemExit(
+            "analyzer_timeout override present -- it cost 40% of game time in l5l6_run; "
+            "see data/run_archive/README.md before re-introducing it"
+        )
+    for stale in ("taaf-source-stock", "TAAF_KAGGLE", "taaf.kaggle:"):
+        if stale in body:
+            raise SystemExit(f"{stale!r} survived the rebrand")
+
+    for i, cell in enumerate(nb["cells"]):
+        if cell.get("cell_type") == "code":
+            source = "".join(cell["source"]) if isinstance(cell["source"], list) else cell["source"]
+            compile(source, f"cell{i}", "exec", ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
+
+    # ensure_ascii=True on purpose: the upstream notebook contains non-ASCII characters, and the
+    # Kaggle CLI reads the file with the Windows ANSI codepage, which dies with
+    # "'charmap' codec can't decode byte 0x9d". Escaping them keeps the JSON semantically identical
+    # while making the file pure ASCII and readable by any codec.
+    OUT.write_text(json.dumps(nb, indent=1, ensure_ascii=True) + "\n", encoding="utf-8")
+    print(f"wrote {OUT}")
+    print(f"  dataset -> {OUR_DATASET}")
+    print(f"  patches applied: {', '.join(name for name, _, _ in PATCHES)}")
+    print("  model_sources + docker 57e612b4 + machine_shape pinned")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

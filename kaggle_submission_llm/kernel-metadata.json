@@ -1,0 +1,21 @@
+{
+  "id": "amosokello451/arc-agi-3-duck-llm-solver",
+  "title": "ARC-AGI-3 Duck LLM Solver (Qwen3 vLLM)",
+  "code_file": "arc_agi_3_duck_llm_solver.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_tpu": false,
+  "enable_internet": false,
+  "keywords": ["gpu"],
+  "dataset_sources": [
+    "driessmit1/arc3-vllm-h100-wheelhouse-v3",
+    "jeroencottaar/taaf-kaggle-source-share",
+    "driessmit1/vrfai-qwen3-6-27b-fp8-hf-snapshot"
+  ],
+  "kernel_sources": [],
+  "competition_sources": ["arc-prize-2026-arc-agi-3"],
+  "model_sources": [],
+  "machine_shape": "NvidiaRtxPro6000"
+}

@@ -1,0 +1,1 @@
+corvid-source: built by tools/rebrand_corvid.py from the stock serving bundle.

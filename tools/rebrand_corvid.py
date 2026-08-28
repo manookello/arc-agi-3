@@ -1,0 +1,708 @@
+"""Produce `notebooks/corvid-source/` from the stock upstream tree.
+
+The 2.18/2.16 artifact runs `notebooks/taaf-source-stock/`, a byte-identical copy of keithtyser's
+serving source. We keep that tree untouched forever -- it is the only thing we can diff against when a
+run regresses, and `SOURCE_IDENTITY.json` inside it is a hash manifest that would become a lie the
+moment we edited a file in place. So this builds a *separate* renamed tree rather than renaming the
+original.
+
+What gets renamed and why it is not a blind sed:
+
+  * `taaf.kaggle:` is a log prefix, but `taaf.kaggle_random` is a real module. The prefix is rewritten
+    first, so the general rule cannot turn the prefix into `corvid.kaggle:`.
+  * `taaf-kaggle-bundle.json` and `taaf_kaggle_sources.pth` get short names (`corvid-bundle.json`,
+    `corvid_sources.pth`), not the mechanical `corvid-kaggle-*` the general rule would give.
+  * Other people's Kaggle slugs (`driessmit1/taaf-...`, `keithtyser/taaf-duck-...`) are references to
+    artifacts that exist under those names. Renaming them would make the docs point at nothing, so
+    every `<owner>/<slug>` pair is masked out before the general rules run and restored after.
+  * `SOURCE_IDENTITY.json`, `serving_reference/`, and the two `.pkl` files are provenance or binary and
+    are copied verbatim. The pickles still name `taaf.*` modules; the notebook installs a
+    `sys.modules` alias before loading them.
+
+Run: python tools/rebrand_corvid.py [--force]
+"""
+from __future__ import annotations
+
+import argparse
+import re
+import shutil
+import sys
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+STOCK = REPO_ROOT / "notebooks" / "taaf-source-stock"
+CORVID = REPO_ROOT / "notebooks" / "corvid-source"
+
+SKIP_DIRS = {"__pycache__", ".git", ".pytest_cache", ".ruff_cache", ".venv"}
+SKIP_SUFFIXES = {".pyc", ".pyo"}
+
+# Copied byte-for-byte: provenance records and binaries. Paths are relative to the tree root.
+VERBATIM = {
+    "SOURCE_IDENTITY.json",
+    "deploy_target.pkl",
+    "benchmark_initial.pkl",
+    "serving_reference/model.safetensors.index.json",
+    "serving_reference/official-file-hashes.json",
+}
+
+# Rewritten wholesale rather than pattern-replaced -- both are stale deploy-time snapshots of a
+# machine we do not own, and cell 12 sets the live labels anyway.
+PREAMBLE = """benchmark.label : corvid
+benchmark.solver: corvid harness (Qwen3.8-27B-FP8, vLLM, single RTX Pro 6000)
+benchmark.passes: 1
+"""
+
+GIT_STATUS = "corvid-source: built by tools/rebrand_corvid.py from the stock serving bundle.\n"
+
+# Owner/slug pairs belong to other people's Kaggle artifacts; mask them so the rules below skip them.
+FOREIGN_REF = re.compile(r"\b(?:driessmit1|jeroencottaar|keithtyser|foysalemonshanto)/[A-Za-z0-9._-]+")
+
+# Order matters: the specific rewrites must run before the general identifier rules, or the general
+# rules will have already mangled their inputs.
+SPECIFIC = [
+    ("taaf-kaggle-bundle.json", "corvid-bundle.json"),
+    ("taaf_kaggle_sources.pth", "corvid_sources.pth"),
+    ("taaf_setup_env.json", "corvid_setup_env.json"),
+    ("taaf.kaggle:", "corvid:"),
+    ("tufa-arc-agi-framework", "corvid-framework"),
+    ("taaf_kaggle_run_share.ipynb", "corvid_kaggle_run_share.ipynb"),
+    ("taaf_kaggle_run.ipynb", "corvid_kaggle_run.ipynb"),
+]
+
+GENERAL = [
+    ("TAAF", "CORVID"),
+    ("taaf", "corvid"),
+    ("Taaf", "Corvid"),
+    ("TUFA", "CORVID"),
+    ("Tufalabs", "Corvid"),
+    ("tufalabs", "corvid"),
+    ("Tufa", "Corvid"),
+    ("tufa", "corvid"),
+    ("DUCK", "CORVID"),
+    ("Duck", "Corvid"),
+    ("duck", "corvid"),
+]
+
+# Directory renames, applied deepest-last so parents move before children are looked up.
+DIR_RENAMES = [
+    ("src/tufa-arc-agi-framework", "src/corvid-framework"),
+    ("src/corvid-framework/src/taaf", "src/corvid-framework/src/corvid"),
+]
+
+FILE_RENAMES = [
+    ("taaf-kaggle-bundle.json", "corvid-bundle.json"),
+    ("src/corvid-framework/src/corvid/kaggle/taaf_kaggle_run.ipynb",
+     "src/corvid-framework/src/corvid/kaggle/corvid_kaggle_run.ipynb"),
+    ("src/corvid-framework/src/corvid/kaggle/taaf_kaggle_run_share.ipynb",
+     "src/corvid-framework/src/corvid/kaggle/corvid_kaggle_run_share.ipynb"),
+]
+
+PROMPTS = "src/ARC3-Inference/inference/agent/prompts.py"
+TOOL_AGENT = "src/ARC3-Inference/inference/agent/tool_agent.py"
+
+# Behavioural edits, applied after the rename. They live here rather than as hand-edits in
+# `notebooks/corvid-source/` because this script rebuilds that tree from scratch under --force, and a
+# hand-edit would vanish silently. Same contract as build_notebook.py's PATCHES: an anchor that
+# matches zero or several times is a build failure, never a quiet no-op.
+#
+# Why these exist: the harness gives a game ~21 model turns and ~80 actions, while a 7-level game
+# needs 300-500 actions. Actions per game is the binding constraint on score, which is quadratic in
+# levels reached. Half of all acting turns currently emit exactly one action, and the prompt is the
+# reason -- it frames a turn as one observe-plan-act cycle and tells the model to minimise actions,
+# which under `arc_agi.scorecard` earns nothing at all.
+#
+# Arms. `l5l6_run` (2026-08-22) burned a GPU day producing a result nobody could attribute, because
+# every lever any previous arm had added was still active and only one had been neutralised. The
+# levers therefore carry an arm tag, and ACTIVE_ARMS below decides which of them the tree gets.
+#
+# Editing ACTIVE_ARMS *is* the experiment definition. bundle_source.py imports the filtered PATCHES,
+# so its policy check replays exactly the selection built here and a disabled lever cannot leak into
+# the bundle.
+#
+#   memory-supervisor  L5 durable memory (GUIDE/WORKING split) + L6 stagnation supervisor.
+#   batching           L3/L4 prompt: turn-is-a-sequence, the scoring law, batch aggressively.
+#                      Never yet tested unconfounded -- it rode with L1+L2 in corvid_bundle_v1 and
+#                      with L1 in l5l6_run. Deserves its own draw.
+#   time-budget        Surfaces the per-game clock in the user turn. Also never tested alone.
+#
+# `corvid_rebrand_control` (26 levels, 40.7% dead) is the baseline, and it had NO arms active. So
+# ACTIVE_ARMS = {"memory-supervisor"} means "control plus exactly the thing we are testing".
+#
+# 2026-08-24: switched to `batching` alone, on evidence from the control run itself.
+# All 25 games in `corvid_rebrand_control/benchmark.json` ended at exactly 132.0 minutes with
+# state `gave_up`. Not one ended by solving the game or by exhausting its action budget, and
+# ar25 was on level 4 and still climbing when the clock stopped. The run is entirely
+# wall-clock-bound: turns per game are pinned at ~17-33, and the only thing that varies 10x
+# between games is how many actions each turn commits.
+#
+# Across those 24 games: batch% vs actions r = +0.724, batch% vs final score r = +0.346 --
+# the best score correlate available. Generated tokens per action runs the other way
+# (r = -0.786 vs actions, -0.227 vs score), though difficulty confounds that one and the
+# thinking-cap post-mortem already showed capping output directly is a trap.
+#
+# At dc22's 89% batch rate and today's turn counts, actions/game goes ~95 -> ~225. The
+# counterfactual on the same run: +1 level on every game is offline mean 11.67 vs 4.03 today.
+#
+# 2026-08-25: `batching` ran and is dead. Result in data/run_archive/batching_v1.
+#
+# The mechanism moved exactly as designed -- mean batch% 65.6 -> 75.5, actions/acting-turn
+# 4.10 -> 4.45 -- and the outcome did not: mean score 4.03 -> 4.02, levels 26 -> 22, actions
+# 2270 -> 2126, dead-action rate 40.7% -> 42.0% (FAIL on the r=-0.797 gate), paired_compare
+# NOT PROVEN at P=0.73.
+#
+# Why it could not have worked: the vLLM log shows the GPU pinned at 25 concurrent requests,
+# 0 waiting, ~450 tok/s, 0% idle samples, for the whole 132 minutes of BOTH runs. The run
+# does not buy turns, it buys a fixed ~2.8M generated tokens. So
+#     actions = 2.8M / tokens-per-action
+# and batching never touched tokens-per-action (1252 -> 1294). It bought +8.5% actions per
+# turn and paid -13.6% turns for it, because planning a longer sequence costs more thinking
+# per turn. Net -6% actions. Redistributing a fixed budget cannot add to it.
+#
+# So the only levers that raise actions are the ones that lower tokens-per-action or raise
+# throughput. `output-cap` is the first: the archive's turn-cost distribution has a median of
+# 3,092 tokens but a p99 of 39,930 and a max of 71,316, and the slowest 10% of turns burn 40%
+# of all generated tokens. Capping at 8,000 truncates 17% of turns, all tail, leaves the
+# median untouched, and predicts 2,270 -> ~3,087 actions (1.36x).
+#
+# This is the experiment kaggle_submission_corvid/build_notebook.py's `thinking-cap` comment
+# already sanctions: "worth doing -- but only after decoupling reply_reserve from it, and as
+# its own gated experiment". The decoupling is the patch below; the value is set there.
+# 2026-08-25: `output-cap` ran and was null. Result in data/run_archive/outputcap_v1.
+#
+# The decoupling worked exactly as intended -- max_output 8000 with
+# reply_reserve pinned at 512, context_budget unchanged at 31,744, prefix cache
+# 36.0% vs the control's 36.1% -- and the outcome did not move: actions
+# 2270 -> 2284, tokens/action 1252 -> 1269, levels 26 -> 25, dead-action
+# 40.7% -> 41.0%, paired_compare NOT PROVEN at P=0.42.
+#
+# Why it could not work: `max_tokens` caps a single completion, but a turn is a
+# retry loop -- the analyzer is called repeatedly, yielding every 60s, until one
+# call finally acts. Analyzer calls per action went 2.10 -> 2.24 and calls
+# producing no tool call at all doubled, 46 -> 95. The model answered a smaller
+# per-call budget by taking more calls. Squeezing a balloon.
+#
+# That makes three arms redistributing a fixed ~2.8M token budget (batching
+# between turns, output-cap between calls) and none adding to it. The remaining
+# lever raises the budget itself, and needs no source patch at all -- so the
+# tree goes back to pure stock and the arm is one environment variable. See
+# kaggle_submission_corvid/build_notebook.py.
+ACTIVE_ARMS: set = set()
+
+ALL_PATCHES: list[tuple[str, str, str, str, str]] = [
+    (
+        "batching",
+        "turn-is-a-sequence",
+        PROMPTS,
+        "- You are called repeatedly over the course of a run. Treat each turn as one "
+        "observe-plan-act cycle: re-understand the current state from the newest frame, update your "
+        "working world model in Python, choose the next best action or short sequence against the "
+        "goal as currently understood, execute it, and expect to re-evaluate on the next turn from "
+        "the updated state.\\n",
+        "- You are called repeatedly, but far fewer times than you might expect: a typical game "
+        "affords only about twenty turns before its clock runs out. Treat each turn as observe, "
+        "plan, then COMMIT A SEQUENCE: re-understand the state from the newest frame, update your "
+        "world model in Python, then execute the longest run of actions your world model actually "
+        "supports rather than only the next one. A turn that emits a single action has spent a whole "
+        "turn to advance one step, and you do not have enough turns to play that way.\\n",
+    ),
+    (
+        "batching",
+        "scoring-law",
+        PROMPTS,
+        "- Optimize for as few in-game actions as possible while still being reliable.\\n",
+        # Replaces the single most counterproductive line in the prompt. Under
+        # arc_agi/scorecard.py:185-206 a level's score is capped at its weight share, so finishing
+        # under the human baseline earns literally nothing extra.
+        "- How you are scored: each level you complete contributes its own level number as weight, so "
+        "reaching one level deeper is worth far more than finishing any earlier level quickly. "
+        "Completing a level in fewer actions than a competent human would take earns you NOTHING "
+        "extra -- that level's score is capped. Do not hoard actions; spend them reaching the next "
+        "level.\\n"
+        "- Actions spent on a level you never complete cost you nothing at all. The only actions that "
+        "count against you are those on levels you do finish. So when you are deep in a level, push "
+        "to complete it rather than restarting to be tidy.\\n",
+    ),
+    (
+        "batching",
+        "longest-justified-sequence",
+        PROMPTS,
+        "- Optimize for the shortest reliable sequence that advances the current goal as described by "
+        "your world model. If confidence is low, program a discriminating probe and revise the world "
+        "model from the result.\\n",
+        "- Execute the longest sequence your world model actually justifies. If confidence is low, "
+        "program a discriminating probe and revise the world model from the result -- but once a "
+        "mechanic is understood, batch the whole plan instead of re-deriving it one action per "
+        "turn.\\n",
+    ),
+    (
+        "batching",
+        "batch-aggressively",
+        PROMPTS,
+        "- `action(...)` accepts an ordered list of one or more actions. Once your code has selected a "
+        "reliable sequence, it is often useful to batch it.\\n",
+        # The safety claim is real: solver.py's step_env breaks out of the batch on run_complete,
+        # game_over and level_completed, so a long batch cannot overrun a level boundary.
+        "- `action(...)` accepts an ordered list. Batch aggressively: a ten-action plan costs one "
+        "turn, exactly what a one-action plan costs. A long batch is not a gamble -- execution stops "
+        "immediately and safely if any action reports `level_completed`, `game_over` or "
+        "`run_complete`, so the remaining actions in the batch are never run past a level "
+        "boundary.\\n",
+    ),
+    (
+        "output-cap",
+        "decouple-reply-reserve",
+        TOOL_AGENT,
+        "        self._reply_reserve_tokens = self._max_output_tokens or 512\n",
+        # The one line that made capping output backfire. `_reply_reserve_tokens` feeds
+        # `_context_budget_tokens` (tool_agent.py:945-947), so setting a cap of N also removed N
+        # tokens from the context budget: at 2500 that was 31,744 -> 29,756, which forced history
+        # trimming, changed the prompt prefix, and collapsed the vLLM prefix cache 36.1% -> 21.7%.
+        # Turns/game went 22.1 -> 9.4 and levels 26 -> 13. The cap itself was never the problem.
+        #
+        # Pinning the reserve at 512 keeps the context budget at exactly the control's 31,744 while
+        # `max_tokens` still reaches the request at tool_agent.py:1293. The reserve guards a
+        # *self-imposed* 32,768 analyzer window, not the server's: vLLM runs --max-model-len 262144,
+        # so a 31,744-token prompt plus an 8,000-token reply is 39,744 and nowhere near the ceiling.
+        "        # Held at 512 regardless of the output cap. See tools/rebrand_corvid.py\n"
+        "        # (arm `output-cap`): coupling these two is what collapsed the prefix cache.\n"
+        "        self._reply_reserve_tokens = 512\n",
+    ),
+    (
+        "time-budget",
+        "time-budget-line",
+        TOOL_AGENT,
+        '        state_line = f"Current state: step {current_step}, level {current_level}"\n',
+        # timing_payload() (solver.py:219-225) already reaches previous_step_summary via the
+        # passthrough at tool_agent.py:1446-1448; it was simply never surfaced anywhere the model
+        # reads. Without it the model has no idea it is on a clock.
+        "        remaining_s = None\n"
+        "        elapsed_s = None\n"
+        "        if previous_step_summary:\n"
+        "            try:\n"
+        '                remaining_s = float(previous_step_summary.get("time_remaining_seconds"))\n'
+        '                elapsed_s = float(previous_step_summary.get("run_elapsed_seconds"))\n'
+        "            except (TypeError, ValueError):\n"
+        "                remaining_s = elapsed_s = None\n"
+        "        if remaining_s is not None and elapsed_s is not None and remaining_s + elapsed_s > 0:\n"
+        "            share = 100.0 * remaining_s / (remaining_s + elapsed_s)\n"
+        "            lines.append(\n"
+        '                f"Time budget: about {remaining_s / 60:.0f} minutes left on this game\'s '
+        'clock ({share:.0f}% of it remaining). "\n'
+        '                "Every turn costs several minutes, so you have far fewer turns left than '
+        'actions you could usefully spend. Batch accordingly."\n'
+        "            )\n"
+        '        state_line = f"Current state: step {current_step}, level {current_level}"\n',
+    ),
+    # --- L5/L6: durable memory and a stagnation supervisor -------------------------------------
+    #
+    # Ported from the two mechanisms NVIDIA's AVO write-up and its cited VISTA harness actually
+    # describe, not from their headline. Their headline is action efficiency (6,624 vs 7,542), which
+    # is worth nothing here: docs.arcprize.org/methodology caps a completed level at 1.15x the human
+    # baseline and we finish ~26 levels, so that term is already saturated at zero gain.
+    #
+    # L5 (VISTA): GUIDE.md holds durable game rules across levels, WORKING.md is a per-level
+    # scratchpad. Stock collapses both into one bag and wipes six of seven keys on game_over -- and
+    # game_over auto-resets to level 1 (see _terminal_action_stop_detail), so every death makes the
+    # agent re-learn what each action does from scratch.
+    #
+    # L6 (AVO): "a supervisor monitors the broader trajectory for stagnation or repeated
+    # unproductive cycles and can redirect the main agent toward alternative strategies". We have
+    # none, and our one LB-correlated metric is a 40.7% dead-action rate.
+    #
+    # Both are deliberately zero-cost at inference: no extra model call (turns are the binding
+    # constraint and the GPU already runs 0% idle) and no context knob touched (MAX_OUTPUT feeds
+    # reply_reserve_tokens feeds context_budget_tokens feeds the prefix cache -- the exact chain
+    # that turned corvid_bundle_v1 into a regression). The supervisor only appends bounded text to
+    # the per-turn user message, never to the system prompt.
+    (
+        "memory-supervisor",
+        "memory-lifetime-overview",
+        PROMPTS,
+        "- In this environment, boards are presented as 64 x 64 color grids rendered with ARC color "
+        "symbols.\\n",
+        "- Memory across turns: `Action model`, `Goal model` and `Cross-level notes` are DURABLE -- "
+        "they survive both a level change and a death, so put the game's RULES there: what each "
+        "action does, what completes a level, what carries over between levels. `World model`, "
+        "`Recent findings`, `Open questions` and `Plan` are VOLATILE -- they are cleared when the "
+        "level changes or you die, so put THIS level's layout, positions and immediate intent "
+        "there.\\n"
+        "- Dying does not change the rules. After a death you restart at level 1 with the durable "
+        "notes intact; replay what you already know instead of rediscovering it, and spend the "
+        "turns you save on getting further than last time.\\n"
+        "- In this environment, boards are presented as 64 x 64 color grids rendered with ARC color "
+        "symbols.\\n",
+    ),
+    (
+        "memory-supervisor",
+        "supervisor-constants",
+        TOOL_AGENT,
+        "_RESPONSE_META_MAX_CHARS = 4000\n",
+        "_RESPONSE_META_MAX_CHARS = 4000\n"
+        "# Stagnation supervisor. A turn is STALE when it ends on a board this level has already been\n"
+        "# in -- the same interior-masked revisit that tools/dead_action_rate.py gates on (r=-0.797 vs\n"
+        "# the leaderboard). Not `board_changed`: that only catches a wall-bump (5.9% of actions in the\n"
+        "# control run) and misses the loop we actually lose turns to (30.2% of turns).\n"
+        "#\n"
+        "# WARN/STOP were calibrated by replaying all 25 control-run trajectories: 2/4 speaks on 11.4%\n"
+        "# of turns and escalates on 1.8%, concentrated on the stuck games (dc22 and sp80, both 0\n"
+        "# levels, ~55% stale turns) and silent on the healthy ones (re86, 3 levels, 5% stale). Looser\n"
+        "# thresholds nag constantly, and an escalation that fires every turn is worse than none.\n"
+        "#\n"
+        "# _MAX_CHARS bounds what gets appended to the user turn: the block is rebuilt every turn, so\n"
+        "# an unbounded one could push _trim_messages_for_context into dropping history, and every trim\n"
+        "# changes the prompt prefix and invalidates the vLLM prefix cache.\n"
+        "_SUPERVISOR_STALE_WARN = 2\n"
+        "_SUPERVISOR_STALE_STOP = 4\n"
+        "_SUPERVISOR_BORDER = 3\n"
+        "_SUPERVISOR_MAX_DEAD_KEYS = 8\n"
+        "_SUPERVISOR_MAX_CHARS = 400\n",
+    ),
+    (
+        "memory-supervisor",
+        "durable-vs-volatile-memory",
+        TOOL_AGENT,
+        "    def _update_summarized_knowledge_from_step_summary(self) -> None:\n"
+        "        summary = self._last_step_summary\n"
+        "        if not summary:\n"
+        "            return\n"
+        '        if summary.get("level_transition") or summary.get("run_complete") or summary.get("game_over"):\n'
+        "            for key in (\n"
+        '                "world_model",\n'
+        '                "goal_model",\n'
+        '                "action_model",\n'
+        '                "recent_findings",\n'
+        '                "open_questions",\n'
+        '                "current_plan",\n'
+        "            ):\n"
+        '                self._summarized_knowledge[key] = ""\n',
+        "    # Volatile keys describe THIS level's board and are cleared when the board is replaced.\n"
+        "    # Durable keys describe the game's rules, which a level change or a death does not alter,\n"
+        "    # so they persist -- VISTA's GUIDE.md/WORKING.md split. Stock cleared `goal_model` and\n"
+        "    # `action_model` too, which meant every death threw away what the actions do and restarted\n"
+        "    # level 1 blind.\n"
+        "    _VOLATILE_KNOWLEDGE_KEYS = (\n"
+        '        "world_model",\n'
+        '        "recent_findings",\n'
+        '        "open_questions",\n'
+        '        "current_plan",\n'
+        "    )\n"
+        "\n"
+        "    def _update_summarized_knowledge_from_step_summary(self) -> None:\n"
+        "        summary = self._last_step_summary\n"
+        "        if not summary:\n"
+        "            return\n"
+        '        if summary.get("level_transition") or summary.get("run_complete") or summary.get("game_over"):\n'
+        "            for key in self._VOLATILE_KNOWLEDGE_KEYS:\n"
+        '                self._summarized_knowledge[key] = ""\n',
+    ),
+    (
+        "memory-supervisor",
+        "supervisor-methods",
+        TOOL_AGENT,
+        "    def _summarized_knowledge_lines(self) -> list[str]:\n",
+        "    @staticmethod\n"
+        "    def _interior_board_key(frame: Frame | None) -> int | None:\n"
+        '        """Identify a board by its gameplay interior, masking the HUD/timer band.\n'
+        "\n"
+        "        Mirrors the border mask in tools/dead_action_rate.py so the in-run signal and the\n"
+        "        offline gate are measuring the same thing. Without the mask a ticking timer bar makes\n"
+        "        every board look novel and the supervisor never fires.\n"
+        '        """\n'
+        '        grid = getattr(frame, "grid", None)\n'
+        "        if grid is None:\n"
+        "            return None\n"
+        "        # Built row by row rather than truth-testing `grid`, so an array-like board (which\n"
+        "        # raises on `if not grid`) is handled the same as the list-of-lists Frame supplies.\n"
+        "        rows = [tuple(row) for row in grid]\n"
+        "        if not rows or not rows[0]:\n"
+        "            return None\n"
+        "        border = _SUPERVISOR_BORDER\n"
+        "        if len(rows) > 2 * border and len(rows[0]) > 2 * border:\n"
+        "            rows = [row[border:-border] for row in rows[border:-border]]\n"
+        "        return hash(tuple(rows))\n"
+        "\n"
+        "    def _note_supervisor_step(\n"
+        "        self, action_results: list[dict[str, Any]], frame: Frame | None\n"
+        "    ) -> None:\n"
+        '        """Track stagnation at turn granularity: did this turn reach anywhere new?\n'
+        "\n"
+        "        A level change or a death replaces the board outright, so everything we knew about\n"
+        "        where we had already been stops applying and the state resets.\n"
+        '        """\n'
+        "        summary = self._last_step_summary\n"
+        "        if summary is not None and (\n"
+        '            summary.get("level_transition")\n'
+        '            or summary.get("game_over")\n'
+        '            or summary.get("run_complete")\n'
+        "        ):\n"
+        "            self._seen_board_keys = set()\n"
+        "            self._stale_turns = 0\n"
+        "            self._dead_action_keys = []\n"
+        "            return\n"
+        "\n"
+        "        key = self._interior_board_key(frame)\n"
+        "        if key is None:\n"
+        "            return\n"
+        "        if key in self._seen_board_keys:\n"
+        "            self._stale_turns += 1\n"
+        "            for item in action_results:\n"
+        '                raw_names = item.get("executed_actions")\n'
+        "                if not isinstance(raw_names, list):\n"
+        "                    continue\n"
+        "                for name in raw_names:\n"
+        "                    text = str(name).strip()\n"
+        "                    if text and text not in self._dead_action_keys:\n"
+        "                        self._dead_action_keys.append(text)\n"
+        "            self._dead_action_keys = self._dead_action_keys[-_SUPERVISOR_MAX_DEAD_KEYS:]\n"
+        "        else:\n"
+        "            self._stale_turns = 0\n"
+        "            self._dead_action_keys = []\n"
+        "        self._seen_board_keys.add(key)\n"
+        "\n"
+        "    def _supervisor_lines(self) -> list[str]:\n"
+        '        """Redirect the agent out of unproductive cycles, AVO-style, with no extra model call."""\n'
+        "        if self._stale_turns < _SUPERVISOR_STALE_WARN:\n"
+        "            return []\n"
+        "\n"
+        "        lines = [\n"
+        '            "SUPERVISOR:",\n'
+        '            f"- The last {self._stale_turns} turns ended on a board this level has already"\n'
+        '            " been in, so they bought nothing. You are in a loop; break it.",\n'
+        "        ]\n"
+        "        if self._stale_turns >= _SUPERVISOR_STALE_STOP:\n"
+        "            lines.append(\n"
+        '                "- Your world model is probably wrong, not merely under-executed. Discard the"\n'
+        '                " current Plan and probe a structurally different action class: a different"\n'
+        '                " action type, or MOUSE on a different class of segmentation object."\n'
+        "            )\n"
+        "\n"
+        "        # The instruction matters more than the evidence list, so the list is what gets\n"
+        "        # trimmed to fit -- never the message. An earlier cut dropped whole lines instead and\n"
+        "        # silenced the supervisor outright whenever the action names ran long.\n"
+        '        prefix = "- Those turns played: "\n'
+        "        # The wrapper and its trailing period come out of the budget too, or the block can\n"
+        "        # overrun the cap by the width of the prefix.\n"
+        "        budget = _SUPERVISOR_MAX_CHARS - sum(len(line) for line in lines) - len(prefix) - 1\n"
+        "        names: list[str] = []\n"
+        "        for name in self._dead_action_keys:\n"
+        "            if len(name) + 2 > budget:\n"
+        "                break\n"
+        "            names.append(name)\n"
+        "            budget -= len(name) + 2\n"
+        "        if names:\n"
+        "            # Joined outside the f-string: a backslash inside an f-string expression only\n"
+        "            # parses on Python 3.12+, and this has to run on whatever Kaggle ships.\n"
+        '            played = ", ".join(names)\n'
+        '            lines.append(f"{prefix}{played}.")\n'
+        "        return lines\n"
+        "\n"
+        "    def _summarized_knowledge_lines(self) -> list[str]:\n",
+    ),
+    (
+        "memory-supervisor",
+        "supervisor-state-init",
+        TOOL_AGENT,
+        "        self._last_action_result: dict[str, Any] | None = None\n"
+        "        self._summarized_knowledge = _empty_world_model()\n",
+        "        self._last_action_result: dict[str, Any] | None = None\n"
+        "        self._summarized_knowledge = _empty_world_model()\n"
+        "        self._seen_board_keys: set[int] = set()\n"
+        "        self._stale_turns = 0\n"
+        "        self._dead_action_keys: list[str] = []\n",
+    ),
+    (
+        "memory-supervisor",
+        "supervisor-state-reset",
+        TOOL_AGENT,
+        "            self._last_action_result = None\n"
+        "            self._summarized_knowledge = _empty_world_model()\n",
+        "            self._last_action_result = None\n"
+        "            self._summarized_knowledge = _empty_world_model()\n"
+        "            self._seen_board_keys = set()\n"
+        "            self._stale_turns = 0\n"
+        "            self._dead_action_keys = []\n",
+    ),
+    (
+        "memory-supervisor",
+        "supervisor-bookkeeping",
+        TOOL_AGENT,
+        "            self._last_step_summary = self._summarize_step_sequence(action_results)\n"
+        "            self._update_summarized_knowledge_from_step_summary()\n",
+        "            self._last_step_summary = self._summarize_step_sequence(action_results)\n"
+        "            self._update_summarized_knowledge_from_step_summary()\n"
+        "            # Re-read the frame the turn actually ended on; the sandbox may have called\n"
+        "            # action(...) several times and only the final board decides whether it was stale.\n"
+        "            self._note_supervisor_step(action_results, load_runtime_state(state_path)[0])\n",
+    ),
+    (
+        "memory-supervisor",
+        "supervisor-prompt-line",
+        TOOL_AGENT,
+        "        lines.extend(self._summarized_knowledge_lines())\n",
+        "        lines.extend(self._supervisor_lines())\n"
+        "        lines.extend(self._summarized_knowledge_lines())\n",
+    ),
+    (
+        "memory-supervisor",
+        "death-reentry-line",
+        TOOL_AGENT,
+        '            if previous_step_summary.get("game_over"):\n'
+        '                lines.append("The game is over.")\n',
+        '            if previous_step_summary.get("game_over"):\n'
+        "                lines.append(\n"
+        '                    "The game is over and the runner is resetting you to level 1. Your Action "\n'
+        '                    "model, Goal model and Cross-level notes were kept, because dying did not "\n'
+        '                    "change the game\'s rules. Do not re-probe mechanics you have already "\n'
+        '                    "recorded -- replay them and spend the turns you save on getting further "\n'
+        '                    "than last time."\n'
+        "                )\n",
+    ),
+    (
+        "memory-supervisor",
+        "memory-lifetime-labels",
+        TOOL_AGENT,
+        '                "If you include assistant text before a tool call, keep it short and use it to '
+        "update the world model. Helpful optional prefixes are `World model:`, `Goal model:`, `Action "
+        'model:`, `Recent findings:`, `Open questions:`, `Plan:`, and `Cross-level notes:`.",\n',
+        '                "If you include assistant text before a tool call, keep it short and use it to '
+        "update the world model. Helpful optional prefixes are `World model:`, `Goal model:`, `Action "
+        'model:`, `Recent findings:`, `Open questions:`, `Plan:`, and `Cross-level notes:`.",\n'
+        '                "`Action model`, `Goal model` and `Cross-level notes` survive a level change '
+        "and a death, so record the game's rules there. `World model`, `Recent findings`, `Open "
+        'questions` and `Plan` are cleared on both, so record this level\'s specifics there.",\n',
+    ),
+]
+
+
+_KNOWN_ARMS = {arm for arm, _, _, _, _ in ALL_PATCHES}
+if not ACTIVE_ARMS <= _KNOWN_ARMS:
+    raise SystemExit(f"ACTIVE_ARMS names no such arm(s): {sorted(ACTIVE_ARMS - _KNOWN_ARMS)}")
+
+# What both this script and bundle_source.py's policy check actually apply. Filtering here rather
+# than at either call site is deliberate: the two must never disagree about which levers are in the
+# tree, or the policy check passes on a bundle that contains something it did not verify.
+PATCHES: list[tuple[str, str, str, str]] = [
+    entry[1:] for entry in ALL_PATCHES if entry[0] in ACTIVE_ARMS
+]
+
+
+def rebrand_text(text: str) -> str:
+    """Apply the rename rules to one file's contents, leaving foreign Kaggle refs alone."""
+    masked: list[str] = []
+
+    def mask(match: re.Match[str]) -> str:
+        masked.append(match.group(0))
+        return f"\x00{len(masked) - 1}\x00"
+
+    text = FOREIGN_REF.sub(mask, text)
+    for old, new in SPECIFIC:
+        text = text.replace(old, new)
+    for old, new in GENERAL:
+        text = text.replace(old, new)
+    for index, original in enumerate(masked):
+        text = text.replace(f"\x00{index}\x00", original)
+    return text
+
+
+def iter_source_files() -> list[Path]:
+    files = []
+    for path in sorted(STOCK.rglob("*")):
+        if not path.is_file():
+            continue
+        rel = path.relative_to(STOCK)
+        if any(part in SKIP_DIRS for part in rel.parts):
+            continue
+        if path.suffix in SKIP_SUFFIXES:
+            continue
+        files.append(path)
+    return files
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--force", action="store_true", help="replace an existing corvid-source tree")
+    args = parser.parse_args()
+
+    if not (STOCK / "taaf-kaggle-bundle.json").is_file():
+        raise SystemExit(f"{STOCK} is not the stock bundle (no taaf-kaggle-bundle.json)")
+    if CORVID.exists():
+        if not args.force:
+            raise SystemExit(f"{CORVID} already exists; pass --force to rebuild it")
+        shutil.rmtree(CORVID)
+
+    rewritten = copied = 0
+    for path in iter_source_files():
+        rel = path.relative_to(STOCK)
+        target = CORVID / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if rel.as_posix() in VERBATIM:
+            shutil.copy2(path, target)
+            copied += 1
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, ValueError):
+            shutil.copy2(path, target)
+            copied += 1
+            continue
+        target.write_text(rebrand_text(text), encoding="utf-8", newline="")
+        rewritten += 1
+
+    for old, new in DIR_RENAMES:
+        source, destination = CORVID / old, CORVID / new
+        if source.is_dir():
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            source.rename(destination)
+    for old, new in FILE_RENAMES:
+        source, destination = CORVID / old, CORVID / new
+        if source.is_file():
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            source.rename(destination)
+
+    (CORVID / "preamble.txt").write_text(PREAMBLE, encoding="utf-8", newline="")
+    (CORVID / "git_status.txt").write_text(GIT_STATUS, encoding="utf-8", newline="")
+
+    for name, relpath, anchor, replacement in PATCHES:
+        path = CORVID / relpath
+        if not path.is_file():
+            raise SystemExit(f"patch {name!r}: {relpath} is not in the tree")
+        text = path.read_text(encoding="utf-8")
+        hits = text.count(anchor)
+        if hits != 1:
+            raise SystemExit(
+                f"patch {name!r}: anchor matched {hits} times in {relpath}, expected exactly 1.\n"
+                "Upstream probably reworded the line -- re-read it and update the anchor rather "
+                "than loosening the match."
+            )
+        path.write_text(text.replace(anchor, replacement), encoding="utf-8", newline="")
+    print(f"applied {len(PATCHES)} behavioural patch(es): "
+          f"{', '.join(name for name, _, _, _ in PATCHES)}")
+
+    leftovers = []
+    for path in sorted(CORVID.rglob("*")):
+        if not path.is_file() or path.suffix in SKIP_SUFFIXES:
+            continue
+        rel = path.relative_to(CORVID).as_posix()
+        if rel in VERBATIM:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, ValueError):
+            continue
+        for line_no, line in enumerate(text.splitlines(), start=1):
+            stripped = FOREIGN_REF.sub("", line)
+            if re.search(r"tufa|taaf|duck", stripped, re.IGNORECASE):
+                leftovers.append(f"{rel}:{line_no}: {line.strip()[:120]}")
+
+    print(f"rewrote {rewritten} files, copied {copied} verbatim -> {CORVID}")
+    if leftovers:
+        print(f"\n{len(leftovers)} un-rebranded line(s) remain:")
+        for entry in leftovers[:40]:
+            print("  " + entry)
+        return 1
+    print("no stray tufa/taaf/duck tokens outside the verbatim provenance files")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

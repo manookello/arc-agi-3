@@ -1,0 +1,23 @@
+date,arm,label,score,notes
+2026-07-24,historical,qwen3-vllm-v2,1.00,first mature config
+2026-07-26,historical,hud-signal,1.05,HUD-aware board-change signal - move-economy experiment
+2026-07-27,historical,action7,0.83,ACTION7 mapping fix - known regression, used as the calibration probe
+2026-07-28,historical,v5-click-cap,1.15,per-turn click cap
+2026-07-30,historical,duck-v12-1d7d88,0.81,
+2026-07-31,historical,v7-loop-mode,1.03,
+2026-08-01,historical,v9,1.28,"loop streak 999, cut_loss 250, no frontier/abort/compaction; this is the config Arm A reconstructs"
+2026-08-02,historical,trim-fix,1.48,did not reproduce; +1.6sd draw
+2026-08-04,historical,v16,1.15,"window 24576 + fp8 + frontier; four changes at once"
+2026-08-05,historical,v18,1.05,revert to the 1.48 config + context-anchor fix
+2026-08-06,historical,imagefix-v2,1.10,image token accounting
+2026-08-07,historical,v20,0.88,v20 source ran under the v19b label (dataset contamination)
+2026-08-08,historical,v21,1.18,prediction retarget; coverage 94.9% accuracy 52.1%
+2026-08-09,A,arm-a-stripped,1.50,"BEST EVER. scriptVersionId 341188019 + dataset taaf-source-imagefix v4. ARM=A (frontier/abort/compaction/keep-model/prediction/prompt-extras all off). THIS EXACT svid is the artifact to resubmit. Submission 55386634."
+2026-08-10,v8,worldmodel-cutloss85,0.96,"scriptVersionId 341508927 (kernel v8, pushed 16:28 that day) - NOT the 1.50 artifact. cut_loss=85 + world-model block, which the model never called. Config identity is (notebook svid, dataset version): the API exposes svid on every submission via sub.url."
+2026-08-11,wm,worldmodel-v2,1.15,"svid 341767721, kernel arc-agi-3-duck-solver-wm. Abstraction verifier: 8/25 adoption, 4/25 usable, 10 inaccurate."
+2026-08-13,A,stripped-lineage,1.30,"svid 342116433, kernel arc-agi-3-duck-solver-harvest. Verified equivalent to the 1.50 baseline in a SCORED rerun: the only cell difference is `bm.n_passes = 1 if TRUE_SUBMISSION else 4`, which yields 1 in a rerun, and dataset_sources are identical. 4th draw of the lineage."
+2026-08-12,anim,fork-of-public-1.61,1.03,"svid 341959419, kernel arc-agi-3-duck-solver-anim. Verbatim fork of jakobbrggen's CC0 1.61 (animation awareness + noop guard), dataset taaf-source-anim v1. Mechanism verified live offline: 2012 animations, 57 type-1. Did NOT reproduce 1.61 - P(draw<=1.03 | mean 1.61) = 0.2%, so their 1.61 is a displayed MAX like our 1.50, not a capability."
+2026-08-14,imagefix-old,wasted-draw,0.87,"svid 340926403, kernel arc-agi-3-duck-solver-imagefix. NOT the 1.50 artifact: 340926403 PREDATES 341188019, so this draw re-ran a superseded imagefix version. Confirms the standing rule that every draw must be attributed by scriptVersionId before it is counted as lineage."
+2026-08-15,A,stripped-lineage,1.04,"svid 342488033, kernel arc-agi-3-duck-solver-harvest (the 08-15 rebuild: n_passes=6 and HARVEST_GAMES, both guarded on `not TRUE_SUBMISSION`, so baseline-equivalent when scored). 5th lineage draw. Lineage n=5: 1.04, 1.28, 1.30, 1.48, 1.50, mean 1.320."
+2026-08-17,q38,qwen3.8-swap,1.18,"svid 343025245, kernel arc-agi-3-duck-solver-q38. Base model Qwen3.8-27B-FP8 (boot line verified), ARM-A, animation off. Offline promised +69% mean and dead-action 10.3%->5.5%, LB gave 1.18 -- the 4th offline improvement to fail to transfer. Root cause: 12/25 games flip zero<->non-zero at n_passes=1, and tokens/action regressed 738->2135 (2.89x), the metric that also predicted the A3B failure. Do NOT gate on offline mean."
+2026-08-18,stock,keithtyser-fork,2.18,"BEST EVER. svid 343314940, kernel amosokello451/duck-qwen3-8-27b-fp8 = fork of PUBLIC keithtyser/duck-qwen3-8-27b-fp8. STOCK config (no ARM, no LOCAL_ANALYZER_* overrides) + Kaggle MODEL foysalemonshanto/qwen3-8-27b-fp8-repacked-v1/PyTorch/hf-fp8/1 + docker sha256:57e612b4 + NvidiaRtxPro6000. Same model as our q38 (1.18): the 1.0 gap is OUR config, not the model. 43/48 source files identical to ours; the 5 that differ are the ones we edit. Reproduced under our own account as arc-agi-3-duck-solver-stock."

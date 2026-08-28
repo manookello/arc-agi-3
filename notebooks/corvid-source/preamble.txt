@@ -1,0 +1,3 @@
+benchmark.label : corvid
+benchmark.solver: corvid harness (Qwen3.8-27B-FP8, vLLM, single RTX Pro 6000)
+benchmark.passes: 1
