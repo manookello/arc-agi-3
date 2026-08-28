@@ -38,7 +38,7 @@ BUNDLE = REPO_ROOT / "notebooks" / "corvid-source"
 # Which solver arms the bundle was built with. Read from the same place rebrand_corvid.py and
 # bundle_source.py read it, so the three cannot disagree about what is in the tree.
 sys.path.insert(0, str(REPO_ROOT / "tools"))
-from rebrand_corvid import ACTIVE_ARMS  # noqa: E402
+from rebrand_corvid import ACTIVE_ARMS, ALL_PATCHES  # noqa: E402
 
 failures: list[str] = []
 
@@ -273,8 +273,9 @@ def main() -> int:
     # set after the unpickle does nothing and the run looks completely normal
     # while testing the control.
     think = re.search(r'os\.environ\["LOCAL_ANALYZER_ENABLE_THINKING"\]\s*=\s*"(\w+)"', joined)
-    check("thinking is disabled (arm `no-thinking`)",
-          think is not None and think.group(1) == "false",
+    want_thinking = "false" if "no-thinking" in ACTIVE_ARMS else "true"
+    check(f"thinking flag matches ACTIVE_ARMS (want {want_thinking!r})",
+          think is not None and think.group(1) == want_thinking,
           f"found {think.group(1) if think else 'no assignment'}")
     check("context window left at the control's 32768",
           "LOCAL_ANALYZER_CONTEXT_WINDOW" not in joined,
@@ -282,9 +283,19 @@ def main() -> int:
 
     tool_agent_src = (BUNDLE / "src" / "ARC3-Inference" / "inference" / "agent"
                       / "tool_agent.py").read_text(encoding="utf-8")
-    check("bundle is pure stock: no source patches for this arm",
-          "self._reply_reserve_tokens = self._max_output_tokens or 512" in tool_agent_src,
-          "the arm is one env var; the tree should match stock modulo the rename")
+    # The bundle must contain exactly the patches ACTIVE_ARMS selects -- no more, no fewer.
+    # This used to assert "pure stock" by testing a single line of tool_agent.py, which said
+    # nothing about the other four policy files: three solver.py patches passed it untouched.
+    # Drive it off the patch table instead, so a new arm cannot be invisible to the validator.
+    for arm, name, relpath, anchor, replacement in ALL_PATCHES:
+        src = (BUNDLE / relpath).read_text(encoding="utf-8")
+        if arm in ACTIVE_ARMS:
+            check(f"arm `{arm}` patch `{name}` is in the bundle",
+                  replacement in src, f"{relpath} does not carry it")
+        else:
+            check(f"inactive arm `{arm}` patch `{name}` stayed out",
+                  replacement not in src and anchor in src,
+                  f"{relpath} is not stock at this anchor")
     # The whole chain, so a rename upstream cannot silently orphan the override.
     check("the flag the arm sets is the one the analyzer reads",
           '_get_env_bool("LOCAL_ANALYZER_ENABLE_THINKING"' in tool_agent_src,

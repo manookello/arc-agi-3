@@ -32,6 +32,11 @@ archive1.zip
 # Event logs written by validation runs
 **/output_check/artifacts/
 
+# Scratch tree _local_validate.py writes when it executes the notebook's cells
+# for real. Regenerated on every run, and it carries a copy of agent/ that would
+# otherwise show up as a second diff of every change made there.
+**/_validate_scratch/
+
 # Python
 __pycache__/
 *.py[cod]

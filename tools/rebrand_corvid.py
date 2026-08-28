@@ -99,6 +99,7 @@ FILE_RENAMES = [
 
 PROMPTS = "src/ARC3-Inference/inference/agent/prompts.py"
 TOOL_AGENT = "src/ARC3-Inference/inference/agent/tool_agent.py"
+SOLVER = "src/ARC3-Inference/inference/framework/solver.py"
 
 # Behavioural edits, applied after the rename. They live here rather than as hand-edits in
 # `notebooks/corvid-source/` because this script rebuilds that tree from scratch under --force, and a
@@ -186,7 +187,12 @@ TOOL_AGENT = "src/ARC3-Inference/inference/agent/tool_agent.py"
 # lever raises the budget itself, and needs no source patch at all -- so the
 # tree goes back to pure stock and the arm is one environment variable. See
 # kaggle_submission_corvid/build_notebook.py.
-ACTIVE_ARMS: set = set()
+#
+# 2026-08-28: `novelty-gate`. The first arm that removes wasted actions instead of
+# redistributing the fixed token budget. Calibrated offline against four archived runs before
+# being written -- see the arm's own comment block below and
+# `python tools/calibrate_prediction_gate.py`.
+ACTIVE_ARMS: set = {"novelty-gate"}
 
 ALL_PATCHES: list[tuple[str, str, str, str, str]] = [
     (
@@ -570,6 +576,126 @@ ALL_PATCHES: list[tuple[str, str, str, str, str]] = [
         '                "`Action model`, `Goal model` and `Cross-level notes` survive a level change '
         "and a death, so record the game's rules there. `World model`, `Recent findings`, `Open "
         'questions` and `Plan` are cleared on both, so record this level\'s specifics there.",\n',
+    ),
+    # --- novelty-gate: stop a batch that has started going in circles --------------------------
+    #
+    # The first arm that removes WASTED actions rather than redistributing the token budget.
+    # batching moved actions between turns (-6%), output-cap moved them between calls (0%), and
+    # context-window traded memory for context (-42%); all three left `actions = 2.8M /
+    # tokens-per-action` untouched. This leaves that identity alone too, and instead stops paying
+    # for actions that buy nothing.
+    #
+    # Measured, not assumed -- `python tools/calibrate_prediction_gate.py` over four archived runs:
+    #
+    #   run                      actions   dead%   recoverable by halting
+    #   corvid_rebrand_control      2270    40.7   31.1%
+    #   ctxwindow_v1                1308    38.1   26.0%
+    #   batching_v1                 2126    42.0   31.3%
+    #   outputcap_v1                2284    41.0   32.6%
+    #
+    # Dead actions are not scattered singletons: they arrive in runs of mean 4.3, and the worst
+    # single run in the control was 126 consecutive actions returning the board to interior states
+    # it had already been in. Nothing in the harness noticed.
+    #
+    # Patience is 8, and the first draft had it at 3. The state machine below RESETS its streak
+    # after firing, so a 126-action dead run trips it ~31 times, not once. Counting halts as "dead
+    # runs longer than patience" under-reported the control by more than 2x (66 vs the 148 a replay
+    # of the real frames produces), and the sweep now models the shipped semantics instead.
+    #
+    # With the true fire counts, at the control's 4.1 actions/turn:
+    #
+    #   patience   recovered   halts   net, if a halt costs a whole turn
+    #          3         478     148   -129
+    #          5         357      85     +8
+    #          8         260      43    +84
+    #         13         186      18   +112
+    #
+    # Whether a halt really costs a turn depends on the model: `_handle_action` returns into the
+    # still-running sandbox program, exactly as the existing terminal-state `stopped_early` path
+    # does, so code that loops can react with no extra LLM call -- but a turn that calls
+    # `action([...])` once and prints the result just ends early. The second shape is the common
+    # one, so the pessimistic column is the one to design against. 8 is positive under both
+    # readings and still removes 11.5% of the action budget from only 43 interruptions, and the
+    # value is concentrated in exactly the pathological streaks it keeps: the longest was 126.
+    #
+    # This costs ZERO model tokens either way: the interior key is computed from the grid the
+    # solver already holds.
+    (
+        "novelty-gate",
+        "novelty-gate-helpers",
+        SOLVER,
+        "def _grid_from_state(state: corvid.game.GameState | None)"
+        " -> tuple[tuple[int, ...], ...]:\n",
+        # 3 to match tools/dead_action_rate.py, which is the metric this is aimed at. HUD timers and
+        # progress bars live in that band and tick on every action, so hashing through them makes
+        # every board look novel and the signal vanishes.
+        "_NOVELTY_BORDER = 3\n"
+        "\n"
+        "# Consecutive dead actions tolerated before a batch is cut short. From the sweep in\n"
+        "# tools/calibrate_prediction_gate.py: the counter resets after firing, so low values\n"
+        "# trip repeatedly inside one long dead run -- at 3 that is 148 interruptions on the\n"
+        "# control, which costs more turns than the actions it saves. 8 stays net-positive even\n"
+        "# if every halt ends its turn.\n"
+        "_NOVELTY_PATIENCE = 8\n"
+        "\n"
+        "\n"
+        "def _interior_state_key(grid: tuple[tuple[int, ...], ...]) -> tuple:\n"
+        "    \"\"\"The board minus its HUD band. Two boards with the same key are the same\n"
+        "    game position, however much the timer has moved on.\"\"\"\n"
+        "    b = _NOVELTY_BORDER\n"
+        "    if len(grid) > 2 * b and grid and len(grid[0]) > 2 * b:\n"
+        "        return tuple(row[b:-b] for row in grid[b:-b])\n"
+        "    return grid\n"
+        "\n"
+        "\n"
+        "def _grid_from_state(state: corvid.game.GameState | None)"
+        " -> tuple[tuple[int, ...], ...]:\n",
+    ),
+    (
+        "novelty-gate",
+        "novelty-gate-halt",
+        SOLVER,
+        "            executed_payloads.append(payload)\n"
+        "            total_reward += float(payload.get(\"reward\", 0.0) or 0.0)\n",
+        "            executed_payloads.append(payload)\n"
+        "            total_reward += float(payload.get(\"reward\", 0.0) or 0.0)\n"
+        "\n"
+        "            # Arm `novelty-gate`. State is kept per level and lazily, so this needs no\n"
+        "            # __init__ anchor and a level restart cannot inherit the previous level's set.\n"
+        "            seen_by_level = getattr(self, \"_novelty_seen\", None)\n"
+        "            if seen_by_level is None:\n"
+        "                seen_by_level = self._novelty_seen = {}\n"
+        "            seen = seen_by_level.setdefault(int(payload.get(\"level\") or 0), set())\n"
+        "            key = _interior_state_key(_grid_from_state(self.game.current_state))\n"
+        "            if key in seen:\n"
+        "                self._novelty_dead_streak = getattr(self, \"_novelty_dead_streak\", 0) + 1\n"
+        "            else:\n"
+        "                self._novelty_dead_streak = 0\n"
+        "            seen.add(key)\n"
+        "            if self._novelty_dead_streak > _NOVELTY_PATIENCE:\n"
+        "                self._novelty_dead_streak = 0\n"
+        "                stop_reason = \"revisited_state\"\n"
+        "                break\n",
+    ),
+    (
+        "novelty-gate",
+        "novelty-gate-explain",
+        SOLVER,
+        "        if stop_reason is not None:\n"
+        "            final_payload[\"stop_reason\"] = stop_reason\n",
+        # _compact_action_result (tool_agent.py:1442-1445) passes both keys through to the model,
+        # and _describe_last_outcome (:1100-1102) puts stop_reason in the turn summary. Without the
+        # detail the model just sees a batch that ended early and no reason to change plan.
+        "        if stop_reason is not None:\n"
+        "            final_payload[\"stop_reason\"] = stop_reason\n"
+        "            if stop_reason == \"revisited_state\":\n"
+        "                final_payload[\"stop_detail\"] = (\n"
+        "                    \"The remaining actions were not executed: the last \"\n"
+        "                    f\"{_NOVELTY_PATIENCE + 1} actions each returned the board to a \"\n"
+        "                    \"position this level has already been in, ignoring HUD cells. \"\n"
+        "                    \"That plan is going in circles. Re-read the board and try a \"\n"
+        "                    \"different approach rather than re-issuing the same sequence.\"\n"
+        "                )\n",
     ),
 ]
 

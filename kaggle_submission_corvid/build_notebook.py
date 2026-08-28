@@ -26,7 +26,13 @@ HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent
 sys.path.insert(0, str(REPO_ROOT / "tools"))
 
-from rebrand_corvid import rebrand_text  # noqa: E402  (needs the path insert above)
+from rebrand_corvid import ACTIVE_ARMS, rebrand_text  # noqa: E402  (needs the path insert above)
+
+# `no-thinking` is an env var rather than a source patch, so it used to sit here hardcoded and
+# outside the arm system entirely -- which meant enabling any source-patch arm silently ran two
+# levers at once. That is exactly what made l5l6_run unattributable. Read it from ACTIVE_ARMS like
+# every other lever, so the experiment is defined in one place.
+_ENABLE_THINKING = "false" if "no-thinking" in ACTIVE_ARMS else "true"
 
 SOURCE_NB = REPO_ROOT / "kaggle_submission_llm_stock" / "_upstream" / "duck-qwen3-8-27b-fp8.ipynb"
 OUT = HERE / "corvid-arc3-solver.ipynb"
@@ -169,11 +175,10 @@ PATCHES: list[tuple[str, str, str]] = [
         "# setup loop overwrites it from setup_commands.json; set it later and the module\n"
         "# has already been imported with the old value. Either way the run looks entirely\n"
         "# normal and the arm silently does nothing.\n"
-        "os.environ[\"LOCAL_ANALYZER_ENABLE_THINKING\"] = \"false\"\n"
+        f"os.environ[\"LOCAL_ANALYZER_ENABLE_THINKING\"] = \"{_ENABLE_THINKING}\"\n"
         "print(f\"corvid: max_output -> {os.environ['LOCAL_ANALYZER_MAX_OUTPUT']} "
         "(server default, matches control); \"\n"
-        "      f\"thinking -> {os.environ['LOCAL_ANALYZER_ENABLE_THINKING']} "
-        "(arm `no-thinking`, was true)\", flush=True)",
+        "      f\"thinking -> {os.environ['LOCAL_ANALYZER_ENABLE_THINKING']}\", flush=True)",
     ),
     (
         "run-labels",
@@ -322,9 +327,10 @@ def main() -> int:
                      # Back to "0" (server default, the control's value): `output-cap` was null,
                      # and leaving it set would confound the context-window draw.
                      'os.environ["LOCAL_ANALYZER_MAX_OUTPUT"] = "0"',
-                     # The arm itself. Asserted rather than left free so a build cannot quietly
-                     # ship the control while claiming to test it.
-                     'os.environ["LOCAL_ANALYZER_ENABLE_THINKING"] = "false"'):
+                     # Asserted rather than left free so a build cannot quietly ship the control
+                     # while claiming to test the arm -- or the reverse. The value tracks
+                     # ACTIVE_ARMS, so this pins whichever of the two the arm selection implies.
+                     f'os.environ["LOCAL_ANALYZER_ENABLE_THINKING"] = "{_ENABLE_THINKING}"'):
         if required not in code_only:
             raise SystemExit(f"expected Corvid-arm change {required!r} is missing")
     # Both of the levers that shrink a budget to "save" it have now regressed a run: the thinking cap

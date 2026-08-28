@@ -1,2 +1,0 @@
-ACTION6
-RESET

@@ -33,11 +33,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional, Sequence
 
+from .observation import HUD_BORDER
+
 logger = logging.getLogger("avo.goals")
 
 # HUD timers and progress bars live in the border band and tick on every action.
 # Hashing through them makes every state look novel and the signal useless.
-BORDER = 3
+# One definition, in observation.py -- these used to be four independent 3s.
+BORDER = HUD_BORDER
 
 
 def stable_key(grid: Sequence[Sequence[int]], border: int = BORDER) -> str:

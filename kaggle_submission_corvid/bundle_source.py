@@ -52,6 +52,11 @@ BEHAVIOUR_CHANGES: set[str] = {
     # observe-plan-act cycle, which is why half of all acting turns emitted exactly one action.
     "src/ARC3-Inference/inference/agent/prompts.py",
     "src/ARC3-Inference/inference/agent/tool_agent.py",
+    # `novelty-gate`: stops a batch once it has spent _NOVELTY_PATIENCE consecutive actions
+    # returning the board to interior states this level has already been in. Only reached when
+    # that arm is in ACTIVE_ARMS; with it off, solver.py must still equal stock modulo the rename,
+    # which check_policy_files_unchanged verifies either way.
+    "src/ARC3-Inference/inference/framework/solver.py",
 }
 
 

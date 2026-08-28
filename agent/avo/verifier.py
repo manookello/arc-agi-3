@@ -20,6 +20,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
+from .observation import HUD_BORDER
+
 logger = logging.getLogger("avo.verifier")
 
 DEFAULT_TIMEOUT_S = 30
@@ -74,10 +76,12 @@ def read_jsonl(p):
 frames = read_jsonl(root / "evidence" / "frames.jsonl")
 transitions = read_jsonl(root / "evidence" / "transitions.jsonl")
 
-# 3 everywhere: goals.stable_key, observation.interior_key, taaf backtest's
-# HUD_BORDER and the upstream solver's _INTERIOR_BORDER. Four independent copies
-# of one constant; they must agree or the metrics stop being comparable.
-HUD_BORDER = 3
+# Substituted from observation.HUD_BORDER when the probe source is assembled
+# below. This code runs in an isolated `python -I` subprocess and cannot import
+# from the package, so the value has to be baked in -- but it is baked in from
+# the one definition rather than retyped. The remaining independent copy is the
+# upstream solver's _INTERIOR_BORDER, which lives in a tree we do not own.
+HUD_BORDER = __HUD_BORDER__
 
 def mask_hud(grid):
     """Zero the border band rather than cropping it.
@@ -216,6 +220,14 @@ print(json.dumps({
     "heuristic_distinct": len(h_values),
 }))
 '''
+
+# Bake the one definition of the border into the subprocess source. A silent
+# no-op here would restore the exact four-way divergence this removes -- the
+# last time these copies disagreed it falsified 18 of 18 Tier-3 plans -- so a
+# missing placeholder is a hard failure, not a shrug.
+if "__HUD_BORDER__" not in _PROBE:
+    raise RuntimeError("verifier probe lost its __HUD_BORDER__ placeholder")
+_PROBE = _PROBE.replace("__HUD_BORDER__", str(HUD_BORDER))
 
 
 @dataclass

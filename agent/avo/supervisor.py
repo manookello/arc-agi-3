@@ -11,7 +11,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import Optional, Sequence
 
-from .observation import Observation, interior_key
+from .observation import HUD_BORDER, Observation, interior_key
 from .verifier import Report
 
 logger = logging.getLogger("avo.supervisor")
@@ -19,7 +19,8 @@ logger = logging.getLogger("avo.supervisor")
 # A board is "the same" if its interior is, ignoring a border band where HUD
 # timers and progress bars tick every action. Without this every board looks
 # novel and stagnation is undetectable.
-BORDER = 3
+# One definition, in observation.py -- these used to be four independent 3s.
+BORDER = HUD_BORDER
 
 STALE_WARN = 2
 STALE_STOP = 4

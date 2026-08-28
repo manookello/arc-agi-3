@@ -61,19 +61,116 @@ def _background_hash(nodes: list[dict]) -> Optional[str]:
     return max(nodes, key=lambda n: n["pixels"])["hash"]
 
 
+def _anchor(node: dict) -> tuple[int, int]:
+    """Top-left corner of the node's bounding box.
+
+    Under a pure translation every cell shifts by the same offset, so this
+    anchor shifts by exactly that offset -- which is what makes it a usable
+    position key for matching an object to itself in the next frame.
+    """
+    cells = node.get("cells") or node.get("boundary") or []
+    if not cells:
+        return (0, 0)
+    return (min(c[0] for c in cells), min(c[1] for c in cells))
+
+
+# Guard against the pathological board. Matching is O(p*c) inside one hash
+# bucket; a 64x64 frame of alternating single cells would put thousands of
+# same-shape objects in one bucket. Past this many candidate pairs we fall back
+# to pairing in segmentation order, which is still a correct 1:1 assignment.
+_MAX_MATCH_PAIRS = 4096
+
+
+def track_objects(prev_nodes: list[dict], cur_nodes: list[dict]) -> dict:
+    """Match objects across two frames, so that a move is reported as a move.
+
+    `diff_text` used to compare *sets* of shape hashes. `_object_hash` is
+    translation-invariant by construction (`segmentation.py`), so an object that
+    merely moved has the same hash in both frames: it appeared in both sets, was
+    neither added nor removed, and the object channel reported no change at all.
+    That silently hid the single most important event in these games -- the
+    player moving -- leaving only the raw `changed_cells` count to betray it.
+
+    Objects are matched within a hash bucket (same shape and colour), nearest
+    anchor first, so an object is matched to the instance of itself that moved
+    least. Returns `moved` (with per-object offsets), `added`, `removed` and the
+    count that stayed put.
+    """
+    prev_by_hash: dict[str, list[dict]] = {}
+    for node in prev_nodes:
+        prev_by_hash.setdefault(node["hash"], []).append(node)
+    cur_by_hash: dict[str, list[dict]] = {}
+    for node in cur_nodes:
+        cur_by_hash.setdefault(node["hash"], []).append(node)
+
+    moved: list[tuple[dict, dict, int, int]] = []
+    still = 0
+    added: list[dict] = []
+    removed: list[dict] = []
+
+    for shape, previous in prev_by_hash.items():
+        current = cur_by_hash.get(shape, [])
+        if not current:
+            removed.extend(previous)
+            continue
+
+        if len(previous) * len(current) > _MAX_MATCH_PAIRS:
+            pairs = [(i, i) for i in range(min(len(previous), len(current)))]
+        else:
+            # Cheapest pairs first, so the closest correspondence wins the
+            # match rather than whichever object segmentation happened to list
+            # first. Ties break on index to stay deterministic.
+            candidates = sorted(
+                (
+                    abs(_anchor(p)[0] - _anchor(c)[0]) + abs(_anchor(p)[1] - _anchor(c)[1]),
+                    i,
+                    j,
+                )
+                for i, p in enumerate(previous)
+                for j, c in enumerate(current)
+            )
+            used_prev: set[int] = set()
+            used_cur: set[int] = set()
+            pairs = []
+            for _, i, j in candidates:
+                if i in used_prev or j in used_cur:
+                    continue
+                used_prev.add(i)
+                used_cur.add(j)
+                pairs.append((i, j))
+
+        matched_prev = {i for i, _ in pairs}
+        matched_cur = {j for _, j in pairs}
+        for i, j in pairs:
+            before, after = previous[i], current[j]
+            (br, bc), (ar, ac) = _anchor(before), _anchor(after)
+            if (br, bc) == (ar, ac):
+                still += 1
+            else:
+                moved.append((before, after, ar - br, ac - bc))
+        removed.extend(p for i, p in enumerate(previous) if i not in matched_prev)
+        added.extend(c for j, c in enumerate(current) if j not in matched_cur)
+
+    for shape, current in cur_by_hash.items():
+        if shape not in prev_by_hash:
+            added.extend(current)
+
+    return {"moved": moved, "added": added, "removed": removed, "still": still}
+
+
 def diff_text(prev: Optional[FrameView], cur: FrameView) -> str:
-    """Compact before/after summary: object hashes added/removed, and raw
-    cell-change count, so the model can tell a real gameplay change from a
-    HUD/timer-only tick without re-reading the whole board."""
+    """Compact before/after summary: which objects moved, appeared or vanished,
+    plus the raw cell-change count, so the model can tell a real gameplay change
+    from a HUD/timer-only tick without re-reading the whole board."""
     if prev is None:
         return "(no previous frame -- this is the first observation)"
 
     prev_bg = _background_hash(prev.nodes)
     cur_bg = _background_hash(cur.nodes)
-    prev_set = {n["hash"] for n in prev.nodes if n["hash"] != prev_bg}
-    cur_set = {n["hash"] for n in cur.nodes if n["hash"] != cur_bg}
-    added = cur_set - prev_set
-    removed = prev_set - cur_set
+    tracked = track_objects(
+        [n for n in prev.nodes if n["hash"] != prev_bg],
+        [n for n in cur.nodes if n["hash"] != cur_bg],
+    )
 
     changed_cells = 0
     if len(prev.grid) == len(cur.grid) and (not prev.grid or len(prev.grid[0]) == len(cur.grid[0])):
@@ -84,10 +181,22 @@ def diff_text(prev: Optional[FrameView], cur: FrameView) -> str:
 
     parts = [f"changed_cells={changed_cells}"]
     parts.append(f"object_count {len(prev.nodes)} -> {len(cur.nodes)}")
-    if added:
-        parts.append(f"new object shapes (hash): {', '.join(h[:8] for h in list(added)[:8])}")
-    if removed:
-        parts.append(f"disappeared object shapes (hash): {', '.join(h[:8] for h in list(removed)[:8])}")
-    if not added and not removed and changed_cells == 0:
+    if tracked["moved"]:
+        shown = ", ".join(
+            f"{before['color']}x{before['pixels']} at {_anchor(before)} moved ({dr:+d},{dc:+d})"
+            for before, _after, dr, dc in tracked["moved"][:6]
+        )
+        parts.append(f"moved: {shown}")
+    if tracked["added"]:
+        parts.append(
+            "appeared: "
+            + ", ".join(f"{n['color']}x{n['pixels']} at {_anchor(n)}" for n in tracked["added"][:6])
+        )
+    if tracked["removed"]:
+        parts.append(
+            "vanished: "
+            + ", ".join(f"{n['color']}x{n['pixels']} at {_anchor(n)}" for n in tracked["removed"][:6])
+        )
+    if not tracked["moved"] and not tracked["added"] and not tracked["removed"] and changed_cells == 0:
         parts.append("board is pixel-identical to the previous frame")
     return "; ".join(parts)
