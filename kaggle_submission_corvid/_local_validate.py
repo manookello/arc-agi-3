@@ -74,11 +74,19 @@ def check_schedule(joined: str) -> list[tuple[str, bool, str]]:
     import time as _time
     import types as _types
 
+    import os as _os
+
     results = []
-    # (label, game count, expected wave count, expected per-game budget to be clamped)
-    for label, games, waves, clamped in [
-        ("interactive 25-game queue leaves the budget alone", 25, 1, False),
-        ("110-game rerun queue is clamped to fit 4 waves", 110, 4, True),
+    # (label, submission mode, game count, expected waves, expect per-game clamped)
+    #
+    # Three shapes, not two. An interactive Save & Run spends the weekly GPU quota, so its
+    # budget is capped separately -- a run killed part-way leaves no completed version to
+    # submit. The scored rerun must still see the full 32400 s, and the assertion that it
+    # does is the one that protects the score.
+    for label, true_submission, games, waves, clamped in [
+        ("interactive queue is capped to fit the GPU quota", False, 25, 1, True),
+        ("scored 25-game rerun keeps the full budget", True, 25, 1, False),
+        ("110-game rerun queue is clamped to fit 4 waves", True, 110, 4, True),
     ]:
         solver = _types.SimpleNamespace(concurrency=28, max_runtime_s_per_game=7920.0)
         bm = _types.SimpleNamespace(solver=solver, games=[None] * games)
@@ -86,6 +94,7 @@ def check_schedule(joined: str) -> list[tuple[str, bool, str]]:
         # Setup measured at ~450 s on the real hardware (vLLM ready at t=378 s).
         start = _time.time() - 450.0
         env = {"bm": bm, "target": target, "NOTEBOOK_START_EPOCH": start, "time": _time,
+               "os": _os, "TRUE_SUBMISSION": true_submission,
                "datetime": _dt.datetime, "timedelta": _dt.timedelta, "print": lambda *a, **k: None}
         try:
             exec(source, env)  # noqa: S102 -- executing our own generated cell is the point
@@ -99,11 +108,26 @@ def check_schedule(joined: str) -> list[tuple[str, bool, str]]:
             results.append((label, False, f"budget {fitted:.0f}s, expected clamped={clamped}"))
             continue
         # The last wave must finish inside the soft end, with the margin still intact.
+        effective = env["budget"]
         finish = 450.0 + waves * fitted
-        deadline = 32400.0 - 600.0
+        deadline = effective - min(600.0, effective / 2)
         ok = finish <= deadline + 1.0
         results.append((label, ok, f"{waves} waves x {fitted:.0f}s ends at {finish:.0f}s "
-                                   f"vs soft end {deadline:.0f}s"))
+                                   f"vs soft end {deadline:.0f}s (budget {effective:.0f}s)"))
+
+    # The cap must never reach a scored run, whatever the env var says.
+    solver = _types.SimpleNamespace(concurrency=28, max_runtime_s_per_game=7920.0)
+    bm = _types.SimpleNamespace(solver=solver, games=[None] * 110)
+    target = _types.SimpleNamespace(max_runtime_s=32400.0)
+    env = {"bm": bm, "target": target, "NOTEBOOK_START_EPOCH": _time.time() - 450.0,
+           "time": _time, "os": _os, "TRUE_SUBMISSION": True, "datetime": _dt.datetime,
+           "timedelta": _dt.timedelta, "print": lambda *a, **k: None}
+    try:
+        exec(source, env)  # noqa: S102
+        results.append(("the interactive cap cannot touch a scored rerun",
+                        env["budget"] == 32400.0, f"budget {env['budget']:.0f}s"))
+    except Exception as exc:  # noqa: BLE001
+        results.append(("the interactive cap cannot touch a scored rerun", False, repr(exc)))
     return results
 
 
