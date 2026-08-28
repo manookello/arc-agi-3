@@ -18,6 +18,7 @@ would destroy the baseline for the one instrument we trust. Archived here 2026-0
 | `corvid_rebrand_control` | — | 4.03 | 26 | 2270 | 40.7% | **first Qwen3.8 offline run.** Corvid rebrand control, no behaviour change. 16/25 non-zero, cap efficiency 81.8%. 32 analyzer read-timeouts burned ~14.5% of total game time; `tr87` spent its full 7920 s and 136 k tokens for 0 actions |
 | `corvid_bundle_v1` | — | 1.84 | 13 | 1107 | — | **REGRESSION — do not ship.** L1 timeout cut + L2 thinking cap + L3/L4 prompt. `LOCAL_ANALYZER_MAX_OUTPUT=2500` halved play; see "The thinking cap backfires" below |
 | `l5l6_run` | — | 2.80 | 18 | 2095 | 45.4% | **REGRESSION — confounded.** L1 timeout cut + L3/L4 prompt + L5 durable memory + L6 supervisor, L2 reverted to server default. 264 analyzer timeouts burned 40% of all game time; see "The timeout cut backfires too" below. Says nothing about L5/L6 |
+| `noveltygate_v1` | — | 4.34 | 27 | 2216 | **33.7%** | **First arm to pass the gate.** `novelty-gate` alone (thinking back to stock `true`, context window and max_output at control values), full 7920 s/game, 2 h 12 m. Dead-action rate **40.7% → 33.7%**, `dead_action_rate.py` PASS. Gate firing confirmed directly: every non-terminal batch truncation in ar25 landed at a dead-streak of exactly 9 = patience + 1. Score +0.31 is inside the null CI and is **not** evidence |
 | `noveltygate_probe_v11` | — | 0.37 | 3 | 194 | 27.3% | **NOT AN ARM DRAW — quota-capped validation only.** Kernel v11, `novelty-gate` active, run capped to 1500 s so a Save & Run could finish inside the 1 h weekly quota. Per-game budget 7920 s → 529 s, so games got 7.8 actions each. The gate **fired 0 times and could not have**; see "A capped run cannot test an arm" below. Its one real measurement is prefix cache at 65–75% |
 
 **No artifacts exist for the 1.28 or 1.48 submissions.** The 1.48 came from the fork kernel, whose
@@ -163,6 +164,44 @@ On `corvid_rebrand_control` they report **40.7%** and **5.8%** for the same run.
 the trustworthy one — it is the metric with the r = −0.797 correlation, and the regex has to
 distinguish real events from the system prompt, which embeds the same key in every event. Gate on
 `dead_action_rate.py`; treat `score_run.py`'s dead-action line as indicative only.
+
+## The first arm that passed — `noveltygate_v1`, and how its firing was proved
+
+Four arms had shipped before this one and none moved the gate metric: `batching` (-6% actions),
+`output-cap` (null), `context-window` (-42%), `memory-supervisor` (confounded). All four
+redistributed a fixed ~2.8M token budget. `novelty-gate` is the first that removes *wasted
+actions* instead, and the first calibrated offline before it was written.
+
+| | `corvid_rebrand_control` | `noveltygate_v1` |
+|---|---|---|
+| **dead-action rate** | 40.7% | **33.7%** (PASS, −7.0 pp) |
+| mean RHAE | 4.03 | 4.34 |
+| median RHAE | 2.22 | 2.78 |
+| levels | 26 | 27 |
+| games scoring > 0 | 16/25 | 18/25 |
+| actions | 2270 | 2216 |
+| generated tokens | 2.84M | 2.91M |
+| tokens / action | 1252 | 1314 |
+| prefix cache (final) | 36.1% | 34.1% |
+
+**Read the dead-action rate, not the score.** +0.31 mean RHAE sits well inside the null CI
+([−3.47, +1.88] on a pair that differed only by a rename), so it is not evidence of anything.
+The pooled dead-action rate is the metric with r = −0.797, and it is the one that moved. Note the
+paired *per-game* delta is only −0.2 pp with sd 20.0 pp (better in 15/25): the pooled improvement
+is action-weighted, which is exactly why `dead_action_rate.py` gates on the pool.
+
+**How the firing was proved, because the obvious check fails.** `stop_reason` never reaches the
+kernel log — `grep` finds zero occurrences of `stop_reason`, `stopped_early`, `level_completed`
+*or* `game_over`, so "0 hits for `revisited_state`" means the log does not carry the field, not
+that the gate was silent. The evidence is in `artifacts/<game>_p0_events.jsonl`, which records
+`batch_index` and `batch_size` per action: a firing is a batch that ends below its declared size
+with no terminal flag set. In ar25 there were three, at actions 45 (17/20), 110 (12/23) and 261
+(38/41) — and cross-referencing `intermediate_states.pkl`, **every one landed at a dead-streak of
+exactly 9**, which is `_NOVELTY_PATIENCE + 1`, the firing condition. Three independent hits on the
+exact boundary is not coincidence.
+
+If a future arm needs this check, `stop_reason` is worth plumbing into the event record first —
+it would have turned an afternoon of inference into one grep.
 
 ## A capped run cannot test an arm — `noveltygate_probe_v11`
 
