@@ -1,7 +1,6 @@
 """Helpers for provider-specific OpenAI-compatible requests."""
 from __future__ import annotations
 
-import os
 from typing import Any
 
 
@@ -66,14 +65,7 @@ def build_chat_payload(
     if normalized == "vllm":
         if top_k > 0:
             payload["top_k"] = top_k
-        template_kwargs: dict[str, Any] = {"enable_thinking": bool(thinking)}
-        # Arm `reasoning-effort`. Qwen3.8-27B defaults to `xhigh`; unset means we inherit
-        # it. Valid values are xhigh / medium / low. Empty or unset keeps the payload
-        # exactly as every previous run sent it.
-        _effort = os.environ.get("LOCAL_ANALYZER_REASONING_EFFORT", "").strip()
-        if _effort:
-            template_kwargs["reasoning_effort"] = _effort
-        payload["chat_template_kwargs"] = template_kwargs
+        payload["chat_template_kwargs"] = {"enable_thinking": bool(thinking)}
         if seed is not None and seed >= 0:
             payload["seed"] = seed
 

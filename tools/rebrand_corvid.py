@@ -216,7 +216,7 @@ COMPAT = "src/ARC3-Inference/inference/utils/openai_compat.py"
 # data/run_archive/mtpspec_v1. Turned OFF -- it costs KV headroom (44% -> 80%) and doubles prefill
 # for nothing. The finding it produced is why `reasoning-effort` is now the arm: a turn is
 # time-boxed, so throughput becomes thinking, and only the divisor is left to move.
-ACTIVE_ARMS: set = {"novelty-gate", "reasoning-effort"}
+ACTIVE_ARMS: set = {"novelty-gate", "serving-v31"}
 
 ALL_PATCHES: list[tuple[str, str, str, str, str]] = [
     (
@@ -721,7 +721,29 @@ ALL_PATCHES: list[tuple[str, str, str, str, str]] = [
         "                    \"different approach rather than re-issuing the same sequence.\"\n"
         "                )\n",
     ),
-    # --- mtp-spec: turn on the draft head the checkpoint already carries -----------------------
+    # --- serving-v31: the four serving flags as one package ------------------------------------
+    #
+    # `mtpspec_v1` ran MTP on its own and was null: decode +27%, actions -1%, and prefill nearly
+    # doubled (2289 -> 4282 tok/s) with KV going 44% -> 80%. That looked like MTP simply not
+    # paying. The likelier reading, now, is that it was run WITHOUT the config it needs.
+    #
+    # romantamrazov/arc-real-agi-solution runs the identical stack -- same
+    # driessmit1/arc3-vllm-h100-wheelhouse-v3 (so vLLM 0.19.0, which settles that these flags are
+    # accepted there), same Qwen3.8-27B-FP8 repack, same docker digest, same RtxPro6000 -- and
+    # serves with four flags, not one. Its own version history names the increments:
+    #
+    #   base : --kv-cache-dtype fp8
+    #   V22  : + --speculative-config mtp:3  + --async-scheduling
+    #   V31  : + --no-enable-chunked-prefill      ("score delta vs V22: --no-enable-chunked-prefill only")
+    #
+    # We had none of the four. Chunked prefill interleaves prefill with decode, which is exactly
+    # the contention our MTP run measured, and an fp8 KV cache is what buys back the headroom MTP
+    # spends on draft tokens. So these are one configuration, not four independent levers, and
+    # splitting them across four runs would waste three of them.
+    #
+    # The ladder mirrors their watchdog: V31, then V22, then bare. The bare rung is byte-identical
+    # to what noveltygate_v1 served, so the floor of this arm is that draw repeated.
+    # --- serving-v31 (was mtp-spec, which is the bare middle of this ladder) --------------------
     #
     # The first arm aimed at THROUGHPUT rather than at how the token budget is spent. From
     # `python tools/gpu_time_split.py`, reading vLLM's own scheduler log:
@@ -754,17 +776,24 @@ ALL_PATCHES: list[tuple[str, str, str, str, str]] = [
     # string "speculative" appeared nowhere in it. Any arm that must change RUNTIME behaviour on
     # Kaggle has to patch this file; patching kaggle.py changes only the repo copy.
     (
-        "mtp-spec",
-        "mtp-speculative-decoding",
+        "serving-v31",
+        "serving-v31-flags",
         SETUP,
         "print('Starting vLLM OpenAI server:', ' '.join(cmd), flush=True)\\n"
         "    process = subprocess.Popen(cmd, env=vllm_env(), stdout=log_handle, "
         "stderr=subprocess.STDOUT, text=True)\\n"
         "    VLLM_SERVER_PID.write_text(str(process.pid), encoding='utf-8')\\n"
         "    wait_for_vllm_server()\\n",
-        "speculative = ['--speculative-config', '{\\\"method\\\":\\\"mtp\\\","
-        "\\\"num_speculative_tokens\\\":3}']\\n"
-        "    for index, extra in enumerate((speculative, [])):\\n"
+        "serving_v31 = ['--kv-cache-dtype', 'fp8',\\n"
+        "                   '--speculative-config', '{\\\"method\\\":\\\"mtp\\\","
+        "\\\"num_speculative_tokens\\\":3}',\\n"
+        "                   '--async-scheduling',\\n"
+        "                   '--no-enable-chunked-prefill']\\n"
+        "    # Ladder, mirroring romantamrazov/arc-real-agi-solution's own watchdog: their V31 is\\n"
+        "    # V22 plus --no-enable-chunked-prefill, so V22 is the natural second rung and the\\n"
+        "    # bare config (what noveltygate_v1 ran) is the floor.\\n"
+        "    serving_v22 = serving_v31[:-1]\\n"
+        "    for index, extra in enumerate((serving_v31, serving_v22, [])):\\n"
         "        if index:\\n"
         "            log_handle = VLLM_SERVER_LOG.open('w', encoding='utf-8')\\n"
         "        VLLM_SERVER_PID.unlink(missing_ok=True)\\n"
@@ -778,14 +807,15 @@ ALL_PATCHES: list[tuple[str, str, str, str, str]] = [
         "        except (RuntimeError, TimeoutError) as exc:\\n"
         "            if not extra:\\n"
         "                raise\\n"
-        "            print('corvid: vLLM did not start with MTP: ' + str(exc)[:200] + "
-        "'; retrying without speculative decoding', flush=True)\\n"
+        "            print('corvid: vLLM rejected serving rung ' + str(index) + ': ' + "
+        "str(exc)[:200] + '; dropping to the next rung', flush=True)\\n"
         "            try:\\n"
         "                process.kill()\\n"
         "            except Exception:\\n"
         "                pass\\n"
         "            continue\\n"
-        "        print('corvid: MTP speculative decoding active = ' + str(bool(extra)), flush=True)\\n"
+        "        print('corvid: serving rung ' + str(index) + ' active: ' + "
+        "(' '.join(extra) if extra else 'bare (noveltygate_v1 config)'), flush=True)\\n"
         "        break\\n",
     ),
     # --- reasoning-effort: stop the model thinking at `xhigh` -----------------------------------

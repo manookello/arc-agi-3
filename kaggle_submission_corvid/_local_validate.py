@@ -1,4 +1,4 @@
-"""Validate `corvid-arc3-solver.ipynb` before it costs Kaggle GPU time.
+﻿"""Validate `corvid-arc3-solver.ipynb` before it costs Kaggle GPU time.
 
 A compile-only pass is not enough for this notebook. The rename moved the framework package from
 `taaf` to `corvid`, but `deploy_target.pkl` and `benchmark_initial.pkl` still name `taaf.*` modules
@@ -356,7 +356,8 @@ def main() -> int:
     compat_path = BUNDLE / "src" / "ARC3-Inference" / "inference" / "utils" / "openai_compat.py"
     compat_text = compat_path.read_text(encoding="utf-8")
     effort_active = "reasoning-effort" in ACTIVE_ARMS
-    check("payload builder reads LOCAL_ANALYZER_REASONING_EFFORT",
+    check("payload builder reads LOCAL_ANALYZER_REASONING_EFFORT" if effort_active
+          else "payload builder is stock: no reasoning_effort key",
           ('os.environ.get("LOCAL_ANALYZER_REASONING_EFFORT"' in compat_text) == effort_active,
           "the arm's patch did not reach openai_compat.py")
     want_effort = "low" if effort_active else ""
@@ -369,7 +370,7 @@ def main() -> int:
               cap_cell >= setup_cell >= 0 and cap_cell < pickle_cell,
               "same module-import ordering as the thinking flag")
 
-    RUNTIME_MARKERS = {"mtp-spec": "--speculative-config"}
+    RUNTIME_MARKERS = {"serving-v31": "--no-enable-chunked-prefill"}
     for arm, marker in RUNTIME_MARKERS.items():
         present = marker in setup_src
         check(f"arm `{arm}` reaches setup_commands.json (the file Kaggle runs)",
