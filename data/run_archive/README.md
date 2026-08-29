@@ -18,6 +18,7 @@ would destroy the baseline for the one instrument we trust. Archived here 2026-0
 | `corvid_rebrand_control` | — | 4.03 | 26 | 2270 | 40.7% | **first Qwen3.8 offline run.** Corvid rebrand control, no behaviour change. 16/25 non-zero, cap efficiency 81.8%. 32 analyzer read-timeouts burned ~14.5% of total game time; `tr87` spent its full 7920 s and 136 k tokens for 0 actions |
 | `corvid_bundle_v1` | — | 1.84 | 13 | 1107 | — | **REGRESSION — do not ship.** L1 timeout cut + L2 thinking cap + L3/L4 prompt. `LOCAL_ANALYZER_MAX_OUTPUT=2500` halved play; see "The thinking cap backfires" below |
 | `l5l6_run` | — | 2.80 | 18 | 2095 | 45.4% | **REGRESSION — confounded.** L1 timeout cut + L3/L4 prompt + L5 durable memory + L6 supervisor, L2 reverted to server default. 264 analyzer timeouts burned 40% of all game time; see "The timeout cut backfires too" below. Says nothing about L5/L6 |
+| `reasoning_low_v1` | — | 3.42 | 22 | 4114 | **48.8%** | **REGRESSION — do not ship.** `reasoning_effort=low`. The mechanism worked perfectly: tokens/action 1314 -> 647, actions 2216 -> 4114 (+88%). Levels fell 27 -> 22 and level-ups per 100 actions halved, 1.22 -> 0.53. Thinking is load-bearing; see "Both ways of buying actions have now failed" |
 | `mtpspec_v1` | — | 5.14 | 26 | 2191 | 35.2% | **REGRESSION — do not ship.** `mtp-spec` on the novelty-gate baseline. MTP worked exactly as advertised (acceptance 3.0-3.4, decode 434.7 -> 550.1 tok/s) and bought **zero actions**: tokens/action rose 1314 -> 1674, the same +27%. Mean score is the only thing that improved; median, games>0, levels and the gate metric all fell. See "Throughput was never the constraint" below |
 | `noveltygate_v1` | — | 4.34 | 27 | 2216 | **33.7%** | **First arm to pass the gate.** `novelty-gate` alone (thinking back to stock `true`, context window and max_output at control values), full 7920 s/game, 2 h 12 m. Dead-action rate **40.7% → 33.7%**, `dead_action_rate.py` PASS. Gate firing confirmed directly: every non-terminal batch truncation in ar25 landed at a dead-streak of exactly 9 = patience + 1. Score +0.31 is inside the null CI and is **not** evidence |
 | `noveltygate_probe_v11` | — | 0.37 | 3 | 194 | 27.3% | **NOT AN ARM DRAW — quota-capped validation only.** Kernel v11, `novelty-gate` active, run capped to 1500 s so a Save & Run could finish inside the 1 h weekly quota. Per-game budget 7920 s → 529 s, so games got 7.8 actions each. The gate **fired 0 times and could not have**; see "A capped run cannot test an arm" below. Its one real measurement is prefix cache at 65–75% |
@@ -165,6 +166,45 @@ On `corvid_rebrand_control` they report **40.7%** and **5.8%** for the same run.
 the trustworthy one — it is the metric with the r = −0.797 correlation, and the regex has to
 distinguish real events from the system prompt, which embeds the same key in every event. Gate on
 `dead_action_rate.py`; treat `score_run.py`'s dead-action line as indicative only.
+
+## Both ways of buying actions have now failed — `mtpspec_v1` and `reasoning_low_v1`
+
+There are only two ways to get more actions out of a fixed clock: raise throughput, or lower
+tokens per action. Both have now been run, both moved their mechanism exactly as designed, and
+both lost levels.
+
+| | `noveltygate_v1` | `mtpspec_v1` | `reasoning_low_v1` |
+|---|---|---|---|
+| lever | (baseline) | MTP speculative decoding | `reasoning_effort=low` |
+| decode tok/s | 434.7 | **550.1** (+27%) | 334.4 |
+| tokens / action | 1314 | 1674 | **647** (-51%) |
+| **actions** | 2216 | 2191 | **4114** (+88%) |
+| **levels** | **27** | 26 | **22** |
+| level-ups / 100 actions | **1.22** | 1.19 | **0.53** |
+| dead-action rate | **33.7%** | 35.2% | **48.8%** |
+| mean / median RHAE | 4.34 / **2.78** | 5.14 / 2.38 | 3.42 / **0.79** |
+
+`mtpspec_v1` raised throughput 27% and got no extra actions, because a turn is time-boxed by
+`LOCAL_ANALYZER_YIELD_SECONDS=60` and the model spent the headroom thinking.
+`reasoning_low_v1` then cut the thinking and got the actions -- 88% more of them -- and **each
+one was worth less than half as much**. Half of them are dead.
+
+**So action count is not the binding constraint; action quality is, and quality is bought with
+reasoning tokens.** Qwen3.8-27B's `xhigh` default reads as pathological overthinking in an
+interactive chat review, and on this benchmark it is load-bearing. The baseline was already at
+the better setting.
+
+Note `medium` remains untested, so this shows `low < xhigh`, not that `xhigh` is optimal.
+
+One prediction did land: **wa30 went 0 -> 470 actions and scored 2.22**, its first non-zero ever.
+The analysis paralysis was real and cutting reasoning fixed it. It just cost more elsewhere than
+it bought there -- `ar25` 11.91 -> 0.79, `vc33` 18.50 -> 8.35, `cd82` 4.76 -> 0.00 on 310 actions
+against 97.
+
+**What this rules out.** Every remaining "give the model more room" idea is now suspect: more
+throughput does nothing, more actions makes things worse, and the two failed arms before these
+(`batching`, `output-cap`) were the same shape. The evidence points at making each action count
+rather than at making more of them.
 
 ## The stuck games are not stuck on mechanics — they are stuck on the goal
 
