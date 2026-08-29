@@ -101,6 +101,7 @@ PROMPTS = "src/ARC3-Inference/inference/agent/prompts.py"
 TOOL_AGENT = "src/ARC3-Inference/inference/agent/tool_agent.py"
 SOLVER = "src/ARC3-Inference/inference/framework/solver.py"
 SERVING = "src/ARC3-Inference/inference/framework/kaggle.py"
+SETUP = "setup_commands.json"
 
 # Behavioural edits, applied after the rename. They live here rather than as hand-edits in
 # `notebooks/corvid-source/` because this script rebuilds that tree from scratch under --force, and a
@@ -197,7 +198,7 @@ SERVING = "src/ARC3-Inference/inference/framework/kaggle.py"
 # 2026-08-29: `novelty-gate` PASSED and is archived as data/run_archive/noveltygate_v1
 # (dead-action rate 40.7% -> 33.7%). It is therefore the BASELINE from here, not an arm under
 # test, and `mtp-spec` is the single lever this draw adds on top of it.
-ACTIVE_ARMS: set = {"novelty-gate", "mtp-spec"}
+ACTIVE_ARMS: set = {"novelty-gate", "mtp-spec", "vllm-0271"}
 
 ALL_PATCHES: list[tuple[str, str, str, str, str]] = [
     (
@@ -770,6 +771,63 @@ ALL_PATCHES: list[tuple[str, str, str, str, str]] = [
         "            continue\n"
         "        print(f'corvid: MTP speculative decoding active = {bool(extra)}', flush=True)\n"
         "        break\n",
+    ),
+    # --- vllm-0271: replace the serving runtime -------------------------------------------------
+    #
+    # NOT an added dataset -- a replaced runtime. saltb0x/arc3-vllm-wheelhouse-v0271-cu129 brings
+    # vllm 0.27.1, torch 2.13.0, flashinfer 0.6.16.post3 and transformers 5.15.0, against our
+    # 0.19.0 / 2.10.0 / 0.6.6 / 5.8.0. Five simultaneous jumps, none testable without the GPU.
+    #
+    # Why do it: the 963 tok/s decode figure for this card was measured on vLLM 0.23.1, newer than
+    # ours, and `mtp-spec` depends on --speculative-config being accepted, which 0.19.0 may not do.
+    #
+    # Pre-flight that IS possible offline, and passed:
+    #   python tools/check_wheelhouse.py <lock> saltb0x/arc3-vllm-wheelhouse-v0271-cu129
+    #   199 pins, 199 wheels, 0 missing, 0 version mismatches, all cp312/abi3 + linux.
+    # `--no-index` means a single unresolved pin kills the install, so that check is the difference
+    # between finding out here and finding out 20 minutes into a run.
+    #
+    # The coupled change is `install_serving_overlay`. It DELETES whatever transformers and
+    # huggingface_hub the wheelhouse installed and force-installs 5.8.0 / 1.5.0, because 5.8.0 was
+    # the first release that could load Qwen3.8. The new wheelhouse already ships 5.15.0 and
+    # hub 1.28.0, both newer, so the overlay would now be a downgrade under a vLLM that expects
+    # the newer ones. Skipping it is required, not optional -- this is the same "check what else
+    # the knob feeds" chain that made the thinking cap backfire.
+    (
+        "vllm-0271",
+        "wheelhouse-owner",
+        SETUP,
+        "WHEELHOUSE_OWNER = 'driessmit1'",
+        "WHEELHOUSE_OWNER = 'saltb0x'",
+    ),
+    (
+        "vllm-0271",
+        "wheelhouse-slug",
+        SETUP,
+        "WHEELHOUSE_SLUG = 'arc3-vllm-h100-wheelhouse-v3'",
+        "WHEELHOUSE_SLUG = 'arc3-vllm-wheelhouse-v0271-cu129'",
+    ),
+    (
+        "vllm-0271",
+        "wheelhouse-stamp",
+        SETUP,
+        "'vllm==0.19.0 torch==2.10.0 flashinfer==0.6.6 transformers==5.8.0 "
+        "huggingface-hub==1.5.0 qwen38==017b9c7",
+        "'vllm==0.27.1 torch==2.13.0 flashinfer==0.6.16.post3 transformers==5.15.0 "
+        "huggingface-hub==1.28.0 qwen38==017b9c7",
+    ),
+    (
+        "vllm-0271",
+        "skip-serving-overlay",
+        SETUP,
+        "def install_serving_overlay() -> None:\\n",
+        "def install_serving_overlay() -> None:\\n"
+        "    # Arm `vllm-0271`: the wheelhouse already ships transformers 5.15.0 and\\n"
+        "    # huggingface_hub 1.28.0. This overlay exists to force 5.8.0 / 1.5.0 onto an older\\n"
+        "    # wheelhouse for Qwen3.8 support, and running it now would DOWNGRADE both under a\\n"
+        "    # vLLM that expects the newer pair. Both shipped versions are >= what it installs.\\n"
+        "    print('corvid: serving overlay skipped; wheelhouse ships transformers 5.15.0', flush=True)\\n"
+        "    return\\n",
     ),
 ]
 

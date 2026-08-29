@@ -51,6 +51,15 @@ METADATA = HERE / "kernel-metadata.json"
 
 THEIR_DATASET = "keithtyser/taaf-duck-qwen38-serving-v1"
 OUR_DATASET = "amosokello451/corvid-source"
+
+# The serving runtime. `vllm-0271` REPLACES it rather than adding to it -- you install one vLLM,
+# and the old wheelhouse would only cost 5.2 GB of mount time, which comes out of the GPU session.
+# The slug here, setup_commands.json's WHEELHOUSE_OWNER/SLUG (patched in rebrand_corvid.py) and
+# kernel-metadata.json must all name the same dataset, or Kaggle mounts one thing while the setup
+# script looks for another and the run dies before a game is played.
+STOCK_WHEELHOUSE = "driessmit1/arc3-vllm-h100-wheelhouse-v3"
+NEW_WHEELHOUSE = "saltb0x/arc3-vllm-wheelhouse-v0271-cu129"
+WHEELHOUSE = NEW_WHEELHOUSE if "vllm-0271" in ACTIVE_ARMS else STOCK_WHEELHOUSE
 # rebrand_text() leaves foreign owner/slug refs alone, so THEIR_DATASET survives it intact and this
 # single swap is the only place our own slug enters the notebook.
 
@@ -293,6 +302,19 @@ def main() -> int:
 
     apply_everywhere(nb, rebrand_text)
     apply_everywhere(nb, lambda s: s.replace(THEIR_DATASET, OUR_DATASET))
+    if WHEELHOUSE != STOCK_WHEELHOUSE:
+        if not any(STOCK_WHEELHOUSE in src for src in cell_sources(nb)):
+            raise SystemExit(f"expected {STOCK_WHEELHOUSE!r} in the notebook to swap, found none")
+        apply_everywhere(nb, lambda s: s.replace(STOCK_WHEELHOUSE, WHEELHOUSE))
+        # kernel-metadata.json is hand-maintained and only validated below, never rewritten here.
+        # Patching it in memory instead would silence exactly the check that matters: Kaggle mounts
+        # what the FILE declares, so a file still naming the old wheelhouse means the setup script
+        # looks for a directory that was never mounted.
+        if WHEELHOUSE not in metadata.get("dataset_sources", []):
+            raise SystemExit(
+                f"kernel-metadata.json still declares {STOCK_WHEELHOUSE!r}; "
+                f"set dataset_sources to {WHEELHOUSE!r} to match arm `vllm-0271`"
+            )
 
     apply_everywhere(nb, rebrand_text, cell_type="markdown")
 
