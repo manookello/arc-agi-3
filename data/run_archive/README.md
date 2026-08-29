@@ -166,6 +166,54 @@ the trustworthy one — it is the metric with the r = −0.797 correlation, and 
 distinguish real events from the system prompt, which embeds the same key in every event. Gate on
 `dead_action_rate.py`; treat `score_run.py`'s dead-action line as indicative only.
 
+## The stuck games are not stuck on mechanics — they are stuck on the goal
+
+Three tools were written to find out why nine games scored zero, and the answer is none of the
+obvious ones. `tools/why_we_stop.py`, `tools/stuck_profile.py`, `tools/modality_check.py`,
+`tools/persistent_zeros.py`.
+
+**It is not a modality problem.** Scoring games average 51% `ACTION6` over 18 distinct click
+spots; zero-scoring games average 15% over 6, and four of them (m0r0, ka59, tr87, g50t) never
+clicked once. That looks damning until you notice `re86` scores 18.31 with zero clicks — some
+games really are directional.
+
+**It is not a controls problem.** Pairing every action with the frame it produced, the share that
+actually moved the interior board is **77.6% in zero-scoring games and 77.8% in scoring ones**.
+`tr87` was 100% effective on every action kind it used and scored 0. These agents can drive.
+
+**It is not an exploration-efficiency problem, and this is the one that matters:**
+
+| game | actions | distinct states | dead% | levels | score |
+|---|---|---|---|---|---|
+| sk48 | 45 | 40 | **13.3%** | 0 | **0.00** |
+| tr87 | 84 | 63 | 26.2% | 0 | **0.00** |
+| vc33 | 74 | 38 | **50.0%** | 3 | **17.23** |
+| sb26 | 118 | 116 | 2.5% | 2 | 8.33 |
+
+`sk48` explores more efficiently than almost every game that scores, and scores nothing. `vc33`
+wastes half its actions and clears three levels. **Pooled dead-action rate predicts the
+leaderboard across runs; it does not predict success within a run.** Do not use it to pick which
+game to work on.
+
+What is left is goal inference. The prompt already says "solve the entire game by clearing every
+level" and asks for a model of "what the goal likely is" — the framing is there. The agent moves
+the board competently and never satisfies a win condition it cannot see.
+
+**The hard part: a game we have never completed a level in emits no reward signal at all.** AVO
+induces a goal from the board immediately before a winning action (`agent/avo/goals.py`), which
+needs one completion to bootstrap. For sk48, tr87 and wa30 there has never been one.
+
+**Where the value actually is.** Across control, `noveltygate_v1` and `mtpspec_v1`, only three
+games never score, while eleven flip in and out. Best-of-3 per game is mean 7.64 against 5.14 for
+the best single run:
+
+  * consistency on the eleven flippy games: **+2.49 mean**
+  * cracking all three standing zeros to a typical scoring level: **+0.57 mean**
+
+The flips are action-driven — `ar25` cleared 4 levels on 295 actions and 1 level on 95. So the
+tractable work and the hard work point in opposite directions, and the tractable work is worth
+roughly four times more.
+
 ## Throughput was never the constraint — `mtpspec_v1`
 
 Qwen3.8-27B carries an in-checkpoint MTP draft head, so speculative decoding cost one serving
