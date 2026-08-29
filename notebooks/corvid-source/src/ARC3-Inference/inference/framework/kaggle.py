@@ -335,10 +335,32 @@ def start_vllm_server() -> None:
         '--max-model-len',
         str(VLLM_MAX_MODEL_LEN),
     ]
-    print('Starting vLLM OpenAI server:', ' '.join(cmd), flush=True)
-    process = subprocess.Popen(cmd, env=vllm_env(), stdout=log_handle, stderr=subprocess.STDOUT, text=True)
-    VLLM_SERVER_PID.write_text(str(process.pid), encoding='utf-8')
-    wait_for_vllm_server()
+    # Arm `mtp-spec`: the in-checkpoint MTP draft head, tried once and then dropped if
+    # this vLLM build will not take the flag. Falling back leaves the exact serving
+    # config noveltygate_v1 ran, so a refusal costs seconds, not the run.
+    speculative = ['--speculative-config', '{"method":"mtp","num_speculative_tokens":3}']
+    for index, extra in enumerate((speculative, [])):
+        if index:
+            log_handle = VLLM_SERVER_LOG.open('w', encoding='utf-8')
+        VLLM_SERVER_PID.unlink(missing_ok=True)
+        full_cmd = [*cmd, *extra]
+        print('Starting vLLM OpenAI server:', ' '.join(full_cmd), flush=True)
+        process = subprocess.Popen(full_cmd, env=vllm_env(), stdout=log_handle, stderr=subprocess.STDOUT, text=True)
+        VLLM_SERVER_PID.write_text(str(process.pid), encoding='utf-8')
+        try:
+            wait_for_vllm_server()
+        except (RuntimeError, TimeoutError) as exc:
+            if not extra:
+                raise
+            print(f'corvid: vLLM did not start with MTP ({type(exc).__name__}: {exc}); '
+                  'retrying without speculative decoding', flush=True)
+            try:
+                process.kill()
+            except Exception:
+                pass
+            continue
+        print(f'corvid: MTP speculative decoding active = {bool(extra)}', flush=True)
+        break
 
 
 def run_vllm_api_smoke_test() -> None:

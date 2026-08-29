@@ -100,6 +100,7 @@ FILE_RENAMES = [
 PROMPTS = "src/ARC3-Inference/inference/agent/prompts.py"
 TOOL_AGENT = "src/ARC3-Inference/inference/agent/tool_agent.py"
 SOLVER = "src/ARC3-Inference/inference/framework/solver.py"
+SERVING = "src/ARC3-Inference/inference/framework/kaggle.py"
 
 # Behavioural edits, applied after the rename. They live here rather than as hand-edits in
 # `notebooks/corvid-source/` because this script rebuilds that tree from scratch under --force, and a
@@ -192,7 +193,11 @@ SOLVER = "src/ARC3-Inference/inference/framework/solver.py"
 # redistributing the fixed token budget. Calibrated offline against four archived runs before
 # being written -- see the arm's own comment block below and
 # `python tools/calibrate_prediction_gate.py`.
-ACTIVE_ARMS: set = {"novelty-gate"}
+#
+# 2026-08-29: `novelty-gate` PASSED and is archived as data/run_archive/noveltygate_v1
+# (dead-action rate 40.7% -> 33.7%). It is therefore the BASELINE from here, not an arm under
+# test, and `mtp-spec` is the single lever this draw adds on top of it.
+ACTIVE_ARMS: set = {"novelty-gate", "mtp-spec"}
 
 ALL_PATCHES: list[tuple[str, str, str, str, str]] = [
     (
@@ -696,6 +701,75 @@ ALL_PATCHES: list[tuple[str, str, str, str, str]] = [
         "                    \"That plan is going in circles. Re-read the board and try a \"\n"
         "                    \"different approach rather than re-issuing the same sequence.\"\n"
         "                )\n",
+    ),
+    # --- mtp-spec: turn on the draft head the checkpoint already carries -----------------------
+    #
+    # The first arm aimed at THROUGHPUT rather than at how the token budget is spent. From
+    # `python tools/gpu_time_split.py`, reading vLLM's own scheduler log:
+    #
+    #   run                    decode tok/s   prompt tok/s   prefill% of tokens   KV%   idle
+    #   noveltygate_v1                434.7         2288.9                 84.0  44.0   0.3%
+    #   ctxwindow_v1                  196.6         3316.0                 94.4  85.8   0.1%
+    #
+    # We re-read 5.3 tokens for every one we generate, and the GPU is never idle. The published
+    # figure for this exact card (RTX Pro 6000 Blackwell, Qwen3.6-27B FP8, vLLM 0.23.1, MTP=3,
+    # fp8 KV cache) is 963 tok/s aggregate decode at 16 concurrent. We manage 435 at 25.
+    #
+    # This needs no new dataset and no second model: Qwen3.8-27B carries an in-checkpoint MTP
+    # draft head. serving_reference/model.safetensors.index.json lists 22 `mtp.*` tensors, and
+    # the loader already asserts the tensor key set matches it exactly, so the head is present
+    # in the weights we load despite the checkpoint being a "repacked" FP8.
+    #
+    # Attempted, not assumed. recipes.vllm.ai gives the flag as vLLM 0.17.0+ and we pin 0.19.0,
+    # but the accepted --speculative-config keys move between versions and cannot be checked
+    # without the GPU. An unknown flag makes vLLM exit during argparse, so wait_for_vllm_server
+    # sees a dead PID within about 5 s and the fallback is cheap -- and the fallback config is
+    # byte-identical to the one noveltygate_v1 ran, so the worst case is that draw repeated.
+    #
+    # `--kv-cache-dtype fp8` is in the reference config too and is deliberately NOT here: KV
+    # usage is 44%, so capacity is not the constraint, and it is a separate lever.
+    (
+        "mtp-spec",
+        "mtp-speculative-decoding",
+        SERVING,
+        "        '--max-model-len',\n"
+        "        str(VLLM_MAX_MODEL_LEN),\n"
+        "    ]\n"
+        "    print('Starting vLLM OpenAI server:', ' '.join(cmd), flush=True)\n"
+        "    process = subprocess.Popen(cmd, env=vllm_env(), stdout=log_handle, "
+        "stderr=subprocess.STDOUT, text=True)\n"
+        "    VLLM_SERVER_PID.write_text(str(process.pid), encoding='utf-8')\n"
+        "    wait_for_vllm_server()\n",
+        "        '--max-model-len',\n"
+        "        str(VLLM_MAX_MODEL_LEN),\n"
+        "    ]\n"
+        "    # Arm `mtp-spec`: the in-checkpoint MTP draft head, tried once and then dropped if\n"
+        "    # this vLLM build will not take the flag. Falling back leaves the exact serving\n"
+        "    # config noveltygate_v1 ran, so a refusal costs seconds, not the run.\n"
+        "    speculative = ['--speculative-config', '{\"method\":\"mtp\",\"num_speculative_tokens\":3}']\n"
+        "    for index, extra in enumerate((speculative, [])):\n"
+        "        if index:\n"
+        "            log_handle = VLLM_SERVER_LOG.open('w', encoding='utf-8')\n"
+        "        VLLM_SERVER_PID.unlink(missing_ok=True)\n"
+        "        full_cmd = [*cmd, *extra]\n"
+        "        print('Starting vLLM OpenAI server:', ' '.join(full_cmd), flush=True)\n"
+        "        process = subprocess.Popen(full_cmd, env=vllm_env(), stdout=log_handle, "
+        "stderr=subprocess.STDOUT, text=True)\n"
+        "        VLLM_SERVER_PID.write_text(str(process.pid), encoding='utf-8')\n"
+        "        try:\n"
+        "            wait_for_vllm_server()\n"
+        "        except (RuntimeError, TimeoutError) as exc:\n"
+        "            if not extra:\n"
+        "                raise\n"
+        "            print(f'corvid: vLLM did not start with MTP ({type(exc).__name__}: {exc}); '\n"
+        "                  'retrying without speculative decoding', flush=True)\n"
+        "            try:\n"
+        "                process.kill()\n"
+        "            except Exception:\n"
+        "                pass\n"
+        "            continue\n"
+        "        print(f'corvid: MTP speculative decoding active = {bool(extra)}', flush=True)\n"
+        "        break\n",
     ),
 ]
 
