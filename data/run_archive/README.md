@@ -18,6 +18,7 @@ would destroy the baseline for the one instrument we trust. Archived here 2026-0
 | `corvid_rebrand_control` | — | 4.03 | 26 | 2270 | 40.7% | **first Qwen3.8 offline run.** Corvid rebrand control, no behaviour change. 16/25 non-zero, cap efficiency 81.8%. 32 analyzer read-timeouts burned ~14.5% of total game time; `tr87` spent its full 7920 s and 136 k tokens for 0 actions |
 | `corvid_bundle_v1` | — | 1.84 | 13 | 1107 | — | **REGRESSION — do not ship.** L1 timeout cut + L2 thinking cap + L3/L4 prompt. `LOCAL_ANALYZER_MAX_OUTPUT=2500` halved play; see "The thinking cap backfires" below |
 | `l5l6_run` | — | 2.80 | 18 | 2095 | 45.4% | **REGRESSION — confounded.** L1 timeout cut + L3/L4 prompt + L5 durable memory + L6 supervisor, L2 reverted to server default. 264 analyzer timeouts burned 40% of all game time; see "The timeout cut backfires too" below. Says nothing about L5/L6 |
+| `mtpspec_v1` | — | 5.14 | 26 | 2191 | 35.2% | **REGRESSION — do not ship.** `mtp-spec` on the novelty-gate baseline. MTP worked exactly as advertised (acceptance 3.0-3.4, decode 434.7 -> 550.1 tok/s) and bought **zero actions**: tokens/action rose 1314 -> 1674, the same +27%. Mean score is the only thing that improved; median, games>0, levels and the gate metric all fell. See "Throughput was never the constraint" below |
 | `noveltygate_v1` | — | 4.34 | 27 | 2216 | **33.7%** | **First arm to pass the gate.** `novelty-gate` alone (thinking back to stock `true`, context window and max_output at control values), full 7920 s/game, 2 h 12 m. Dead-action rate **40.7% → 33.7%**, `dead_action_rate.py` PASS. Gate firing confirmed directly: every non-terminal batch truncation in ar25 landed at a dead-streak of exactly 9 = patience + 1. Score +0.31 is inside the null CI and is **not** evidence |
 | `noveltygate_probe_v11` | — | 0.37 | 3 | 194 | 27.3% | **NOT AN ARM DRAW — quota-capped validation only.** Kernel v11, `novelty-gate` active, run capped to 1500 s so a Save & Run could finish inside the 1 h weekly quota. Per-game budget 7920 s → 529 s, so games got 7.8 actions each. The gate **fired 0 times and could not have**; see "A capped run cannot test an arm" below. Its one real measurement is prefix cache at 65–75% |
 
@@ -164,6 +165,51 @@ On `corvid_rebrand_control` they report **40.7%** and **5.8%** for the same run.
 the trustworthy one — it is the metric with the r = −0.797 correlation, and the regex has to
 distinguish real events from the system prompt, which embeds the same key in every event. Gate on
 `dead_action_rate.py`; treat `score_run.py`'s dead-action line as indicative only.
+
+## Throughput was never the constraint — `mtpspec_v1`
+
+Qwen3.8-27B carries an in-checkpoint MTP draft head, so speculative decoding cost one serving
+flag and no dataset. It worked, and it bought nothing.
+
+| | `noveltygate_v1` | `mtpspec_v1` |
+|---|---|---|
+| decode tok/s | 434.7 | **550.1** (+27%) |
+| p90 decode | 592.5 | 840.1 |
+| MTP acceptance length | — | **3.0-3.4** of 4 |
+| generated tokens | 2.91M | **3.67M** (+26%) |
+| **actions** | 2216 | **2191** (flat) |
+| **tokens / action** | 1314 | **1674** (+27%) |
+| dead-action rate | **33.7%** | 35.2% (FAIL) |
+| levels | 27 | 26 |
+| games scoring > 0 | 18/25 | 16/25 |
+| median RHAE | 2.78 | 2.38 |
+| mean RHAE | 4.34 | 5.14 |
+
+**Read that mean and then ignore it.** It is the only number that improved; median, games>0,
+levels and the gate metric all moved the other way, which is the signature of one or two outlier
+games carrying the mean — the `ft09` pattern this file already warns about. Offline mean is
+anti-correlated with the leaderboard at r = -0.617, so "mean up, everything robust down" is the
+shape of a regression, not a win.
+
+**The mechanism, and why it matters more than the result.** Decode rose 27% and tokens/action rose
+27%. Those are the same number, and actions did not move. This falsifies the model the last three
+arms were reasoned from:
+
+    actions = generated_tokens / tokens_per_action      # raise the numerator -> more actions
+
+The numerator rose 26% and actions fell 1%. The reason is `LOCAL_ANALYZER_YIELD_SECONDS=60`: a
+turn is repeated analyzer calls that yield every 60 s until one finally emits an action, so a turn
+is **time-boxed, not token-boxed**. Faster generation does not reach an action sooner; it fills
+the same 60 s window with more reasoning. Prefill nearly doubled too (2289 -> 4282 tok/s) and KV
+usage went 44% -> 80%, both from verifying draft tokens.
+
+So the GPU was never the binding constraint. **The model spends whatever throughput it is given on
+thinking**, which is exactly what `xhigh` reasoning effort is documented to do -- Qwen's own
+default, and the one thing our stack never sets. That makes `reasoning_effort` the next lever, now
+on evidence rather than on the recipe page.
+
+Same trap as `output-cap`, which capped a completion and got more calls per action instead.
+Squeezing a balloon.
 
 ## The first arm that passed — `noveltygate_v1`, and how its firing was proved
 
