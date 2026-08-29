@@ -1,4 +1,4 @@
-"""Produce `notebooks/corvid-source/` from the stock upstream tree.
+﻿"""Produce `notebooks/corvid-source/` from the stock upstream tree.
 
 The 2.18/2.16 artifact runs `notebooks/taaf-source-stock/`, a byte-identical copy of keithtyser's
 serving source. We keep that tree untouched forever -- it is the only thing we can diff against when a
@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import re
 import shutil
+import time
 import sys
 from pathlib import Path
 
@@ -102,6 +103,7 @@ TOOL_AGENT = "src/ARC3-Inference/inference/agent/tool_agent.py"
 SOLVER = "src/ARC3-Inference/inference/framework/solver.py"
 SERVING = "src/ARC3-Inference/inference/framework/kaggle.py"
 SETUP = "setup_commands.json"
+COMPAT = "src/ARC3-Inference/inference/utils/openai_compat.py"
 
 # Behavioural edits, applied after the rename. They live here rather than as hand-edits in
 # `notebooks/corvid-source/` because this script rebuilds that tree from scratch under --force, and a
@@ -208,7 +210,13 @@ SETUP = "setup_commands.json"
 # offline could have caught that -- the lock file was perfectly consistent. Reverted; the arm is
 # kept in ALL_PATCHES so the finding is not lost, and re-enabling it needs a docker image whose
 # CUDA matches the wheelhouse, or VLLM_ATTENTION_BACKEND set away from FlashInfer.
-ACTIVE_ARMS: set = {"novelty-gate", "mtp-spec"}
+#
+# 2026-08-29: `mtp-spec` RAN AND WAS NULL. It engaged (acceptance 3.0-3.4, decode 434.7 -> 550.1
+# tok/s) and bought zero actions: tokens/action rose 1314 -> 1674, the same +27%. Archived as
+# data/run_archive/mtpspec_v1. Turned OFF -- it costs KV headroom (44% -> 80%) and doubles prefill
+# for nothing. The finding it produced is why `reasoning-effort` is now the arm: a turn is
+# time-boxed, so throughput becomes thinking, and only the divisor is left to move.
+ACTIVE_ARMS: set = {"novelty-gate", "reasoning-effort"}
 
 ALL_PATCHES: list[tuple[str, str, str, str, str]] = [
     (
@@ -780,6 +788,53 @@ ALL_PATCHES: list[tuple[str, str, str, str, str]] = [
         "        print('corvid: MTP speculative decoding active = ' + str(bool(extra)), flush=True)\\n"
         "        break\\n",
     ),
+    # --- reasoning-effort: stop the model thinking at `xhigh` -----------------------------------
+    #
+    # Qwen3.8-27B defaults to reasoning_effort `xhigh`, documented as "for complex tasks demanding
+    # thorough analysis". Our stack has never set it, so every run so far has been at that default.
+    # The model's own reviewers measured 22,276 reasoning tokens to produce 3,223 output tokens on
+    # a trivial prompt; with reasoning off, 3,715 tokens total.
+    #
+    # This is now a measured conclusion, not a recipe-page one. `mtpspec_v1` raised decode 27% and
+    # actions did not move -- tokens/action rose by the same 27% (1314 -> 1674). A turn is
+    # time-boxed by LOCAL_ANALYZER_YIELD_SECONDS=60, so extra throughput becomes extra thinking
+    # rather than earlier action. The divisor is the only thing left to move.
+    #
+    # It also targets the one guaranteed zero we have: wa30 finished actions=0 with a note reading
+    # tokens=214312. 214k tokens, not one action -- the same analysis paralysis this archive
+    # records for tr87 at 136k tokens. Less deliberation per call is the direct fix.
+    #
+    # vLLM takes it inside chat_template_kwargs (recipes.vllm.ai), which is the dict this function
+    # already builds -- so it is one key, not a new request shape. Empty string leaves the payload
+    # byte-identical to every previous run, so the arm is off by default at the env level too.
+    (
+        "reasoning-effort",
+        "reasoning-effort-import",
+        COMPAT,
+        '"""Helpers for provider-specific OpenAI-compatible requests."""\n'
+        "from __future__ import annotations\n"
+        "\n"
+        "from typing import Any\n",
+        '"""Helpers for provider-specific OpenAI-compatible requests."""\n'
+        "from __future__ import annotations\n"
+        "\n"
+        "import os\n"
+        "from typing import Any\n",
+    ),
+    (
+        "reasoning-effort",
+        "reasoning-effort-payload",
+        COMPAT,
+        '        payload["chat_template_kwargs"] = {"enable_thinking": bool(thinking)}\n',
+        '        template_kwargs: dict[str, Any] = {"enable_thinking": bool(thinking)}\n'
+        "        # Arm `reasoning-effort`. Qwen3.8-27B defaults to `xhigh`; unset means we inherit\n"
+        "        # it. Valid values are xhigh / medium / low. Empty or unset keeps the payload\n"
+        "        # exactly as every previous run sent it.\n"
+        '        _effort = os.environ.get("LOCAL_ANALYZER_REASONING_EFFORT", "").strip()\n'
+        "        if _effort:\n"
+        '            template_kwargs["reasoning_effort"] = _effort\n'
+        '        payload["chat_template_kwargs"] = template_kwargs\n',
+    ),
     # --- vllm-0271: replace the serving runtime -------------------------------------------------
     #
     # NOT an added dataset -- a replaced runtime. saltb0x/arc3-vllm-wheelhouse-v0271-cu129 brings
@@ -918,7 +973,25 @@ def main() -> int:
         source, destination = CORVID / old, CORVID / new
         if source.is_dir():
             destination.parent.mkdir(parents=True, exist_ok=True)
-            source.rename(destination)
+            # Windows denies a directory rename while anything still holds a handle inside it --
+            # an editor, an indexer, or a stale __pycache__ from importing this tree locally
+            # (tools/offline_harness_test.py does exactly that). It is transient, but when it
+            # fires mid-build it leaves corvid-source half-renamed: the framework still named
+            # `taaf`, which no longer imports. Retry briefly rather than exit on a broken tree.
+            for attempt in range(6):
+                try:
+                    source.rename(destination)
+                    break
+                except PermissionError:
+                    if attempt == 5:
+                        raise SystemExit(
+                            f"could not rename {source} -> {destination} after 6 tries. "
+                            "Something holds a handle inside it; close editors and remove "
+                            "__pycache__ under notebooks/corvid-source, then re-run --force."
+                        )
+                    for cache in source.rglob("__pycache__"):
+                        shutil.rmtree(cache, ignore_errors=True)
+                    time.sleep(0.5 * (attempt + 1))
     for old, new in FILE_RENAMES:
         source, destination = CORVID / old, CORVID / new
         if source.is_file():

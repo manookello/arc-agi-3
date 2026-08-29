@@ -350,6 +350,25 @@ def main() -> int:
             check(f"setup_commands[{index}] embedded python compiles", False,
                   f"line {exc.lineno}: {exc.msg}")
 
+    # `reasoning-effort` is read per-request in openai_compat, which IS imported live from the
+    # bundle -- unlike kaggle.py. Assert the whole chain anyway: notebook exports the var, the
+    # payload builder reads that exact name, and the value matches the arm.
+    compat_path = BUNDLE / "src" / "ARC3-Inference" / "inference" / "utils" / "openai_compat.py"
+    compat_text = compat_path.read_text(encoding="utf-8")
+    effort_active = "reasoning-effort" in ACTIVE_ARMS
+    check("payload builder reads LOCAL_ANALYZER_REASONING_EFFORT",
+          ('os.environ.get("LOCAL_ANALYZER_REASONING_EFFORT"' in compat_text) == effort_active,
+          "the arm's patch did not reach openai_compat.py")
+    want_effort = "low" if effort_active else ""
+    effort = re.search(r'os\.environ\["LOCAL_ANALYZER_REASONING_EFFORT"\]\s*=\s*"(\w*)"', joined)
+    check(f"notebook exports reasoning_effort={want_effort!r}",
+          effort is not None and effort.group(1) == want_effort,
+          f"found {effort.group(1) if effort else 'no assignment'}")
+    if effort_active:
+        check("reasoning_effort is set before the unpickle",
+              cap_cell >= setup_cell >= 0 and cap_cell < pickle_cell,
+              "same module-import ordering as the thinking flag")
+
     RUNTIME_MARKERS = {"mtp-spec": "--speculative-config"}
     for arm, marker in RUNTIME_MARKERS.items():
         present = marker in setup_src
@@ -367,8 +386,12 @@ def main() -> int:
           "tool_agent -> openai_compat chat_template_kwargs.enable_thinking")
     compat_src = (BUNDLE / "src" / "ARC3-Inference" / "inference" / "utils"
                   / "openai_compat.py").read_text(encoding="utf-8")
+    # The last hop for BOTH thinking flags. Asserted semantically rather than as one literal line:
+    # the `reasoning-effort` arm rewrites this statement to build the dict first and add a second
+    # key, so pinning the old text would fail on a change that is actually correct.
     check("payload sets chat_template_kwargs.enable_thinking",
-          'payload["chat_template_kwargs"] = {"enable_thinking": bool(thinking)}' in compat_src,
+          '"enable_thinking": bool(thinking)' in compat_src
+          and 'payload["chat_template_kwargs"]' in compat_src,
           "the last hop; without it the flag is inert")
     check("thinking cap comes after the setup loop",
           cap_cell >= setup_cell >= 0

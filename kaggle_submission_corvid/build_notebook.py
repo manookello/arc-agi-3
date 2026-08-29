@@ -34,6 +34,11 @@ from rebrand_corvid import ACTIVE_ARMS, rebrand_text  # noqa: E402  (needs the p
 # every other lever, so the experiment is defined in one place.
 _ENABLE_THINKING = "false" if "no-thinking" in ACTIVE_ARMS else "true"
 
+# Arm `reasoning-effort`. Qwen3.8-27B defaults to `xhigh` and our stack has never set this, so
+# every run so far inherited it. Empty string means "send nothing", which keeps the request
+# byte-identical to previous runs -- so the arm is off at the env level as well as the patch level.
+_REASONING_EFFORT = "low" if "reasoning-effort" in ACTIVE_ARMS else ""
+
 # Seconds an interactive Save & Run may spend, or 0 for "no cap, use the deploy target's own
 # budget". A cap exists because an interactive run spends the weekly GPU quota and a run killed
 # part-way leaves no completed version to submit -- but a capped run is ALSO not comparable to
@@ -196,9 +201,17 @@ PATCHES: list[tuple[str, str, str]] = [
         "# has already been imported with the old value. Either way the run looks entirely\n"
         "# normal and the arm silently does nothing.\n"
         f"os.environ[\"LOCAL_ANALYZER_ENABLE_THINKING\"] = \"{_ENABLE_THINKING}\"\n"
+        "# Arm `reasoning-effort`. Same load-bearing placement as the two above: this is read\n"
+        "# per-request by openai_compat.build_chat_payload, but the analyzer module around it is\n"
+        "# imported by the next cell's unpickle, so setting it later risks the module having\n"
+        "# cached a config built without it. Empty string sends nothing and inherits Qwen's\n"
+        "# `xhigh` default, which is what every run before this one did.\n"
+        f"os.environ[\"LOCAL_ANALYZER_REASONING_EFFORT\"] = \"{_REASONING_EFFORT}\"\n"
         "print(f\"corvid: max_output -> {os.environ['LOCAL_ANALYZER_MAX_OUTPUT']} "
         "(server default, matches control); \"\n"
-        "      f\"thinking -> {os.environ['LOCAL_ANALYZER_ENABLE_THINKING']}\", flush=True)",
+        "      f\"thinking -> {os.environ['LOCAL_ANALYZER_ENABLE_THINKING']}; \"\n"
+        "      f\"reasoning_effort -> {os.environ['LOCAL_ANALYZER_REASONING_EFFORT'] or 'xhigh (model default)'}\", "
+        "flush=True)",
     ),
     (
         "run-labels",
@@ -364,7 +377,8 @@ def main() -> int:
             raise SystemExit(f"{banned!r} present -- not an intended Corvid-arm change")
     # The stock arm banned every LOCAL_ANALYZER_ override outright. This arm sets exactly one, so the
     # ban becomes an allowlist: any other analyzer knob appearing here is still a build failure.
-    allowed_analyzer_overrides = {"LOCAL_ANALYZER_MAX_OUTPUT", "LOCAL_ANALYZER_ENABLE_THINKING"}
+    allowed_analyzer_overrides = {"LOCAL_ANALYZER_MAX_OUTPUT", "LOCAL_ANALYZER_ENABLE_THINKING",
+                                  "LOCAL_ANALYZER_REASONING_EFFORT"}
     found = set(re.findall(r"LOCAL_ANALYZER_[A-Z_]+", code_only))
     if found - allowed_analyzer_overrides:
         raise SystemExit(f"unexpected analyzer override(s): {sorted(found - allowed_analyzer_overrides)}")
@@ -375,7 +389,8 @@ def main() -> int:
                      # Asserted rather than left free so a build cannot quietly ship the control
                      # while claiming to test the arm -- or the reverse. The value tracks
                      # ACTIVE_ARMS, so this pins whichever of the two the arm selection implies.
-                     f'os.environ["LOCAL_ANALYZER_ENABLE_THINKING"] = "{_ENABLE_THINKING}"'):
+                     f'os.environ["LOCAL_ANALYZER_ENABLE_THINKING"] = "{_ENABLE_THINKING}"',
+                     f'os.environ["LOCAL_ANALYZER_REASONING_EFFORT"] = "{_REASONING_EFFORT}"'):
         if required not in code_only:
             raise SystemExit(f"expected Corvid-arm change {required!r} is missing")
     # Both of the levers that shrink a budget to "save" it have now regressed a run: the thinking cap
