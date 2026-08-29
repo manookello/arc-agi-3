@@ -10,7 +10,7 @@
   "enable_internet": false,
   "keywords": ["gpu"],
   "dataset_sources": [
-    "saltb0x/arc3-vllm-wheelhouse-v0271-cu129",
+    "driessmit1/arc3-vllm-h100-wheelhouse-v3",
     "amosokello451/corvid-source"
   ],
   "kernel_sources": [],

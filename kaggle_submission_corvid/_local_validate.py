@@ -329,6 +329,35 @@ def main() -> int:
             check(f"inactive arm `{arm}` patch `{name}` stayed out",
                   replacement not in src and anchor in src,
                   f"{relpath} is not stock at this anchor")
+    # setup_commands.json is a FROZEN pre-generated copy of inference/framework/kaggle.py, and it
+    # is what Kaggle executes; kaggle.py itself is never imported there. The `mtp-spec` patch first
+    # targeted kaggle.py and was a complete no-op on Kaggle -- v14's log printed the unpatched
+    # launcher and never contained the word "speculative". Assert the marker reaches the file that
+    # actually runs, so a mis-targeted runtime arm fails here instead of costing a run.
+    setup_src = (BUNDLE / "setup_commands.json").read_text(encoding="utf-8")
+
+    # A patch here injects Python into a heredoc, inside a shell command, inside JSON. A syntax
+    # error would surface only on Kaggle, ~17 minutes into a run. Compile it here instead.
+    setup_commands = json.loads(setup_src)
+    for index, command in enumerate(setup_commands):
+        heredoc = re.search(r"<<'PYSETUP'\n(.*?)\nPYSETUP", command, re.S)
+        if not heredoc:
+            continue
+        try:
+            compile(heredoc.group(1), f"setup_commands[{index}]", "exec")
+            check(f"setup_commands[{index}] embedded python compiles", True)
+        except SyntaxError as exc:
+            check(f"setup_commands[{index}] embedded python compiles", False,
+                  f"line {exc.lineno}: {exc.msg}")
+
+    RUNTIME_MARKERS = {"mtp-spec": "--speculative-config"}
+    for arm, marker in RUNTIME_MARKERS.items():
+        present = marker in setup_src
+        check(f"arm `{arm}` reaches setup_commands.json (the file Kaggle runs)",
+              present == (arm in ACTIVE_ARMS),
+              f"marker {marker!r} present={present} but arm active={arm in ACTIVE_ARMS} -- "
+              "patching kaggle.py does not change the run")
+
     # The whole chain, so a rename upstream cannot silently orphan the override.
     check("the flag the arm sets is the one the analyzer reads",
           '_get_env_bool("LOCAL_ANALYZER_ENABLE_THINKING"' in tool_agent_src,

@@ -198,7 +198,17 @@ SETUP = "setup_commands.json"
 # 2026-08-29: `novelty-gate` PASSED and is archived as data/run_archive/noveltygate_v1
 # (dead-action rate 40.7% -> 33.7%). It is therefore the BASELINE from here, not an arm under
 # test, and `mtp-spec` is the single lever this draw adds on top of it.
-ACTIVE_ARMS: set = {"novelty-gate", "mtp-spec", "vllm-0271"}
+#
+# 2026-08-29: `vllm-0271` RAN AND DIED. The wheelhouse installed cleanly (199/199 wheels, exactly
+# as tools/check_wheelhouse.py predicted) and the serving-overlay skip worked, but vLLM 0.27.1's
+# engine never came up:
+#     (EngineCore) RuntimeError: FlashInfer requires GPUs with sm75 or higher
+# on a Blackwell RTX Pro 6000, which is sm_120. flashinfer 0.6.16.post3 built for cu129 cannot
+# probe the device on this pinned docker image, so it misreads the capability and refuses. Nothing
+# offline could have caught that -- the lock file was perfectly consistent. Reverted; the arm is
+# kept in ALL_PATCHES so the finding is not lost, and re-enabling it needs a docker image whose
+# CUDA matches the wheelhouse, or VLLM_ATTENTION_BACKEND set away from FlashInfer.
+ACTIVE_ARMS: set = {"novelty-gate", "mtp-spec"}
 
 ALL_PATCHES: list[tuple[str, str, str, str, str]] = [
     (
@@ -729,48 +739,46 @@ ALL_PATCHES: list[tuple[str, str, str, str, str]] = [
     #
     # `--kv-cache-dtype fp8` is in the reference config too and is deliberately NOT here: KV
     # usage is 44%, so capacity is not the constraint, and it is a separate lever.
+    # TARGET: setup_commands.json, NOT kaggle.py. This patch first went into kaggle.py and had
+    # ZERO effect on the run -- setup_commands.json is a frozen, pre-generated copy of that
+    # module's source and is what Kaggle actually executes; kaggle.py is only what generated it,
+    # months ago, and is never imported there. v14's log printed the unpatched launcher and the
+    # string "speculative" appeared nowhere in it. Any arm that must change RUNTIME behaviour on
+    # Kaggle has to patch this file; patching kaggle.py changes only the repo copy.
     (
         "mtp-spec",
         "mtp-speculative-decoding",
-        SERVING,
-        "        '--max-model-len',\n"
-        "        str(VLLM_MAX_MODEL_LEN),\n"
-        "    ]\n"
-        "    print('Starting vLLM OpenAI server:', ' '.join(cmd), flush=True)\n"
+        SETUP,
+        "print('Starting vLLM OpenAI server:', ' '.join(cmd), flush=True)\\n"
         "    process = subprocess.Popen(cmd, env=vllm_env(), stdout=log_handle, "
-        "stderr=subprocess.STDOUT, text=True)\n"
-        "    VLLM_SERVER_PID.write_text(str(process.pid), encoding='utf-8')\n"
-        "    wait_for_vllm_server()\n",
-        "        '--max-model-len',\n"
-        "        str(VLLM_MAX_MODEL_LEN),\n"
-        "    ]\n"
-        "    # Arm `mtp-spec`: the in-checkpoint MTP draft head, tried once and then dropped if\n"
-        "    # this vLLM build will not take the flag. Falling back leaves the exact serving\n"
-        "    # config noveltygate_v1 ran, so a refusal costs seconds, not the run.\n"
-        "    speculative = ['--speculative-config', '{\"method\":\"mtp\",\"num_speculative_tokens\":3}']\n"
-        "    for index, extra in enumerate((speculative, [])):\n"
-        "        if index:\n"
-        "            log_handle = VLLM_SERVER_LOG.open('w', encoding='utf-8')\n"
-        "        VLLM_SERVER_PID.unlink(missing_ok=True)\n"
-        "        full_cmd = [*cmd, *extra]\n"
-        "        print('Starting vLLM OpenAI server:', ' '.join(full_cmd), flush=True)\n"
+        "stderr=subprocess.STDOUT, text=True)\\n"
+        "    VLLM_SERVER_PID.write_text(str(process.pid), encoding='utf-8')\\n"
+        "    wait_for_vllm_server()\\n",
+        "speculative = ['--speculative-config', '{\\\"method\\\":\\\"mtp\\\","
+        "\\\"num_speculative_tokens\\\":3}']\\n"
+        "    for index, extra in enumerate((speculative, [])):\\n"
+        "        if index:\\n"
+        "            log_handle = VLLM_SERVER_LOG.open('w', encoding='utf-8')\\n"
+        "        VLLM_SERVER_PID.unlink(missing_ok=True)\\n"
+        "        full_cmd = [*cmd, *extra]\\n"
+        "        print('Starting vLLM OpenAI server:', ' '.join(full_cmd), flush=True)\\n"
         "        process = subprocess.Popen(full_cmd, env=vllm_env(), stdout=log_handle, "
-        "stderr=subprocess.STDOUT, text=True)\n"
-        "        VLLM_SERVER_PID.write_text(str(process.pid), encoding='utf-8')\n"
-        "        try:\n"
-        "            wait_for_vllm_server()\n"
-        "        except (RuntimeError, TimeoutError) as exc:\n"
-        "            if not extra:\n"
-        "                raise\n"
-        "            print(f'corvid: vLLM did not start with MTP ({type(exc).__name__}: {exc}); '\n"
-        "                  'retrying without speculative decoding', flush=True)\n"
-        "            try:\n"
-        "                process.kill()\n"
-        "            except Exception:\n"
-        "                pass\n"
-        "            continue\n"
-        "        print(f'corvid: MTP speculative decoding active = {bool(extra)}', flush=True)\n"
-        "        break\n",
+        "stderr=subprocess.STDOUT, text=True)\\n"
+        "        VLLM_SERVER_PID.write_text(str(process.pid), encoding='utf-8')\\n"
+        "        try:\\n"
+        "            wait_for_vllm_server()\\n"
+        "        except (RuntimeError, TimeoutError) as exc:\\n"
+        "            if not extra:\\n"
+        "                raise\\n"
+        "            print('corvid: vLLM did not start with MTP: ' + str(exc)[:200] + "
+        "'; retrying without speculative decoding', flush=True)\\n"
+        "            try:\\n"
+        "                process.kill()\\n"
+        "            except Exception:\\n"
+        "                pass\\n"
+        "            continue\\n"
+        "        print('corvid: MTP speculative decoding active = ' + str(bool(extra)), flush=True)\\n"
+        "        break\\n",
     ),
     # --- vllm-0271: replace the serving runtime -------------------------------------------------
     #
