@@ -167,6 +167,47 @@ the trustworthy one — it is the metric with the r = −0.797 correlation, and 
 distinguish real events from the system prompt, which embeds the same key in every event. Gate on
 `dead_action_rate.py`; treat `score_run.py`'s dead-action line as indicative only.
 
+## What a solved game actually looks like, and the one thing the harness never tells the model
+
+Read from ground-truth replays (`jihangli1121/arc-agi-3-replays-v1`, CC BY 4.0) with
+`tools/replay_solution.py`. **Analysis only** -- these are the public 25, which the scored rerun
+does not play, so nothing game-specific may be shipped. What transfers is the shape.
+
+| game | full solution | cumulative actions to reach level 1, 2, 3 | reachable at our ~88/game |
+|---|---|---|---|
+| sk48 | 696 actions, 8 levels | 15, 47, 82 | **level 3** |
+| tr87 | 317 actions, 6 levels | 37, 67, 106 | **level 2** |
+| wa30 | 1564 actions, 9 levels | 125, 183, 442 | level 0 |
+
+**sk48's level 1 takes 15 actions. We spend 45-87 on it and fail.** So for the early levels the
+action budget is not the binding constraint -- competence is. sk48 should be reaching level 3
+inside the budget we already give it. wa30 is the opposite: level 1 alone needs 125 actions and we
+allocate 88, so it is out of reach on budget grounds no matter how well it plays.
+
+That is the split. Early levels are a competence problem; deep levels are a budget problem that no
+harness change can reach (a full sweep would need ~21,000 actions against our 2,216).
+
+**The missing capability.** Here is sk48's level 1, rendered through `board_view.track_objects`:
+
+    ACTION1   moved: gx4 at (32,13) moved (+6,+0), Gx8 at (22,13) moved (+12,+0)
+    ACTION3   moved: Rx16 at (19,42) moved (+0,-6)
+    ACTION4   -> level 1 complete
+
+Different objects move different distances on the same key -- `gx4` by 6, `Gx8` by 12. That is the
+rule the game requires you to infer, and it is only visible if you can see objects *move*.
+
+`grep` over the Corvid agent for `moved`, `movement`, `displacement`, `offset`, `track_objects`
+returns **zero hits**. The model receives `current_frame.segmentation`, `previous_frame`, a
+**boolean** `board_changed`, and the instruction to "compare `previous_frame` to `current_frame`"
+itself. To learn sk48's rule it must segment both frames, solve the cross-frame object matching,
+and compute per-object offsets -- in Python it writes itself, every turn, inside a 60 s box, while
+`xhigh` reasoning eats the budget.
+
+We already have that matcher: `agent/board_view.track_objects`, with the
+translation-invariant-hash bug fixed and 23 tests behind it. Corvid does not have even the buggy
+version. Computing it costs zero LLM tokens and replaces work the model currently has to do for
+itself before it can begin reasoning.
+
 ## Both ways of buying actions have now failed — `mtpspec_v1` and `reasoning_low_v1`
 
 There are only two ways to get more actions out of a fixed clock: raise throughput, or lower
