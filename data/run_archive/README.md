@@ -1,5 +1,37 @@
 # Run archive — offline Kaggle runs, paired with their leaderboard score
 
+## How to judge a run — read this before quoting any number
+
+**Never gate on offline mean score.** It is *anti*-correlated with the leaderboard, and this is
+now confirmed twice from independent data:
+
+* our archive: **r = −0.617**
+* six other teams, self-reported in Kaggle discussion 732854: **r = −0.445**. The highest local
+  score in that thread (6.8) has nearly the worst leaderboard (1.19); the lowest (2.8) has the
+  best (2.40).
+
+Gate on these three instead, in this order:
+
+1. **`python tools/dead_action_rate.py BASELINE NEW`** — pooled dead-action rate, r = −0.797,
+   permutation p = 0.019. The only offline metric that has ever ranked configs correctly.
+2. **level-ups per 100 actions** (printed by the same tool). Catches the failure mode dead-rate
+   misses: an arm that buys actions and spends them worse. `reasoning_low_v1` doubled actions and
+   halved this.
+3. **breadth on the 252 ARC-Interactive community games** —
+   `run_offline_test.py --env-dir <arc-interactive>/environment_files`. The bundled 25 are
+   saturated (all beatable by non-intelligent play, 18 via an `ACTION6(0,0)` bypass) and the
+   scored rerun plays 110 unseen games.
+
+Two failure families are closed; do not reopen either without new evidence:
+
+* **buying more actions** — `batching` (−6%), `output-cap` (null), `context-window` (−42%),
+  `mtp-spec` (+27% decode, 0 actions), `reasoning-effort` (+88% actions, −19% levels),
+  `serving-v22` (+20% actions, dead 45.1%). Action count is not the constraint; action quality is.
+* **tuning the serving config** — the four above plus `vllm-0271` (FlashInfer refused Blackwell),
+  and romantamrazov's own V31 config scores 1.60 in the wild.
+
+---
+
 Every historical run artifact previously lived only in per-session Claude scratchpads under
 `%TEMP%`, which are cleaned without warning. `tools/dead_action_rate.py` — the only offline metric
 that has ever correlated with the leaderboard — needs `intermediate_states.pkl`, so losing these
