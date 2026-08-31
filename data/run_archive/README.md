@@ -167,6 +167,42 @@ the trustworthy one — it is the metric with the r = −0.797 correlation, and 
 distinguish real events from the system prompt, which embeds the same key in every event. Gate on
 `dead_action_rate.py`; treat `score_run.py`'s dead-action line as indicative only.
 
+## The community independently reproduces the anti-correlation
+
+Kaggle discussion **732854**, "What are your agents scoring on the 25 public games?" (Reki,
+2026-08-04). Competitors volunteered paired local-vs-leaderboard numbers, which is the exact
+comparison this file's r = -0.617 is built on -- from six other teams' data:
+
+| who | local 25 | leaderboard |
+|---|---:|---:|
+| daoviet | 6.8 | 1.19 |
+| Nick Pellegrin | 5.0-5.4 | 1.4-1.8 |
+| OverfitOracle | 5.0+ | 1.60 |
+| Fususu | 3.8 | 0.9-1.8 |
+| Scott Le Grand | 3.8 | 0.90 |
+| **mikelou1** | **2.8** | **2.40** |
+| *us, `corvid_rebrand_control`* | *4.03* | *2.18* |
+
+**Pearson r = -0.445** on their numbers (n=6, ranges at midpoint), against **-0.617** on ours.
+Two independent datasets, same sign. The highest local score in the thread (6.8) has nearly the
+worst leaderboard (1.19); the lowest local (2.8) has the best (2.40) -- better than our own 2.18.
+
+This is the strongest external evidence we have that gating on offline mean is actively harmful,
+and it is worth more than any single result in this file: it is not our measurement error.
+
+Other things the thread settles:
+
+* **Nobody is winning games.** "won games: 0/25 so far" went unchallenged. Our 0/25 is normal.
+* **A 5.0+ local harness is not a good harness.** OverfitOracle: "completely redesigned ... the
+  harness + model achieving 5.0+ stable on public 25" -> 1.6 on the 110.
+* **Game-specific solvers do not transfer.** Scott Le Grand built per-game solvers with a frontier
+  model, cleared 7 of 25 and 116/183 levels at ~38% RHAE, and still submits at ~0.9. Exactly why
+  the ground-truth replays stay analysis-only.
+* Reki's open question -- "has anyone found a small subset of the public games that predicts
+  leaderboard performance well?" -- is still unanswered in the thread. Our answer is that no
+  subset does, because the statistic is wrong, not the sample: gate on dead-action rate
+  (r = -0.797) and use the 252 community games for breadth.
+
 ## What a solved game actually looks like, and the one thing the harness never tells the model
 
 Read from ground-truth replays (`jihangli1121/arc-agi-3-replays-v1`, CC BY 4.0) with
