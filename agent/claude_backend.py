@@ -9,6 +9,7 @@ the Duck harness's Python tool starts fresh every call.
 
 import json
 import logging
+import os
 import shutil
 import subprocess
 import time
@@ -56,11 +57,36 @@ class ClaudeTurnResult:
     error: Optional[str] = None
 
 
+# 90 s was tuned for haiku and is too tight for the bigger models. On a 2026-08-30 opus run of
+# sk48, actions took 60-75 s and lengthened as the prompt grew: two of the first eighteen burned
+# all three attempts on timeouts, and the caller silently substituted a fallback action. That is
+# worse than a slow run, because the resulting trace is a mix of model decisions and harness
+# guesses with nothing in the output marking which is which.
+#
+# Scale with the model rather than picking one number: haiku is quick, opus thinks. Override with
+# CLAUDE_TURN_TIMEOUT_S when a specific run needs something else.
+_DEFAULT_TIMEOUT_S = {"haiku": 90.0, "sonnet": 180.0, "opus": 300.0}
+
+
+def default_timeout_s(model: str) -> float:
+    override = os.environ.get("CLAUDE_TURN_TIMEOUT_S", "").strip()
+    if override:
+        try:
+            return float(override)
+        except ValueError:
+            pass
+    key = str(model or "").strip().lower()
+    for name, value in _DEFAULT_TIMEOUT_S.items():
+        if name in key:
+            return value
+    return 180.0
+
+
 def ask_claude(
     prompt: str,
     model: str = "haiku",
     system_prompt: Optional[str] = None,
-    timeout_s: float = 90.0,
+    timeout_s: Optional[float] = None,
     max_retries: int = 2,
 ) -> ClaudeTurnResult:
     """Send one stateless prompt to headless Claude Code and parse a structured action.
@@ -70,7 +96,13 @@ def ask_claude(
     prompts), and `--json-schema` to force a strictly-typed JSON response.
     The (static, identical every turn) `system_prompt` is passed separately via
     `--append-system-prompt` so its content can be cache-hit across turns.
+
+    `timeout_s=None` picks a per-model default: a timeout that fires does not
+    fail loudly, it hands the caller a fallback action that looks like a model
+    decision in the log.
     """
+    if timeout_s is None:
+        timeout_s = default_timeout_s(model)
     cmd = [
         CLAUDE_BIN,
         "-p",

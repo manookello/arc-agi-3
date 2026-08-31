@@ -79,6 +79,14 @@ def play_game(
     best_levels_completed = 0
     best_win_levels = 0
 
+    # A run that loses the backend keeps playing. On 2026-08-30 the Claude usage limit was
+    # reached mid-run and the loop spent 77 more actions on sk48 and all 95 on tr87 emitting
+    # `valid_names[0]`, at zero cost and zero information -- about 40 minutes of wall clock and
+    # a log that reads like a finished game. Consecutive fallbacks mean the backend is gone, not
+    # that the model has opinions; stop and say so.
+    consecutive_fallbacks = 0
+    MAX_CONSECUTIVE_FALLBACKS = 5
+
     # GAME_OVER is not final -- RESET and keep trying within the action budget,
     # same as the official starter kit's is_done() (which only stops on WIN).
     while frame.state != GameState.WIN and result.actions_taken < max_actions:
@@ -114,6 +122,19 @@ def play_game(
             chosen_name = turn.action if turn.action in valid_names else valid_names[0]
             x, y, reason = turn.x, turn.y, turn.reason
             cost_usd, duration_ms, call_error = turn.cost_usd, turn.duration_ms, turn.error
+            if call_error:
+                consecutive_fallbacks += 1
+                if consecutive_fallbacks >= MAX_CONSECUTIVE_FALLBACKS:
+                    result.error = (
+                        f"backend unavailable: {consecutive_fallbacks} consecutive failed calls "
+                        f"(last: {str(call_error)[:120]}). Stopped after "
+                        f"{result.actions_taken} actions rather than spend the budget on "
+                        "fallback actions."
+                    )
+                    logger.error("[%s] %s", game_id, result.error)
+                    break
+            else:
+                consecutive_fallbacks = 0
 
         action_enum = GameAction.from_name(chosen_name)
         data: dict[str, Any] = {}
@@ -148,10 +169,15 @@ def play_game(
         best_win_levels = max(best_win_levels, next_frame.win_levels)
 
         if verbose:
+            # Mark the turns the model did not actually choose. On a failed call the
+            # line above falls back to `valid_names[0]`, which reads in the log exactly
+            # like a decision; an opus run of sk48 had 2 of its first 18 actions
+            # substituted this way and nothing said so.
+            substituted = " FALLBACK(no model action: " + str(call_error)[:60] + ")" if call_error else ""
             logger.info(
                 f"[{game_id}] #{result.actions_taken} {chosen_name} -> "
                 f"{next_frame.state.name} lvl={next_frame.levels_completed} "
-                f"(${cost_usd:.4f}, {duration_ms}ms)"
+                f"(${cost_usd:.4f}, {duration_ms}ms){substituted}"
             )
 
         prev_view = cur_view
