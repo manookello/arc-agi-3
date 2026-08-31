@@ -216,7 +216,17 @@ COMPAT = "src/ARC3-Inference/inference/utils/openai_compat.py"
 # data/run_archive/mtpspec_v1. Turned OFF -- it costs KV headroom (44% -> 80%) and doubles prefill
 # for nothing. The finding it produced is why `reasoning-effort` is now the arm: a turn is
 # time-boxed, so throughput becomes thinking, and only the divisor is left to move.
-ACTIVE_ARMS: set = {"novelty-gate", "serving-v31"}
+#
+# 2026-08-31: `serving-v31` RAN AND FAILED. Rung 0 (with --no-enable-chunked-prefill) timed out
+# and it fell back to rung 1 = V22 (fp8 KV + MTP3 + async-scheduling), archived as
+# data/run_archive/servingv22_v1: +20% actions, and dead-action 33.7% -> 45.1%, levels 27 -> 25,
+# games scoring 18 -> 19. Breadth up, depth down -- the same trade reasoning_low_v1 made, milder.
+# That is five arms that bought actions and lost levels. OFF.
+#
+# The tree is back to exactly what produced noveltygate_v1 (4.34 mean, 27 levels, 18/25,
+# dead-action 33.7%), which is the only arm that ever passed the gate and has never been
+# submitted. Every leaderboard number we hold predates it.
+ACTIVE_ARMS: set = {"novelty-gate"}
 
 ALL_PATCHES: list[tuple[str, str, str, str, str]] = [
     (
