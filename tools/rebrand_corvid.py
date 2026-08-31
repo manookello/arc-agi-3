@@ -1,4 +1,4 @@
-﻿"""Produce `notebooks/corvid-source/` from the stock upstream tree.
+"""Produce `notebooks/corvid-source/` from the stock upstream tree.
 
 The 2.18/2.16 artifact runs `notebooks/taaf-source-stock/`, a byte-identical copy of keithtyser's
 serving source. We keep that tree untouched forever -- it is the only thing we can diff against when a
@@ -226,7 +226,7 @@ COMPAT = "src/ARC3-Inference/inference/utils/openai_compat.py"
 # The tree is back to exactly what produced noveltygate_v1 (4.34 mean, 27 levels, 18/25,
 # dead-action 33.7%), which is the only arm that ever passed the gate and has never been
 # submitted. Every leaderboard number we hold predates it.
-ACTIVE_ARMS: set = {"novelty-gate"}
+ACTIVE_ARMS: set = {"novelty-gate", "motion-channel"}
 
 ALL_PATCHES: list[tuple[str, str, str, str, str]] = [
     (
@@ -730,6 +730,189 @@ ALL_PATCHES: list[tuple[str, str, str, str, str]] = [
         "                    \"That plan is going in circles. Re-read the board and try a \"\n"
         "                    \"different approach rather than re-issuing the same sequence.\"\n"
         "                )\n",
+    ),
+    # --- motion-channel: tell the model an object moved ----------------------------------------
+    #
+    # Five arms bought the model more actions and every one lost levels. This is the first that
+    # tries to make an action worth more, and it comes from reading how the games are actually
+    # solved (tools/replay_solution.py over the CC-BY ground-truth replays). sk48 level 1 is:
+    #
+    #     ACTION1   gx4 at (32,13) moved (+6,+0),  Gx8 at (22,13) moved (+12,+0)
+    #     ACTION3   Rx16 at (19,42) moved (+0,-6)
+    #     ACTION4   -> level 1 complete
+    #
+    # Different objects move different distances on the same key. That is the rule the game turns
+    # on, and it is only visible if you can see objects MOVE.
+    #
+    # grep over this agent for moved|movement|displacement|offset returns zero hits. Worse,
+    # prompts.py points the model at "cross-frame object hashes" for identity -- and _object_hash
+    # is translation-invariant BY CONSTRUCTION, so a moved object has the identical hash in both
+    # frames. The harness hands the model the one signal that cannot see motion, then asks it to
+    # solve cross-frame object matching itself, in Python it writes each turn, inside a 60 s box.
+    #
+    # Ported from agent/board_view.py's track_objects (the same hash-matching bug, found and fixed
+    # there, with 23 tests behind it). Costs ZERO model tokens to compute. The output is capped
+    # hard: prefill is already 84% of this run's token work, and a verbose channel would fail the
+    # way context-window did.
+    #
+    # segmentation.py is spliced verbatim into the sandbox bootstrap
+    # (python_tool_sandbox.py:398), so this adds no imports beyond the hashlib already there.
+    (
+        "motion-channel",
+        "motion-matcher",
+        "src/ARC3-Inference/inference/utils/segmentation.py",
+        '    return {"nodes": nodes, "adjacency_list": adjacency_list}\n',
+        '    return {"nodes": nodes, "adjacency_list": adjacency_list}\n'
+        "\n"
+        "\n"
+        "def _anchor(node):\n"
+        '    """Top-left of the node\'s bounding box.\n'
+        "\n"
+        "    Under a pure translation every cell shifts by the same offset, so this anchor shifts\n"
+        "    by exactly that offset. `boundary` holds the outer contour's corner points, whose\n"
+        '    min row/col is the bounding box, so no `cells` field is needed."""\n'
+        '    pts = node.get("cells") or node.get("boundary") or []\n'
+        "    if not pts:\n"
+        "        return (0, 0)\n"
+        "    return (min(p[0] for p in pts), min(p[1] for p in pts))\n"
+        "\n"
+        "\n"
+        "# Matching is O(prev*cur) inside one hash bucket; a board of alternating single cells\n"
+        "# would put thousands of same-shape objects in one. Past this many pairs, fall back to\n"
+        "# pairing in segmentation order, which is still a correct 1:1 assignment.\n"
+        "_MAX_MATCH_PAIRS = 4096\n"
+        "\n"
+        "\n"
+        "def track_objects(prev_nodes, cur_nodes):\n"
+        '    """Match objects across two frames so a move is reported as a move.\n'
+        "\n"
+        "    Comparing SETS of shape hashes cannot work: _object_hash is translation-invariant, so\n"
+        "    an object that merely moved is in both sets and reads as no change at all. Match\n"
+        "    instances within a hash bucket, nearest anchor first, so an object is paired with the\n"
+        '    instance of itself that moved least."""\n'
+        "    prev_by, cur_by = {}, {}\n"
+        "    for node in prev_nodes:\n"
+        '        prev_by.setdefault(node["hash"], []).append(node)\n'
+        "    for node in cur_nodes:\n"
+        '        cur_by.setdefault(node["hash"], []).append(node)\n'
+        "\n"
+        "    moved, added, removed, still = [], [], [], 0\n"
+        "    for shape, previous in prev_by.items():\n"
+        "        current = cur_by.get(shape, [])\n"
+        "        if not current:\n"
+        "            removed.extend(previous)\n"
+        "            continue\n"
+        "        if len(previous) * len(current) > _MAX_MATCH_PAIRS:\n"
+        "            pairs = [(i, i) for i in range(min(len(previous), len(current)))]\n"
+        "        else:\n"
+        "            cand = sorted(\n"
+        "                (abs(_anchor(p)[0] - _anchor(c)[0]) + abs(_anchor(p)[1] - _anchor(c)[1]), i, j)\n"
+        "                for i, p in enumerate(previous) for j, c in enumerate(current))\n"
+        "            used_p, used_c, pairs = set(), set(), []\n"
+        "            for _, i, j in cand:\n"
+        "                if i in used_p or j in used_c:\n"
+        "                    continue\n"
+        "                used_p.add(i)\n"
+        "                used_c.add(j)\n"
+        "                pairs.append((i, j))\n"
+        "        mp = set(i for i, _ in pairs)\n"
+        "        mc = set(j for _, j in pairs)\n"
+        "        for i, j in pairs:\n"
+        "            (br, bc), (ar, ac) = _anchor(previous[i]), _anchor(current[j])\n"
+        "            if (br, bc) == (ar, ac):\n"
+        "                still += 1\n"
+        "            else:\n"
+        "                moved.append((previous[i], current[j], ar - br, ac - bc))\n"
+        "        removed.extend(p for i, p in enumerate(previous) if i not in mp)\n"
+        "        added.extend(c for j, c in enumerate(current) if j not in mc)\n"
+        "    for shape, current in cur_by.items():\n"
+        "        if shape not in prev_by:\n"
+        "            added.extend(current)\n"
+        '    return {"moved": moved, "added": added, "removed": removed, "still": still}\n'
+        "\n"
+        "\n"
+        "def motion_text(prev_seg, cur_seg, color_chars=None, limit=6):\n"
+        '    """One compact line naming what moved, appeared and vanished.\n'
+        "\n"
+        "    Deliberately short. Prefill is already ~84% of this run\'s token work, so a channel\n"
+        "    that dumps the whole board would cost more than the reasoning it saves. The largest\n"
+        "    object is dropped as background: its hash changes on any single-cell change elsewhere,\n"
+        '    which would report a spurious move every turn."""\n'
+        "    def _fg(seg):\n"
+        '        nodes = (seg or {}).get("nodes") or []\n'
+        "        if not nodes:\n"
+        "            return []\n"
+        '        bg = max(nodes, key=lambda n: n["pixels"])["hash"]\n'
+        '        return [n for n in nodes if n["hash"] != bg]\n'
+        "\n"
+        "    t = track_objects(_fg(prev_seg), _fg(cur_seg))\n"
+        "    parts = []\n"
+        '    for before, _after, dr, dc in t["moved"][:limit]:\n'
+        "        r, c = _anchor(before)\n"
+        "        parts.append(\"%sx%d (%d,%d) [%+d,%+d]\"\n"
+        '                     % (before["color"], before["pixels"], r, c, dr, dc))\n'
+        '    if len(t["moved"]) > limit:\n'
+        '        parts.append("+%d more moved" % (len(t["moved"]) - limit))\n'
+        '    for label, group in (("appeared", t["added"]), ("vanished", t["removed"])):\n'
+        "        if group:\n"
+        '            parts.append("%s %d" % (label, len(group)))\n'
+        '    return "; ".join(parts)\n',
+    ),
+    (
+        "motion-channel",
+        "motion-in-action-result",
+        SOLVER,
+        '            "board_changed": board_changed,\n',
+        '            "board_changed": board_changed,\n'
+        "            # Arm `motion-channel`: WHICH objects moved and by how much, not just whether\n"
+        "            # anything changed. Both grids are already in hand here, so this costs no\n"
+        "            # model tokens -- it replaces cross-frame matching the model otherwise has to\n"
+        "            # write and run itself before it can start reasoning.\n"
+        '            "moved": _motion_between(previous_grid, _grid_from_state(new_state)),\n',
+    ),
+    # Anchored on artifact_stem, NOT on _grid_from_state, because `novelty-gate-helpers` already
+    # prepends its block to that same line. Two patches sharing an anchor both apply, but the
+    # second one inserts between the first's inserted block and the anchor, so the first's
+    # replacement text is no longer contiguous and bundle_source's exact-substring policy check
+    # reports it missing from a tree that in fact contains it. Distinct anchors, distinct patches.
+    (
+        "motion-channel",
+        "motion-helper",
+        SOLVER,
+        'def artifact_stem(value: str) -> str:\n'
+        '    return re.sub(r"[^A-Za-z0-9_.-]+", "_", value)\n',
+        'def artifact_stem(value: str) -> str:\n'
+        '    return re.sub(r"[^A-Za-z0-9_.-]+", "_", value)\n'
+        "\n"
+        "\n"
+        "def _motion_between(before, after) -> str:\n"
+        '    """Compact per-object motion between two grids, or "" if nothing is comparable."""\n'
+        "    try:\n"
+        "        from inference.utils.segmentation import motion_text, segment_layer\n"
+        "        from inference.utils.grid_utils import ARC_COLOR_CHARS as _CC\n"
+        "    except Exception:\n"
+        '        return ""\n'
+        "    try:\n"
+        "        if not before or not after or len(before) != len(after):\n"
+        '            return ""\n'
+        "        return motion_text(segment_layer([list(r) for r in before], _CC),\n"
+        "                           segment_layer([list(r) for r in after], _CC))\n"
+        "    except Exception:\n"
+        '        return ""\n',
+    ),
+    (
+        "motion-channel",
+        "motion-prompt-line",
+        PROMPTS,
+        '    "- Use `current_frame.segmentation` as your primary view of the board -- objects, '
+        'colors, containment, adjacency, and cross-frame object hashes.\\n"\n',
+        '    "- Use `current_frame.segmentation` as your primary view of the board -- objects, '
+        'colors, containment, adjacency, and cross-frame object hashes.\\n"\n'
+        '    "- `last_action_result[\'moved\']` names WHICH objects moved and by how much, as '
+        '`colorXsize (row,col) [dr,dc]`. Read it before re-deriving motion yourself: object '
+        'hashes are translation-invariant, so a moved object has the SAME hash in both frames '
+        'and hash comparison alone cannot see movement. Different objects often move different '
+        'distances on the same action -- that difference is usually the mechanic.\\n"\n',
     ),
     # --- serving-v31: the four serving flags as one package ------------------------------------
     #

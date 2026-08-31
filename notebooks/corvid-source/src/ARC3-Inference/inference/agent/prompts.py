@@ -76,6 +76,7 @@ MULTIMODAL_CONTEXT_ADDENDUM = (
 PYTHON_ADDENDUM = (
     "\n\nPython tool guidance:\n"
     "- Use `current_frame.segmentation` as your primary view of the board -- objects, colors, containment, adjacency, and cross-frame object hashes.\n"
+    "- `last_action_result['moved']` names WHICH objects moved and by how much, as `colorXsize (row,col) [dr,dc]`. Read it before re-deriving motion yourself: object hashes are translation-invariant, so a moved object has the SAME hash in both frames and hash comparison alone cannot see movement. Different objects often move different distances on the same action -- that difference is usually the mechanic.\n"
     "- Use `current_frame.ascii` only to read a small, specific region of the board when `segmentation` is not enough; never use it to scan or summarize the whole board.\n"
     "- Every `python` tool call starts fresh. Re-import modules or re-define any custom utility logic you need.\n"
     "- The only importable standard-library modules are: bisect, collections, copy, fractions, functools, heapq, itertools, json, math, operator, random, re, statistics, string.\n"

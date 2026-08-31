@@ -90,6 +90,22 @@ def artifact_stem(value: str) -> str:
     return re.sub(r"[^A-Za-z0-9_.-]+", "_", value)
 
 
+def _motion_between(before, after) -> str:
+    """Compact per-object motion between two grids, or "" if nothing is comparable."""
+    try:
+        from inference.utils.segmentation import motion_text, segment_layer
+        from inference.utils.grid_utils import ARC_COLOR_CHARS as _CC
+    except Exception:
+        return ""
+    try:
+        if not before or not after or len(before) != len(after):
+            return ""
+        return motion_text(segment_layer([list(r) for r in before], _CC),
+                           segment_layer([list(r) for r in after], _CC))
+    except Exception:
+        return ""
+
+
 _NOVELTY_BORDER = 3
 
 # Consecutive dead actions tolerated before a batch is cut short. From the sweep in
@@ -757,6 +773,11 @@ class _HarnessGameSession:
             "state": raw_state.name,
             "valid_actions": to_model_actions(_engine_action_names(self.game)),
             "board_changed": board_changed,
+            # Arm `motion-channel`: WHICH objects moved and by how much, not just whether
+            # anything changed. Both grids are already in hand here, so this costs no
+            # model tokens -- it replaces cross-frame matching the model otherwise has to
+            # write and run itself before it can start reasoning.
+            "moved": _motion_between(previous_grid, _grid_from_state(new_state)),
             "done": raw_state == arcengine.GameState.WIN,
             "level_completed": level_completed,
             "game_over": raw_state == arcengine.GameState.GAME_OVER,
