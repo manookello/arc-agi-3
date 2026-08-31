@@ -900,6 +900,45 @@ ALL_PATCHES: list[tuple[str, str, str, str, str]] = [
         "    except Exception:\n"
         '        return ""\n',
     ),
+    # WITHOUT THIS PATCH THE WHOLE ARM IS INERT. `_compact_action_result` builds a NEW dict from
+    # a fixed whitelist -- it is not a passthrough. `stop_reason` and `stop_detail` survive only
+    # because they are listed explicitly. v18 ran 2h12m with `moved` computed in the solver and
+    # silently dropped here, and came back a null repeat of the baseline (dead 34.4% vs 33.7%,
+    # 26 levels vs 27) because the model never saw a single motion line.
+    (
+        "motion-channel",
+        "motion-into-model-payload",
+        TOOL_AGENT,
+        '            "board_changed": bool(payload.get("board_changed")),\n'
+        '            "done": bool(payload.get("done")),\n',
+        '            "board_changed": bool(payload.get("board_changed")),\n'
+        '            "moved": payload.get("moved") or "",\n'
+        '            "done": bool(payload.get("done")),\n',
+    ),
+    # A batch executes several actions and `final_payload` copies only the LAST one, so without
+    # this the model sees one motion line per turn no matter how many actions it committed --
+    # and cannot pair an action with its effect, which is the entire point. Pair them explicitly,
+    # capped, because prefill is already ~84% of token work.
+    (
+        "motion-channel",
+        "motion-per-action-in-batch",
+        SOLVER,
+        '        final_payload["board_changed"] = any(\n'
+        '            bool(item.get("board_changed")) for item in executed_payloads\n'
+        "        )\n",
+        '        final_payload["board_changed"] = any(\n'
+        '            bool(item.get("board_changed")) for item in executed_payloads\n'
+        "        )\n"
+        "        _moves = [\n"
+        '            "%s: %s" % (item.get("action_display") or item.get("action_name") or "?",\n'
+        '                        item.get("moved"))\n'
+        '            for item in executed_payloads if item.get("moved")\n'
+        "        ]\n"
+        "        if _moves:\n"
+        '            final_payload["moved"] = "  |  ".join(_moves[:4]) + (\n'
+        '                "  |  +%d more actions moved things" % (len(_moves) - 4)\n'
+        "                if len(_moves) > 4 else \"\")\n",
+    ),
     (
         "motion-channel",
         "motion-prompt-line",

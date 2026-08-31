@@ -370,6 +370,26 @@ def main() -> int:
               cap_cell >= setup_cell >= 0 and cap_cell < pickle_cell,
               "same module-import ordering as the thinking flag")
 
+    # Computing a field is not the same as the model seeing it. `_compact_action_result` builds a
+    # NEW dict from a fixed whitelist, so a field added to the solver payload is dropped unless it
+    # is named there too. v18 burned 2h12m with `moved` computed and silently discarded, and came
+    # back a null repeat of the baseline. Assert the whole chain: computed in the solver, admitted
+    # by the whitelist, and described to the model in the prompt.
+    if "motion-channel" in ACTIVE_ARMS:
+        solver_src = (BUNDLE / "src" / "ARC3-Inference" / "inference" / "framework"
+                      / "solver.py").read_text(encoding="utf-8")
+        prompts_src = (BUNDLE / "src" / "ARC3-Inference" / "inference" / "agent"
+                       / "prompts.py").read_text(encoding="utf-8")
+        check("motion: solver computes `moved`", '"moved": _motion_between(' in solver_src)
+        check("motion: the model payload whitelist admits `moved`",
+              '"moved": payload.get("moved")' in tool_agent_src,
+              "_compact_action_result is a whitelist, not a passthrough -- the field is dropped")
+        check("motion: batched actions are paired with their motion",
+              'final_payload["moved"]' in solver_src,
+              "final_payload copies only the last action, so a batch would report one line")
+        check("motion: the prompt tells the model the field exists",
+              "moved']" in prompts_src or '`moved`' in prompts_src)
+
     RUNTIME_MARKERS = {"serving-v31": "--no-enable-chunked-prefill"}
     for arm, marker in RUNTIME_MARKERS.items():
         present = marker in setup_src

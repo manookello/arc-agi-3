@@ -706,6 +706,15 @@ class _HarnessGameSession:
         final_payload["board_changed"] = any(
             bool(item.get("board_changed")) for item in executed_payloads
         )
+        _moves = [
+            "%s: %s" % (item.get("action_display") or item.get("action_name") or "?",
+                        item.get("moved"))
+            for item in executed_payloads if item.get("moved")
+        ]
+        if _moves:
+            final_payload["moved"] = "  |  ".join(_moves[:4]) + (
+                "  |  +%d more actions moved things" % (len(_moves) - 4)
+                if len(_moves) > 4 else "")
         final_payload["stopped_early"] = len(executed_payloads) < batch_size
         if stop_reason is not None:
             final_payload["stop_reason"] = stop_reason

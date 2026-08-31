@@ -1423,6 +1423,7 @@ class ToolAgent:
             "state": payload.get("state"),
             "valid_actions": payload.get("valid_actions", []),
             "board_changed": bool(payload.get("board_changed")),
+            "moved": payload.get("moved") or "",
             "done": bool(payload.get("done")),
             "level_completed": bool(payload.get("level_completed")),
             "game_over": bool(payload.get("game_over")),
