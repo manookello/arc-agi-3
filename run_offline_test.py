@@ -104,6 +104,18 @@ def main() -> None:
     parser.add_argument("--workspace", default=None, help="Directory to build per-game agent workspaces in (--solver avo). Defaults to a temp dir.")
     parser.add_argument("--max-actions", type=int, default=80, help="Action cap per game")
     parser.add_argument("--games", type=int, default=None, help="Play only the first N discovered games")
+    parser.add_argument(
+        "--env-dir",
+        default=None,
+        help=(
+            "environment_files directory to play. Defaults to the bundled competition 25. "
+            "Point it at the ARC-Interactive community set (kaggle datasets download "
+            "poonszesen/arc-interactive-community) for 252 games / 832 levels -- the bundled 25 "
+            "are saturated (all beatable by non-intelligent play, 18 via an ACTION6(0,0) engine "
+            "bypass) and their mean score is ANTI-correlated with the leaderboard at r = -0.617, "
+            "so they are a poor pre-submission gate. The scored rerun plays 110 unseen games."
+        ),
+    )
     parser.add_argument("--game-id", default=None, help="Play only games whose id starts with this prefix")
     parser.add_argument("--out", default=None, help="Write full JSON results to this path")
     parser.add_argument("--quiet", action="store_true", help="Suppress per-turn logging")
@@ -116,9 +128,12 @@ def main() -> None:
         datefmt="%H:%M:%S",
     )
 
+    env_dir = Path(args.env_dir) if args.env_dir else ENV_DIR
+    if not env_dir.is_dir():
+        raise SystemExit(f"--env-dir does not exist: {env_dir}")
     arcade = arc_agi.Arcade(
         operation_mode=arc_agi.OperationMode.OFFLINE,
-        environments_dir=str(ENV_DIR),
+        environments_dir=str(env_dir),
     )
     envs = arcade.get_environments()
     game_ids = [e.game_id for e in envs]
