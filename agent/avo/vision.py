@@ -46,13 +46,20 @@ from typing import Any, Optional, Sequence
 
 logger = logging.getLogger("avo.vision")
 
-try:  # PIL ships in the Kaggle base image, not in our wheelhouse.
-    from PIL import Image, ImageDraw
+# PIL ships in the Kaggle base image, not in our wheelhouse.
+#
+# `Image` ONLY. Do not add `ImageDraw` here: it imports `_Ink` from `PIL._typing`,
+# which does not exist in the Pillow that ends up on the path once the vLLM
+# site-packages overlay is prepended. Corvid v20 died on exactly that --
+# `cannot import name '_Ink' from 'PIL._typing'`, once per game, every image
+# render raising, 0 actions in 12.6 seconds. Grid lines are drawn by pasting
+# solid strips instead, which is equally C-level and needs nothing but `Image`.
+try:
+    from PIL import Image
 
     _PIL_ERROR: Optional[str] = None
 except Exception as exc:  # pragma: no cover - exercised only where PIL is absent
     Image = None  # type: ignore[assignment]
-    ImageDraw = None  # type: ignore[assignment]
     _PIL_ERROR = repr(exc)
 
 
@@ -156,16 +163,25 @@ def render_png_data_url(
                 # cells, so the result stays exactly (cols*scale, rows*scale) --
                 # 512x512 for a 64x64 board at 8x, as VISTA specifies.
                 #
-                # Via ImageDraw, not a pixel loop: at 8x the loop wrote ~66k
-                # pixels one call at a time and cost 49 ms of a 60 ms render.
-                # 25 games render concurrently on one Kaggle box, so that is real
-                # CPU taken from the thing we are trying to speed up.
-                draw = ImageDraw.Draw(image)
-                width, height = image.size
-                for x in range(scale - 1, width, scale):
-                    draw.line([(x, 0), (x, height - 1)], fill=GRID_LINE_RGB, width=1)
-                for y in range(scale - 1, height, scale):
-                    draw.line([(0, y), (width - 1, y)], fill=GRID_LINE_RGB, width=1)
+                # By pasting solid strips, not a pixel loop and not ImageDraw. A
+                # pixel loop wrote ~66k pixels one call at a time and cost 49 ms
+                # of a 60 ms render, and 25 games render concurrently on one box.
+                # ImageDraw is the obvious alternative and it is the one that
+                # killed Corvid v20 -- see the import note above.
+                #
+                # Wrapped, because an image without grid lines is worth far more
+                # than no image at all: a failure here must degrade the picture,
+                # never lose it.
+                try:
+                    width, height = image.size
+                    v = Image.new("RGB", (1, height), GRID_LINE_RGB)
+                    h = Image.new("RGB", (width, 1), GRID_LINE_RGB)
+                    for x in range(scale - 1, width, scale):
+                        image.paste(v, (x, 0))
+                    for y in range(scale - 1, height, scale):
+                        image.paste(h, (0, y))
+                except Exception as exc:  # pragma: no cover - defensive
+                    logger.warning("grid lines skipped: %r", exc)
 
         buffer = io.BytesIO()
         image.save(buffer, format="PNG")

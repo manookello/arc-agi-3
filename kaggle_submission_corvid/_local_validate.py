@@ -366,6 +366,18 @@ def main() -> int:
                   px[3, 3] == vns["ARC_COLOR_MAP"][0], str(px[3, 3]))
             check("vision-8x: identical boards render identically (MM cache needs this)",
                   url == vns["frame_to_png_data_url"](frame, upscale=8))
+            # v20 imported ImageDraw and died on `cannot import name '_Ink' from
+            # 'PIL._typing'` -- once per game, every render raising, 0 actions in
+            # 12.6 seconds. The analyzer runs with the vLLM site-packages overlay
+            # on PYTHONPATH and the Pillow it finds there cannot satisfy that
+            # import. This check cannot run in that environment, so it asserts the
+            # only thing it can: nothing but `Image` is imported.
+            bad = [f"{p.relative_to(BUNDLE)}:{m.lineno}"
+                   for p in BUNDLE.rglob("*.py")
+                   for m in ast.walk(ast.parse(p.read_text(encoding="utf-8"), str(p)))
+                   if isinstance(m, ast.ImportFrom) and (m.module or "").startswith("PIL")
+                   and any(a.name != "Image" for a in m.names)]
+            check("vision-8x: nothing but PIL.Image is imported", not bad, "; ".join(bad))
         except ImportError:
             print("  [skip] PIL unavailable locally; vision-8x render not exercised")
         finally:
