@@ -50,6 +50,11 @@ targeted one, where x is the column and y is the row. Every call spends one scor
 including RESET. This is the only way to affect anything.
 - `import wmlib` inside `python` gives you every frame and transition you have recorded, \
 plus object segmentation. Reading it is free.
+- Nothing you have seen is ever lost. `wmlib.inspect(i)` shows any past frame -- `0` is how \
+the level started, `-3` is three steps back -- and `wmlib.inspect(i, (row0, col0, row1, col1))` \
+shows just that window, labelled in board coordinates. `wmlib.read_pixels(i, region)` returns \
+the exact numbers for computing with. Both are free. When something surprises you, compare it \
+against the frame where it last made sense rather than trying to remember.
 - `wmlib` also carries grid primitives, so you never hand-write index loops: `move`, \
 `move_until_blocked`, `gravity`, `collides`, `raycast`, `flood_fill`, `objects`, `paint`, \
 `translate`, `reflect`, `rotate`. All pure -- they return new boards. \

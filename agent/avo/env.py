@@ -162,6 +162,10 @@ class ArcEnvAdapter:
         self._best_levels_completed = max(self._best_levels_completed, self._frame.levels_completed)
         self._best_win_levels = max(self._best_win_levels, self._frame.win_levels)
 
+    @staticmethod
+    def _as_grid(layer: Any) -> list[list[int]]:
+        return layer.tolist() if hasattr(layer, "tolist") else [list(row) for row in layer]
+
     def _last_grid(self) -> list[list[int]]:
         """The final layer of the frame.
 
@@ -172,8 +176,23 @@ class ArcEnvAdapter:
         layers = getattr(self._frame, "frame", None) or []
         if not layers:
             return self._prev_grid or []
-        layer = layers[-1]
-        return layer.tolist() if hasattr(layer, "tolist") else [list(row) for row in layer]
+        return self._as_grid(layers[-1])
+
+    def animation_grids(self) -> list[list[list[int]]]:
+        """Every layer of the current frame *before* the settled one.
+
+        These are the intermediate animation keyframes, and until now they were
+        dropped on the floor by `_last_grid`. A mechanic is often only legible
+        mid-animation -- what a block passed through, how far something travelled
+        before it stopped, which of two objects moved first -- and none of that is
+        recoverable from the settled board.
+
+        VISTA keeps every returned frame in its visual memory for exactly this
+        reason. They are recorded as evidence but never become the observation:
+        the settled state is still the only thing the agent acts on.
+        """
+        layers = getattr(self._frame, "frame", None) or []
+        return [self._as_grid(layer) for layer in layers[:-1]] if len(layers) > 1 else []
 
     def _build_observation(self, board_changed: bool, level_completed: bool) -> Observation:
         return Observation(

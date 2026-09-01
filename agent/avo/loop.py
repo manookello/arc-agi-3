@@ -1,4 +1,4 @@
-"""The core agent loop: inspect context -> plan -> implement -> evaluate ->
+﻿"""The core agent loop: inspect context -> plan -> implement -> evaluate ->
 diagnose -> repair.
 
 Nothing in here knows what ARC-AGI-3 is or what Claude is. It knows there is an
@@ -891,7 +891,7 @@ def _run_plan_segment(
                 supervisor.note_divergence(i, len(steps), step["action"])
             break
 
-        after_idx = workspace.record_frame(obs)
+        after_idx = workspace.record_frame(obs, env.animation_grids())
         workspace.record_transition(
             before_idx, after_idx, step["action"], step.get("x"), step.get("y"), obs
         )
@@ -1008,7 +1008,7 @@ def _run_fallback_segment(
             logger.info("[%s] fallback action rejected: %s", env.game_id, exc)
             break
 
-        after_idx = workspace.record_frame(obs)
+        after_idx = workspace.record_frame(obs, env.animation_grids())
         workspace.record_transition(before_idx, after_idx, choice.action_name,
                                     choice.x, choice.y, obs)
         workspace.publish(obs, prev_grid=prev_grid)
@@ -1056,7 +1056,7 @@ def _auto_reset(
     except ActionRejected as exc:
         logger.error("auto-reset failed: %s", exc)
         return None
-    after_idx = workspace.record_frame(obs)
+    after_idx = workspace.record_frame(obs, env.animation_grids())
     workspace.record_transition(before_idx, after_idx, "RESET", None, None, obs)
     workspace.publish(obs, prev_grid=prev_grid)
     if supervisor:

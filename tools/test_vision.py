@@ -220,6 +220,10 @@ chk("the goal-discrimination instruction is present in every variant",
         for fn in (claude_prompt, vllm_prompt) for wm in (True, False) for vis in (True, False)))
 chk("the vLLM prompt still carries the shell clause",
     "`shell` tool" in vllm_prompt(vision=True))
+# A capability the prompt does not mention is a capability that does not exist.
+chk("the prompt tells the agent about inspect/read_pixels",
+    all("wmlib.inspect" in fn(world_model=wm) and "read_pixels" in fn(world_model=wm)
+        for fn in (claude_prompt, vllm_prompt) for wm in (True, False)))
 
 print(f"\n{vision.describe()}")
 print(f"{ok} passed, {fail} failed")

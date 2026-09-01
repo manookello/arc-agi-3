@@ -50,10 +50,12 @@ __all__ = [
     "build_frame_view",
     "diff_cells",
     "diff_text",
+    "inspect",
     "interior_key",
     "load",
     "mask_hud",
     "object_diff_text",
+    "read_pixels",
     "render_board",
     "segment",
     "segment_layer",
@@ -148,6 +150,87 @@ class Evidence:
             out.append((before, t, after))
         return out
 
+    # -- explicit attention over the frame store -----------------------------
+    #
+    # VISTA calls this "lossless visual memory": every frame is kept, and the
+    # agent decides which past moment to bring back into view rather than hoping
+    # it survived a context window. `frames.jsonl` already holds every frame, so
+    # the store was already lossless -- what was missing was a cheap way to look
+    # at part of one.
+    #
+    # VISTA's `inspect` returns an *image*. Ours returns text, because the agent's
+    # only tool is `shell` and a shell returns stdout: an image could only reach
+    # the model as an attachment on the *next* turn, and turns are the scarcest
+    # thing here (~44 per game). A labelled text crop comes back inside the same
+    # tool call. The retrieval is what matters and it is exact either way.
+
+    def inspect(
+        self,
+        i: int = -1,
+        region: Optional[Sequence[int]] = None,
+        *,
+        legend: bool = False,
+    ) -> str:
+        """Any recorded frame, or a rectangular part of one, as labelled text.
+
+        `region` is `(row0, col0, row1, col1)`, inclusive, clipped to the board.
+        Labels stay in **board** coordinates, so a crop can be read against the
+        full frame without re-deriving offsets.
+        """
+        if not self.frames:
+            return "(no frames recorded yet)"
+        try:
+            frame = self.frames[i]
+        except IndexError:
+            return f"(no frame {i}; {len(self.frames)} recorded, valid -{len(self.frames)}..{len(self.frames) - 1})"
+        grid = frame["grid"]
+        head = (f"frame {i if i >= 0 else len(self.frames) + i} "
+                f"(action {frame.get('action_count')}, {frame.get('state')}, "
+                f"level {frame.get('levels_completed')})")
+        if region is None:
+            return f"{head}\n{render_board(grid)}" + (f"\n{ARC_COLOR_LEGEND}" if legend else "")
+
+        r0, c0, r1, c1 = (int(v) for v in region)
+        r0, r1 = max(0, min(r0, r1)), min(len(grid) - 1, max(r0, r1))
+        width = len(grid[0]) if grid else 0
+        c0, c1 = max(0, min(c0, c1)), min(width - 1, max(c0, c1))
+        if r0 > r1 or c0 > c1:
+            return f"{head}\n(region {tuple(region)} is outside the board)"
+
+        chars = ARC_COLOR_CHARS
+        tens = "".join(str((c // 10) % 10) for c in range(c0, c1 + 1))
+        units = "".join(str(c % 10) for c in range(c0, c1 + 1))
+        lines = [f"{head}  rows {r0}-{r1}, cols {c0}-{c1}", f"    {tens}", f"    {units}"]
+        for r in range(r0, r1 + 1):
+            row = "".join(chars[grid[r][c] % len(chars)] for c in range(c0, c1 + 1))
+            lines.append(f"y{r:02d} {row}")
+        if legend:
+            lines.append(ARC_COLOR_LEGEND)
+        return "\n".join(lines)
+
+    def read_pixels(
+        self,
+        i: int = -1,
+        region: Optional[Sequence[int]] = None,
+    ) -> list[list[int]]:
+        """Exact integer colours for a region of a recorded frame.
+
+        `inspect` is for looking; this is for computing. Returns the raw values so
+        a hypothesis can be checked arithmetically rather than by eye.
+        """
+        if not self.frames:
+            return []
+        grid = self.frames[i]["grid"]
+        if region is None:
+            return [list(row) for row in grid]
+        r0, c0, r1, c1 = (int(v) for v in region)
+        r0, r1 = max(0, min(r0, r1)), min(len(grid) - 1, max(r0, r1))
+        width = len(grid[0]) if grid else 0
+        c0, c1 = max(0, min(c0, c1)), min(width - 1, max(c0, c1))
+        if r0 > r1 or c0 > c1:
+            return []
+        return [[grid[r][c] for c in range(c0, c1 + 1)] for r in range(r0, r1 + 1)]
+
     def summary(self) -> str:
         lines = [
             f"{len(self.frames)} frames, {len(self.transitions)} transitions "
@@ -168,6 +251,23 @@ class Evidence:
 def load(root: Any = "evidence") -> Evidence:
     """Load the evidence store. Defaults to `evidence/` in the working dir."""
     return Evidence(Path(root))
+
+
+def inspect(i: int = -1, region: Optional[Sequence[int]] = None, *,
+            root: Any = "evidence", legend: bool = False) -> str:
+    """Look at any frame recorded so far, or part of one. Costs no action.
+
+    `wmlib.inspect()` is the current board; `wmlib.inspect(0)` is how the level
+    started; `wmlib.inspect(-3, (20, 30, 28, 40))` is a 9x11 window of the frame
+    three steps back.
+    """
+    return load(root).inspect(i, region, legend=legend)
+
+
+def read_pixels(i: int = -1, region: Optional[Sequence[int]] = None,
+                *, root: Any = "evidence") -> list[list[int]]:
+    """Exact integer colours from a recorded frame. Costs no action."""
+    return load(root).read_pixels(i, region)
 
 
 def _read_jsonl(path: Path) -> list[dict]:

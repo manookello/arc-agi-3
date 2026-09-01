@@ -17,7 +17,7 @@ import socketserver
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, Sequence
 
 from .env import ActionRejected, EnvAdapter
 from .observation import Observation, diff_text, legend_text
@@ -275,7 +275,19 @@ class Workspace:
 
     # -- evidence ------------------------------------------------------------
 
-    def record_frame(self, obs: Observation) -> int:
+    def record_frame(
+        self,
+        obs: Observation,
+        animation: Optional[Sequence[Sequence[Sequence[int]]]] = None,
+    ) -> int:
+        """Record one settled frame, and any animation keyframes that preceded it.
+
+        Animation frames are written to a separate file rather than into
+        `frames.jsonl`, because the indices in `frames.jsonl` are what
+        `transitions.jsonl` and every world model are scored against -- inserting
+        intermediate states there would silently renumber the whole store and
+        invalidate every recorded transition.
+        """
         idx = self._frame_count
         self._append(
             "frames.jsonl",
@@ -290,6 +302,11 @@ class Workspace:
             },
         )
         self._frame_count += 1
+        for step, grid in enumerate(animation or ()):
+            self._append(
+                "animation.jsonl",
+                {"frame": idx, "step": step, "action_count": obs.action_count, "grid": grid},
+            )
         return idx
 
     def record_transition(
@@ -415,7 +432,7 @@ class PlayServer:
                 # Not a scored action -- the environment never saw it.
                 return {"ok": False, "text": f"rejected: {exc}"}
 
-            after_idx = self.workspace.record_frame(obs)
+            after_idx = self.workspace.record_frame(obs, self.env.animation_grids())
             self.workspace.record_transition(before_idx, after_idx, action, x, y, obs)
             self.workspace.publish(obs, prev_grid=prev_grid)
 
