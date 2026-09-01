@@ -272,7 +272,15 @@ def main() -> int:
                   r.actions_taken <= ns["MAX_ACTIONS_PER_GAME"],
                   f"{r.actions_taken} <= {ns['MAX_ACTIONS_PER_GAME']}")
             check("evidence recorded", len(r.plays) == r.actions_taken)
-            check("world model was checked", r.wm_checks > 0, f"{r.wm_checks} checks")
+            # Policy-aware, both ways. On the `no_world_model` rung the verifier is
+            # deliberately disabled, so a non-zero count would mean the control arm
+            # is quietly paying for verification it is supposed to be without --
+            # which would make it not a control.
+            if ns.get("POLICY") == "no_world_model":
+                check("verifier is OFF on the control rung", r.wm_checks == 0,
+                      f"{r.wm_checks} checks")
+            else:
+                check("world model was checked", r.wm_checks > 0, f"{r.wm_checks} checks")
             check("actions_per_level populated", bool(r.actions_per_level), str(r.actions_per_level))
             check("result serializes", isinstance(json.dumps(r.to_dict()), str))
         check("stub received tool schema",

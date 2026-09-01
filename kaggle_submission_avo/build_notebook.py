@@ -173,7 +173,17 @@ PLAY_DEADLINE = RUN_STARTED + TOTAL_BUDGET_S - FINALISE_MARGIN_S
 PROBE = __PROBE_DEFAULT__
 MAX_ACTIONS_PER_GAME = int(os.getenv("AVO_MAX_ACTIONS", "600"))
 SEGMENT_ACTIONS = int(os.getenv("AVO_SEGMENT_ACTIONS", "25"))
-POLICY = os.getenv("AVO_POLICY", "trigger")
+# `no_world_model` is VISTA's position and matches what we measured: the model is
+# already good at transition prediction and bad at goal inference, so an executable
+# world model solves the half that works. goals.py records transition models 97.4%
+# accurate over 82.6% coverage that defined no outcome() and no heuristic() at all.
+# This rung also disables the verifier, so `PLANNER` below has no effect on it.
+POLICY = os.getenv("AVO_POLICY", "no_world_model")
+
+# Send the board as a 512x512 PNG alongside the text grid. Prefill is 84.1% of the
+# run's token work and the image cache hits at 93.1% against the text prefix
+# cache's 33.7%, so this is the first lever aimed at the dominant cost.
+VISION = os.getenv("AVO_VISION", "1").strip().lower() not in {"0", "false", "off"}
 
 # Tier 3 -- the harness searching world_model.py and executing what it finds, at
 # zero tokens per action. Off gives the control arm: the same harness paying for
@@ -184,6 +194,11 @@ PLANNER = os.getenv("AVO_PLANNER", "__PLANNER_DEFAULT__").strip().lower() not in
 print("competition mode :", COMPETITION_MODE)
 print("kaggle           :", IS_KAGGLE)
 print("arm              :", "planner (tier 3 on)" if PLANNER else "CONTROL (tier 3 off)")
+print("policy           :", POLICY)
+# Stated outright so a run is never misread later as text-only when it was not, or
+# the reverse -- the archive is full of results whose configuration had to be
+# reconstructed after the fact.
+print("observation      :", "text grid + 512x512 image" if VISION else "TEXT ONLY (vision off)")
 print("mode             :", "PROBE (1 game, 3 actions)" if PROBE else "full run")
 
 if PROBE:
@@ -488,6 +503,7 @@ config = AvoConfig(
         base_url=VLLM_BASE_URL,
         policy=POLICY,
         planner=PLANNER,
+        vision=VISION,
         max_actions=MAX_ACTIONS_PER_GAME,
         segment_actions=SEGMENT_ACTIONS,
         max_segments=200,
