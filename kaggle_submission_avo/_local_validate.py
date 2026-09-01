@@ -323,6 +323,33 @@ def main() -> int:
               not any("base64," in str(p.get("text", ""))
                       for p in parts if p.get("type") == "text"))
 
+        # Protocol invariant. Metering truncates a turn after the first play call,
+        # and every tool_call the model made still has to be answered or the NEXT
+        # request is rejected outright -- a failure that would only show up as the
+        # segment dying, ~25 minutes into a GPU session.
+        unanswered = []
+        for req in stub.requests:
+            answered = {m.get("tool_call_id") for m in req["messages"]
+                        if m.get("role") == "tool"}
+            for m in req["messages"]:
+                for tc in (m.get("tool_calls") or []):
+                    if tc.get("id") not in answered:
+                        unanswered.append(tc.get("id"))
+        check("every tool_call was answered", not unanswered,
+              f"{len(unanswered)} unanswered" if unanswered else "none missing")
+        # The prompt the server actually received must agree with how the loop
+        # actually behaves. A harness that meters actions while telling the agent
+        # they are free is overruling its own instructions.
+        system_sent = next((m["content"] for m in stub.requests[0]["messages"]
+                            if m.get("role") == "system"), "")
+        metered = bool(ns.get("METER_ACTIONS"))
+        check("the prompt's turn rule matches the loop's",
+              ("One action per turn" in system_sent) == metered,
+              f"METER_ACTIONS={metered}")
+        check("the prompt describes the image only when vision is on",
+              ("An image of the same board" in system_sent) == bool(ns.get("VISION")),
+              f"VISION={ns.get('VISION')}")
+
     print("\n=== 6. Scoring agrees with the runner")
     nb_score = ns.get("game_score")
     if check("notebook defines game_score", nb_score is not None):

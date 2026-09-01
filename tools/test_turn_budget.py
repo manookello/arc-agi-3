@@ -148,12 +148,49 @@ chk("an HTTP error is not retried",
         "for attempt in range")[1].split("except (")[0],
     "a server that answers 400 must fail immediately, not spend the budget twice")
 
-print("\n=== the model must be told the rule")
-from agent.avo.model_vllm import SHELL_CLAUSE
+print("\n=== the model must be told the rule -- and the rule now has two modes")
+from agent.avo.model_vllm import (SHELL_CLAUSE_METERED, SHELL_CLAUSE_UNMETERED,
+                                  system_prompt)
 
-chk("the prompt says play.py is free", "free" in SHELL_CLAUSE and "play.py" in SHELL_CLAUSE)
-chk("the prompt says only inspection is rationed",
-    "inspection" in SHELL_CLAUSE.lower())
+chk("the unmetered prompt says play.py is free",
+    "free" in SHELL_CLAUSE_UNMETERED and "play.py" in SHELL_CLAUSE_UNMETERED)
+chk("the unmetered prompt says only inspection is rationed",
+    "inspection" in SHELL_CLAUSE_UNMETERED.lower())
+
+# A harness that meters actions while the prompt promises they are unmetered is
+# telling the agent something the loop then silently overrules.
+chk("the metered prompt states one action per turn",
+    "One action per turn" in SHELL_CLAUSE_METERED)
+chk("...and that queued commands are refused", "refused" in SHELL_CLAUSE_METERED)
+chk("the metered prompt does NOT say play never ends the turn",
+    "never ends the segment" not in SHELL_CLAUSE_METERED)
+chk("the unmetered prompt does NOT claim one action per turn",
+    "One action per turn" not in SHELL_CLAUSE_UNMETERED)
+
+# The tool-driving paragraph is shared; an earlier split dropped it from one side.
+for metered in (True, False):
+    p = system_prompt(world_model=False, meter_actions=metered)
+    chk(f"meter_actions={metered}: the shell tail survives", "`shell` tool" in p)
+    chk(f"meter_actions={metered}: no unfilled placeholder", "{" not in p)
+
+print("\n=== which command in a turn is the action")
+from agent.avo.model_vllm import _first_play_index
+
+def cmds(*strings):
+    return [({"id": f"c{i}"}, s) for i, s in enumerate(strings)]
+
+chk("no play -> None", _first_play_index(cmds("cat board.txt", "ls")) is None)
+chk("finds the only play", _first_play_index(cmds("python play.py ACTION1")) == 0)
+chk("finds the FIRST of several",
+    _first_play_index(cmds("cat board.txt", "python play.py ACTION1",
+                           "python play.py ACTION2")) == 1)
+# The regex must not treat a mention of play.py as an invocation, or an
+# inspection turn would be misread as an action and truncated.
+chk("`cat play.py` is not an action", _first_play_index(cmds("cat play.py")) is None)
+chk("`grep ACTION play.py` is not an action",
+    _first_play_index(cmds("grep ACTION play.py")) is None)
+chk("`python3 play.py` counts", _first_play_index(cmds("python3 play.py ACTION6 1 2")) == 0)
+chk("`./play.py` form counts", _first_play_index(cmds("python ./play.py RESET")) == 0)
 
 print(f"\n{ok} passed, {fail} failed")
 sys.exit(1 if fail else 0)

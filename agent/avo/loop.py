@@ -86,6 +86,17 @@ class AvoConfig:
     # Declared as a flag so it can be ablated without a rebuild -- undeclared
     # levers are how runs get wasted.
     vision: bool = True
+    # One environment action per model turn, VISTA's cycle: observe, reason, act,
+    # and the frame that comes back is the next observation. Anything queued
+    # behind the action is refused, because it was chosen against a board that no
+    # longer exists.
+    #
+    # This is a real cost, not a free win. AVO's unmetered loop lets one turn
+    # commit a whole sequence, and Corvid averages 2.12 actions per turn; metering
+    # trades that away for a fresh look before every action. VISTA could afford it
+    # on Opus 5.0 at 302 actions per game -- we get about 93 -- so it is declared
+    # as a flag and measured, not assumed.
+    meter_actions: bool = False
     plan_max_nodes: int = 20000
     plan_max_depth: int = 40
     plan_timeout_s: int = 25
@@ -370,7 +381,9 @@ def _build_session(root: Path, config: AvoConfig) -> Any:
             model=config.model,
             base_url=config.base_url or DEFAULT_BASE_URL,
             system_prompt=vllm_system_prompt(
-                world_model=config.verify, vision=config.vision
+                world_model=config.verify,
+                vision=config.vision,
+                meter_actions=config.meter_actions,
             ),
         )
     return ClaudeSession(
@@ -694,6 +707,7 @@ def _run_play_segment(
         kwargs = {"should_stop": should_stop}
         if config.backend == "vllm":
             kwargs["reseed"] = reseed
+            kwargs["meter_actions"] = config.meter_actions
             if config.vision:
                 # Both the opening turn and any reseed carry the current board as
                 # an image. `reseed_image` has to be a callable for the same
@@ -701,6 +715,10 @@ def _run_play_segment(
                 # which time the board has moved on.
                 kwargs["image_url"] = env.observe().board_image()
                 kwargs["reseed_image"] = lambda: env.observe().board_image()
+                # And under metering, the frame each action produced becomes the
+                # next observation -- otherwise the agent acts, reads a text diff,
+                # and acts again without ever seeing the board it now stands on.
+                kwargs["observe_image"] = lambda: env.observe().board_image()
         session_result = session.run(prompt, timeout_s=timeout_s, **kwargs)
         report = watcher.check_now() if config.verify else None
 

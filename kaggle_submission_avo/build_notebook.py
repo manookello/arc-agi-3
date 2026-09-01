@@ -1,4 +1,4 @@
-"""Generate `avo-arc3-solver.ipynb`.
+﻿"""Generate `avo-arc3-solver.ipynb`.
 
 **Do not hand-edit the .ipynb** -- edit the CELL_* strings here and regenerate,
 same rule as the other arms.
@@ -70,10 +70,20 @@ evaluate -> diagnose -> repair**, driven by Qwen3.8-27B-FP8 served locally by vL
 
 - **Direct interaction.** The agent is given the legal action names and the board,
   and *no* description of the rules, the objects, or the goal. It infers them by acting.
-- **Text-only observation.** An exact 64x64 character grid. No images, no image tokens.
+- **Vision-first observation (VISTA).** A 512x512 PNG of the board -- an 8x nearest-neighbour
+  upscale with one-pixel grid lines -- alongside the exact 64x64 character grid. The image is
+  the cheap view: prefill is 84.1% of this run's token work, and an image lands in a cache
+  that hits at 93.1% where the text prefix cache hits at 33.7%. The text grid stays because
+  Qwen3.8's vision tower merges roughly 4x4 cells into one token, so it carries layout while
+  the text carries cells.
+- **One action per turn (VISTA).** Observe, reason, act once; the frame that action produced
+  becomes the next observation. Anything queued behind the action is refused.
+- **Nothing seen is ever lost.** Every frame, including intermediate animation keyframes, is
+  recorded. `wmlib.inspect(i, region)` brings any of them back and `wmlib.read_pixels` gives
+  exact values. Both are free.
 - **The agent is a workspace, not a prompt.** It reads `board.txt`, keeps notes in
-  `GUIDE.md`/`WORKING.md`, writes an executable hypothesis into `world_model.py`,
-  computes over `evidence/` via `wmlib`, and acts only by running `play.py`.
+  `GUIDE.md`/`WORKING.md`, computes over `evidence/` via `wmlib`, and acts only by
+  running `play.py`.
 - **Falsification is free.** Every time the agent saves `world_model.py`, the harness
   replays it against every transition recorded so far and writes coverage, accuracy and
   the first falsifying transition to `report.md` -- costing no model turn and no
@@ -185,6 +195,11 @@ POLICY = os.getenv("AVO_POLICY", "no_world_model")
 # cache's 33.7%, so this is the first lever aimed at the dominant cost.
 VISION = os.getenv("AVO_VISION", "1").strip().lower() not in {"0", "false", "off"}
 
+# VISTA's cycle: one environment action per model turn, and the frame it produces
+# becomes the next observation. This costs actions -- an unmetered turn can commit
+# a whole sequence -- so it is a declared flag, not an assumption.
+METER_ACTIONS = os.getenv("AVO_METER_ACTIONS", "1").strip().lower() not in {"0", "false", "off"}
+
 # Tier 3 -- the harness searching world_model.py and executing what it finds, at
 # zero tokens per action. Off gives the control arm: the same harness paying for
 # every action, which is what the planner arm has to beat. One notebook, both
@@ -199,6 +214,7 @@ print("policy           :", POLICY)
 # the reverse -- the archive is full of results whose configuration had to be
 # reconstructed after the fact.
 print("observation      :", "text grid + 512x512 image" if VISION else "TEXT ONLY (vision off)")
+print("turn shape       :", "1 action/turn (VISTA)" if METER_ACTIONS else "unmetered play")
 print("mode             :", "PROBE (1 game, 3 actions)" if PROBE else "full run")
 
 if PROBE:
@@ -504,6 +520,7 @@ config = AvoConfig(
         policy=POLICY,
         planner=PLANNER,
         vision=VISION,
+        meter_actions=METER_ACTIONS,
         max_actions=MAX_ACTIONS_PER_GAME,
         segment_actions=SEGMENT_ACTIONS,
         max_segments=200,

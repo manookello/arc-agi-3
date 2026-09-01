@@ -77,6 +77,15 @@ MAX_TURNS_PER_SEGMENT = 8
 # them; making it smaller costs nothing that was being used well.
 MAX_TURNS_REPAIR = 5
 
+# Extra turns a *metered* segment may use beyond its inspection budget.
+#
+# VISTA executes one game action per turn -- observe, reason, act, and the frame
+# that comes back becomes the next observation. Under that rule a 25-action
+# segment needs at least 25 turns for the actions alone, which does not fit the
+# unmetered `budget * 4` ceiling. The action budget itself is enforced by
+# `should_stop()`; this is only a runaway guard.
+METERED_TURN_HEADROOM = 100
+
 # Matches an *invocation* of play.py, not a mention of it. `cat play.py` and
 # `grep ACTION play.py` are inspection and must stay charged; only actually
 # running it is free.
@@ -108,7 +117,7 @@ SHELL_TOOL = {
     },
 }
 
-SHELL_CLAUSE = """
+SHELL_CLAUSE_UNMETERED = """
 **Acting is what scores; inspecting is not, and only inspecting is rationed.** You get a small \
 number of *inspection* calls before each check-in, and every tool result tells you how many \
 remain. `python play.py ...` is free: it never uses one, and it never ends the segment. So the \
@@ -116,7 +125,24 @@ shape that works is a little looking and then as many moves as you can predict t
 keep playing until the board does something you did not expect, then look again. A segment that \
 ends without a `play.py` call has bought nothing. When in doubt, take the action and read the \
 result: the board after the move is better evidence than more staring at the board before it.
+{tool_tail}"""
 
+SHELL_CLAUSE_METERED = """
+**One action per turn.** A `python play.py ...` call ends your turn: anything you queue behind it \
+is refused, because it was chosen against a board that no longer exists. You will then be shown \
+the board that action produced, and you decide again from there.
+
+**Acting is what scores; inspecting is not, and only inspecting is rationed.** You get a small \
+number of *inspection* calls before each check-in, and every tool result tells you how many \
+remain. `play.py` does not consume one. A segment that ends without a `play.py` call has bought \
+nothing. When in doubt, act and read the result: the board after the move is better evidence \
+than more staring at the board before it.
+{tool_tail}"""
+
+# How to drive the one tool. Identical under both metering modes, so it lives in
+# one place -- an earlier edit split the clause in two and silently dropped this
+# paragraph from the unmetered variant.
+_TOOL_TAIL = """
 You act by calling the `shell` tool. Everything happens through it: `cat board.txt` to see \
 the board, `cat actions.txt` for the legal actions, `python play.py ACTION3` to act, \
 `python - <<'PY' ... PY` or `python -c "..."` to compute over the evidence, and a heredoc \
@@ -125,7 +151,8 @@ the next one.
 """
 
 
-def system_prompt(world_model: bool = True, vision: bool = False) -> str:
+def system_prompt(world_model: bool = True, vision: bool = False,
+                  meter_actions: bool = False) -> str:
     """Same task framing as the Claude arm, plus how to drive the tool.
 
     `world_model` gates the file this clause points the agent at, not just the
@@ -133,11 +160,19 @@ def system_prompt(world_model: bool = True, vision: bool = False) -> str:
     entirely, so naming `world_model.py` here would send the control arm off to
     write a file nothing ever checks -- the exact failure the base prompt's
     docstring warns about, leaking in through the tool instructions instead.
+
+    `meter_actions` swaps the whole acting clause rather than editing it. The
+    unmetered text tells the agent `play.py` "never ends the segment" and to
+    "keep playing" in one turn, which is the exact opposite of what a metered
+    loop does -- leaving it in place would be an instruction the harness
+    silently overrules.
     """
     base = _claude_system_prompt(world_model=world_model, vision=vision)
-    return base + SHELL_CLAUSE.format(
+    clause = SHELL_CLAUSE_METERED if meter_actions else SHELL_CLAUSE_UNMETERED
+    tail = _TOOL_TAIL.format(
         editable="`world_model.py`" if world_model else "`GUIDE.md` and `WORKING.md`"
     )
+    return base + clause.format(tool_tail=tail)
 
 
 def _strip_images(node: Any) -> tuple[Any, int]:
@@ -184,6 +219,14 @@ def _estimate_tokens(payload: Any) -> int:
     """
     stripped, images = _strip_images(payload)
     return len(json.dumps(stripped, default=str)) // 3 + images * IMAGE_TOKEN_COST
+
+
+def _first_play_index(commands: list) -> Optional[int]:
+    """Where the first environment action sits in one turn's tool calls."""
+    for i, (_, cmd) in enumerate(commands):
+        if _is_play(cmd):
+            return i
+    return None
 
 
 def _user_message(text: str, image_url: Optional[str] = None) -> dict:
@@ -330,6 +373,8 @@ class VLLMSession:
         reseed: Optional[Callable[[], str]] = None,
         reseed_image: Optional[Callable[[], Optional[str]]] = None,
         image_url: Optional[str] = None,
+        observe_image: Optional[Callable[[], Optional[str]]] = None,
+        meter_actions: bool = False,
         max_turns: Optional[int] = None,
     ) -> SessionResult:
         # Each segment starts a fresh conversation by default. The durable state
@@ -357,7 +402,11 @@ class VLLMSession:
         # the environment spends no action, so acting cannot be relied on to
         # terminate the loop on its own.
         inspections = 0
-        hard_cap = budget * 4
+        # Under metering every action needs its own turn, so a segment of 25
+        # actions cannot fit in `budget * 4` = 32 turns alongside its inspections.
+        # The real bound there is `should_stop()`, which ends the segment when the
+        # action budget is spent; this only has to stop a runaway.
+        hard_cap = budget * 4 + (METERED_TURN_HEADROOM if meter_actions else 0)
         error: Optional[str] = None
         text = ""
 
@@ -399,8 +448,17 @@ class VLLMSession:
                         args = {"command": args}
                 commands.append((call, str(args.get("command", ""))))
 
-            if not any(_is_play(cmd) for _, cmd in commands):
+            play_at = _first_play_index(commands)
+            dropped: list = []
+            if play_at is None:
                 inspections += 1
+            elif meter_actions:
+                # VISTA's cycle: observe, reason, execute ONE action, and let the
+                # frame that comes back be the next observation. Anything the
+                # model queued behind that action was decided against a board that
+                # no longer exists, so it is refused rather than run blind.
+                dropped = commands[play_at + 1:]
+                commands = commands[: play_at + 1]
             left = budget - inspections
 
             for call, command in commands:
@@ -414,12 +472,13 @@ class VLLMSession:
                 # pressure scales with how tight the segment actually is.
                 warn_at = max(2, budget // 3)
                 if left <= 0:
-                    output += ("\n\n[No inspection calls left. `python play.py <ACTION>` is "
-                               "still free and does not end the segment -- keep playing while "
-                               "you can predict what happens.]")
+                    output += ("\n\n[No inspection calls left. `python play.py <ACTION>` does "
+                               "not use one" + ("." if meter_actions else
+                               " and does not end the segment -- keep playing while "
+                               "you can predict what happens.") + "]")
                 elif left <= warn_at:
                     output += (f"\n\n[{left} of {budget} inspection calls left this segment. "
-                               f"`play.py` calls are free and do not count against this, so "
+                               f"`play.py` calls do not count against this, so "
                                f"act rather than look.]")
 
                 self.messages.append(
@@ -429,6 +488,32 @@ class VLLMSession:
                         "content": output,
                     }
                 )
+
+            # Every tool_call must be answered or the next request is rejected,
+            # so a refused command still gets a tool message saying why.
+            for call, command in dropped:
+                self.messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": call.get("id", ""),
+                        "content": (
+                            "[not run: one action per turn. You acted, so the board has "
+                            "changed and this command was chosen against the old one. "
+                            "Look at the new board and decide again.]"
+                        ),
+                    }
+                )
+
+            # The frame the action produced becomes the next observation. This is
+            # the half of "one action per turn" that matters: without it the model
+            # acts, reads a text diff, and acts again without ever seeing the board
+            # it is now standing on.
+            if meter_actions and play_at is not None and observe_image is not None:
+                shot = observe_image()
+                if shot is not None:
+                    self.messages.append(
+                        _user_message("The board after that action:", shot)
+                    )
 
         return SessionResult(
             ok=error is None,
