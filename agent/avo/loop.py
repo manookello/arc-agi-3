@@ -369,7 +369,9 @@ def _build_session(root: Path, config: AvoConfig) -> Any:
             root,
             model=config.model,
             base_url=config.base_url or DEFAULT_BASE_URL,
-            system_prompt=vllm_system_prompt(world_model=config.verify),
+            system_prompt=vllm_system_prompt(
+                world_model=config.verify, vision=config.vision
+            ),
         )
     return ClaudeSession(
         root,

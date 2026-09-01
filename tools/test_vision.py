@@ -194,6 +194,33 @@ chk("eight image turns still fit", _estimate_tokens(many) <= budget,
 chk("text is still measured by length",
     _estimate_tokens([_user_message("x" * 30_000)]) > 5_000)
 
+# --------------------------------------------------------------------------
+print("\n=== the prompt must match what the harness actually sends")
+from agent.avo.model_claude import system_prompt as claude_prompt   # noqa: E402
+from agent.avo.model_vllm import system_prompt as vllm_prompt       # noqa: E402
+
+for name, fn in (("claude", claude_prompt), ("vllm", vllm_prompt)):
+    for wm in (True, False):
+        for vis in (True, False):
+            text = fn(world_model=wm, vision=vis)
+            # An unfilled placeholder ships a literal brace to the model.
+            chk(f"{name}(wm={wm},vision={vis}) has no unfilled placeholder",
+                "{" not in text.replace("{}", ""),
+                next((ln.strip() for ln in text.splitlines() if "{" in ln), ""))
+            chk(f"{name}(wm={wm},vision={vis}) mentions the image only when vision is on",
+                ("An image of the same board" in text) == vis)
+            chk(f"{name}(wm={wm},vision={vis}) mentions world_model.py only when wm is on",
+                ("world_model.py" in text) == wm)
+
+# The vc33 failure, as an instruction: the model derived the mechanic in ~7
+# actions, then coin-flipped between two goal hypotheses that both needed 3
+# clicks and happened to be right.
+chk("the goal-discrimination instruction is present in every variant",
+    all("tell them apart" in fn(world_model=wm, vision=vis)
+        for fn in (claude_prompt, vllm_prompt) for wm in (True, False) for vis in (True, False)))
+chk("the vLLM prompt still carries the shell clause",
+    "`shell` tool" in vllm_prompt(vision=True))
+
 print(f"\n{vision.describe()}")
 print(f"{ok} passed, {fail} failed")
 sys.exit(1 if fail else 0)

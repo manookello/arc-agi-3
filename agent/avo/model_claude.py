@@ -43,7 +43,7 @@ Nobody will tell you the rules, the goal, or what any action does. Discover them
 and watching what changes.
 
 - `board.txt` is the current state: a 64x64 grid of colored cells, one character per cell, \
-with row labels and a column ruler.
+with row labels and a column ruler.{vision}
 - `actions.txt` lists the actions available right now.
 - `python play.py ACTION3` takes one action. `python play.py ACTION6 <x> <y>` takes a \
 targeted one, where x is the column and y is the row. Every call spends one scored action, \
@@ -61,6 +61,11 @@ evidence changes what is supported.
 Before each `play`, briefly state what you expect to see. Afterward, briefly state all \
 visible changes, expected or not.
 
+When more than one goal would explain what you have seen, write the competing versions down \
+with what each one predicts, then choose the action whose outcome would tell them apart. \
+Guessing between two untested goals costs the same actions as testing them and teaches you \
+nothing.
+
 Keep concise, durable, revisable game understanding in `GUIDE.md`; use `WORKING.md` as a \
 scratchpad when useful. `GUIDE.md` survives losing; `WORKING.md` does not.
 """
@@ -74,15 +79,29 @@ that does not is telling you exactly which of your beliefs is false.
 """
 
 
-def system_prompt(world_model: bool = True) -> str:
+_VISION_CLAUSE = """
+- An image of the same board is attached to each check-in. Use it to see layout, shapes and \
+what moved at a glance; read `board.txt` when you need the exact colour of a particular cell. \
+They are two views of one board, so if they ever disagree, `board.txt` is right."""
+
+
+def system_prompt(world_model: bool = True, vision: bool = False) -> str:
     """The task framing.
 
     The world-model clause is omitted for the `no_world_model` rung -- otherwise
     the control arm is told to write a `world_model.py` and read a `report.md`
     that the harness never produces, which measures an agent chasing absent
     feedback rather than an agent reasoning from evidence.
+
+    The vision clause is gated the same way and for the same reason: only the
+    vLLM backend attaches images, and only when `AvoConfig.vision` is on. Telling
+    an agent to look at an attachment that is not there is worse than saying
+    nothing.
     """
-    return _BASE_PROMPT.format(world_model=_WORLD_MODEL_CLAUSE if world_model else "")
+    return _BASE_PROMPT.format(
+        world_model=_WORLD_MODEL_CLAUSE if world_model else "",
+        vision=_VISION_CLAUSE if vision else "",
+    )
 
 
 SYSTEM_PROMPT = system_prompt(world_model=True)

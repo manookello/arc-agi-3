@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from .model_claude import SessionResult, _BASE_PROMPT, _WORLD_MODEL_CLAUSE
+from .model_claude import SessionResult, system_prompt as _claude_system_prompt
 from .vision import IMAGE_TOKEN_COST
 
 logger = logging.getLogger("avo.vllm")
@@ -120,15 +120,24 @@ result: the board after the move is better evidence than more staring at the boa
 You act by calling the `shell` tool. Everything happens through it: `cat board.txt` to see \
 the board, `cat actions.txt` for the legal actions, `python play.py ACTION3` to act, \
 `python - <<'PY' ... PY` or `python -c "..."` to compute over the evidence, and a heredoc \
-to rewrite `world_model.py`. Run one command per call and read its output before deciding \
+to rewrite {editable}. Run one command per call and read its output before deciding \
 the next one.
 """
 
 
-def system_prompt(world_model: bool = True) -> str:
-    """Same task framing as the Claude arm, plus how to drive the tool."""
-    base = _BASE_PROMPT.format(world_model=_WORLD_MODEL_CLAUSE if world_model else "")
-    return base + SHELL_CLAUSE
+def system_prompt(world_model: bool = True, vision: bool = False) -> str:
+    """Same task framing as the Claude arm, plus how to drive the tool.
+
+    `world_model` gates the file this clause points the agent at, not just the
+    clause in the base prompt. The `no_world_model` rung disables the verifier
+    entirely, so naming `world_model.py` here would send the control arm off to
+    write a file nothing ever checks -- the exact failure the base prompt's
+    docstring warns about, leaking in through the tool instructions instead.
+    """
+    base = _claude_system_prompt(world_model=world_model, vision=vision)
+    return base + SHELL_CLAUSE.format(
+        editable="`world_model.py`" if world_model else "`GUIDE.md` and `WORKING.md`"
+    )
 
 
 def _strip_images(node: Any) -> tuple[Any, int]:

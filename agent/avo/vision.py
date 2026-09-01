@@ -47,11 +47,12 @@ from typing import Any, Optional, Sequence
 logger = logging.getLogger("avo.vision")
 
 try:  # PIL ships in the Kaggle base image, not in our wheelhouse.
-    from PIL import Image
+    from PIL import Image, ImageDraw
 
     _PIL_ERROR: Optional[str] = None
 except Exception as exc:  # pragma: no cover - exercised only where PIL is absent
     Image = None  # type: ignore[assignment]
+    ImageDraw = None  # type: ignore[assignment]
     _PIL_ERROR = repr(exc)
 
 
@@ -154,14 +155,17 @@ def render_png_data_url(
                 # Drawn *into* the upscaled image rather than inserted between
                 # cells, so the result stays exactly (cols*scale, rows*scale) --
                 # 512x512 for a 64x64 board at 8x, as VISTA specifies.
-                px = image.load()
+                #
+                # Via ImageDraw, not a pixel loop: at 8x the loop wrote ~66k
+                # pixels one call at a time and cost 49 ms of a 60 ms render.
+                # 25 games render concurrently on one Kaggle box, so that is real
+                # CPU taken from the thing we are trying to speed up.
+                draw = ImageDraw.Draw(image)
                 width, height = image.size
                 for x in range(scale - 1, width, scale):
-                    for y in range(height):
-                        px[x, y] = GRID_LINE_RGB
+                    draw.line([(x, 0), (x, height - 1)], fill=GRID_LINE_RGB, width=1)
                 for y in range(scale - 1, height, scale):
-                    for x in range(width):
-                        px[x, y] = GRID_LINE_RGB
+                    draw.line([(0, y), (width - 1, y)], fill=GRID_LINE_RGB, width=1)
 
         buffer = io.BytesIO()
         image.save(buffer, format="PNG")
