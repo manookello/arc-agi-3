@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from .model_claude import SessionResult, _BASE_PROMPT, _WORLD_MODEL_CLAUSE
+from .vision import IMAGE_TOKEN_COST
 
 logger = logging.getLogger("avo.vllm")
 
@@ -130,11 +131,69 @@ def system_prompt(world_model: bool = True) -> str:
     return base + SHELL_CLAUSE
 
 
+def _strip_images(node: Any) -> tuple[Any, int]:
+    """Replace image payloads with a stub and count them.
+
+    A rendered board is a ~4.1 KB base64 data URL (measured: 3,994-4,510 bytes over
+    40 real v19 boards). Left in place, the character estimate below reads that as
+    ~1,361 tokens against a true ~256-400 -- a 3.4x overstatement. Across an
+    8-turn segment that is 10,888 phantom tokens of a 28,672 budget, so `_fit()`
+    discards and reseeds the transcript early and repeatedly and the agent loses
+    its own history mid-segment. The run then reads as a failed hypothesis instead
+    of a bug, which is exactly the shape that has already cost two GPU runs
+    (`mtp-spec` patched a frozen file; `motion-channel` computed a field a
+    whitelist dropped).
+    """
+    if isinstance(node, dict):
+        if node.get("type") == "image_url":
+            return {"type": "image_url"}, 1
+        out: dict = {}
+        found = 0
+        for key, value in node.items():
+            stripped, count = _strip_images(value)
+            out[key] = stripped
+            found += count
+        return out, found
+    if isinstance(node, list):
+        items = []
+        found = 0
+        for value in node:
+            stripped, count = _strip_images(value)
+            items.append(stripped)
+            found += count
+        return items, found
+    return node, 0
+
+
 def _estimate_tokens(payload: Any) -> int:
     """Cheap character-based estimate, same approach Corvid uses. Deliberately
     not a real tokenizer: the tokenizer lives inside the server process and
-    calling it per trim would cost more than the trimming saves."""
-    return len(json.dumps(payload, default=str)) // 3
+    calling it per trim would cost more than the trimming saves.
+
+    Images are the one thing this cannot measure by length -- they are costed at a
+    flat `IMAGE_TOKEN_COST` instead. See `_strip_images`.
+    """
+    stripped, images = _strip_images(payload)
+    return len(json.dumps(stripped, default=str)) // 3 + images * IMAGE_TOKEN_COST
+
+
+def _user_message(text: str, image_url: Optional[str] = None) -> dict:
+    """One user turn, as plain text or as text-plus-image content parts.
+
+    The image goes **last**. `context.build_seed_prompt` orders the prompt by
+    volatility, most stable first, so the vLLM prefix cache survives; the board
+    image is the most volatile element in the turn and must not sit in front of
+    GUIDE.md.
+    """
+    if not image_url:
+        return {"role": "user", "content": text}
+    return {
+        "role": "user",
+        "content": [
+            {"type": "text", "text": text},
+            {"type": "image_url", "image_url": {"url": image_url}},
+        ],
+    }
 
 
 class VLLMSession:
@@ -211,7 +270,11 @@ class VLLMSession:
 
     # -- context -------------------------------------------------------------
 
-    def _fit(self, reseed: Optional[Callable[[], str]] = None) -> None:
+    def _fit(
+        self,
+        reseed: Optional[Callable[[], str]] = None,
+        reseed_image: Optional[Callable[[], Optional[str]]] = None,
+    ) -> None:
         """Keep the request inside the window by **compacting, not evicting**.
 
         Corvid evicts the oldest message when the budget is exceeded
@@ -236,7 +299,7 @@ class VLLMSession:
         if reseed is not None:
             self.messages = [
                 {"role": "system", "content": self.system_prompt},
-                {"role": "user", "content": reseed()},
+                _user_message(reseed(), reseed_image() if reseed_image else None),
             ]
             return
 
@@ -256,6 +319,8 @@ class VLLMSession:
         resume: bool = True,
         should_stop: Optional[Callable[[], bool]] = None,
         reseed: Optional[Callable[[], str]] = None,
+        reseed_image: Optional[Callable[[], Optional[str]]] = None,
+        image_url: Optional[str] = None,
         max_turns: Optional[int] = None,
     ) -> SessionResult:
         # Each segment starts a fresh conversation by default. The durable state
@@ -263,7 +328,7 @@ class VLLMSession:
         # costs nothing and buys back a short, byte-stable prefix.
         if not resume:
             self.messages = [{"role": "system", "content": self.system_prompt}]
-        self.messages.append({"role": "user", "content": prompt})
+        self.messages.append(_user_message(prompt, image_url))
 
         budget = max_turns or self.max_turns
         deadline = time.monotonic() + timeout_s
@@ -294,7 +359,7 @@ class VLLMSession:
             if should_stop is not None and should_stop():
                 break
 
-            self._fit(reseed=reseed)
+            self._fit(reseed=reseed, reseed_image=reseed_image)
             try:
                 message = self._chat(timeout_s=max(30.0, deadline - time.monotonic()))
             except Exception as exc:

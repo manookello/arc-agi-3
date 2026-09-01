@@ -1,16 +1,22 @@
-"""Text-only observation rendering, matching the AVO ARC-AGI-3 configuration:
-the model receives an exact 64x64 text grid, no images and no image tokens.
+"""Observation rendering: an exact 64x64 text grid, plus an optional board image.
 
 The board itself is rendered by the existing `format_grid_ascii` so this arm and
 the older `--solver claude` path agree character-for-character on what a cell
 looks like. What is added here is addressing: row labels and a column ruler, so
 the model can name a cell without counting sixty-three characters across.
+
+This module used to be text-only, on the AVO configuration ("no images and no
+image tokens"). It now also offers `Observation.board_image()`, because prefill
+turned out to be 84.1% of the run's token work and an image is cached at 93.1%
+against the text prefix cache's 33.7% -- see `vision.py` for the measurement. The
+text grid stays: it is the exact view, and the image is the cheap one.
 """
 
 from dataclasses import dataclass, field
 from typing import Any, Optional, Sequence
 
 from ..grid_utils import ARC_COLOR_CHARS, ARC_COLOR_LEGEND, format_grid_ascii
+from .vision import render_png_data_url
 
 # Width of the "y00 " gutter, so the column ruler lines up with the board.
 _GUTTER = 4
@@ -38,6 +44,16 @@ class Observation:
 
     def board_text(self) -> str:
         return render_board(self.grid)
+
+    def board_image(self) -> Optional[str]:
+        """The same board as a PNG data URL, or None if images are unavailable.
+
+        Both views are sent: the image is the cheap one to prefill (see
+        `vision.py`), and the text grid is the one that is exact. Qwen3.8's vision
+        encoder merges roughly 4x4 cells into one token, so the image carries
+        layout and the text carries the cells.
+        """
+        return render_png_data_url(self.grid)
 
     def status_text(self) -> str:
         return (

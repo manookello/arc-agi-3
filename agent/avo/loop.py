@@ -78,6 +78,14 @@ class AvoConfig:
     # tokens around, so it is on by default; turning it off reproduces the
     # baseline, which is what the instrument test needs.
     planner: bool = True
+    # Send the board as a PNG alongside the text grid (vLLM backend only).
+    #
+    # Prefill is 84.1% of this run's token work and the image cache hits at 93.1%
+    # where the text prefix cache hits at 33.7%, so this is the first lever aimed
+    # at the dominant cost rather than at decode, window size or thinking budget.
+    # Declared as a flag so it can be ablated without a rebuild -- undeclared
+    # levers are how runs get wasted.
+    vision: bool = True
     plan_max_nodes: int = 20000
     plan_max_depth: int = 40
     plan_timeout_s: int = 25
@@ -684,6 +692,13 @@ def _run_play_segment(
         kwargs = {"should_stop": should_stop}
         if config.backend == "vllm":
             kwargs["reseed"] = reseed
+            if config.vision:
+                # Both the opening turn and any reseed carry the current board as
+                # an image. `reseed_image` has to be a callable for the same
+                # reason `reseed` is: compaction can fire many turns later, by
+                # which time the board has moved on.
+                kwargs["image_url"] = env.observe().board_image()
+                kwargs["reseed_image"] = lambda: env.observe().board_image()
         session_result = session.run(prompt, timeout_s=timeout_s, **kwargs)
         report = watcher.check_now() if config.verify else None
 

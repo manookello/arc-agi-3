@@ -281,6 +281,40 @@ def main() -> int:
               any("y00" in str(m.get("content", ""))
                   for m in stub.requests[0]["messages"]))
 
+        # The vision chain, asserted end to end.
+        #
+        # Computing a field is not the same as the model seeing it, and that
+        # distinction has already cost two GPU runs: `mtp-spec` patched a frozen
+        # copy of a module, and `motion-channel` computed `moved` in the solver
+        # where a whitelist silently dropped it. v18 ran 2h12m and tested nothing.
+        # So check the payload the server actually received, not the code path.
+        parts = [p
+                 for req in stub.requests
+                 for m in req["messages"]
+                 if isinstance(m.get("content"), list)
+                 for p in m["content"]]
+        images = [p for p in parts if p.get("type") == "image_url"]
+        check("an IMAGE reached the model", bool(images), f"{len(images)} image part(s)")
+        check("it is a PNG data URL",
+              all(p["image_url"]["url"].startswith("data:image/png;base64,") for p in images))
+        check("text and image ride in one message",
+              any(any(p.get("type") == "text" for p in m["content"])
+                  and any(p.get("type") == "image_url" for p in m["content"])
+                  for req in stub.requests
+                  for m in req["messages"]
+                  if isinstance(m.get("content"), list)))
+        check("the image is LAST in its message (prefix-cache ordering)",
+              all(m["content"][-1].get("type") == "image_url"
+                  for req in stub.requests
+                  for m in req["messages"]
+                  if isinstance(m.get("content"), list)
+                  and any(p.get("type") == "image_url" for p in m["content"])))
+        # A base64 blob pasted into a text part would be prefilled as text: all the
+        # cost of an image with none of the MM-cache benefit.
+        check("no base64 leaked into a text part",
+              not any("base64," in str(p.get("text", ""))
+                      for p in parts if p.get("type") == "text"))
+
     print("\n=== 6. Scoring agrees with the runner")
     nb_score = ns.get("game_score")
     if check("notebook defines game_score", nb_score is not None):
