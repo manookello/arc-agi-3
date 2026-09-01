@@ -93,6 +93,52 @@ calibration, and it is the reference point for "what does no change look like". 
 `turn_economics` metrics move on a null pair (actions/game 77 → 91, p99 turn tokens 31.6k → 39.9k), so
 treat single-run deltas there as directional only.
 
+## Prefill is 84.1% of the token work, and no arm had ever attacked it — the VISTA arm
+
+Every arm through `motionchannel_v19` attacked decode (`mtp-spec`), window size (`context-window`),
+thinking budget (`reasoning-effort`) or scheduling (`batching`). None touched the dominant cost.
+Measured from `motionchannel_v19/vllm-openai-server.log`, 795 samples:
+
+| | tokens/s (mean) | total |
+|---|---|---|
+| prompt (prefill) | 2302.9 | 1,830,843 |
+| generation | 434.3 | 345,272 |
+| | | **prefill = 84.1%** |
+
+The same log carries the reason to move board information into an image:
+
+| cache | hit rate |
+|---|---|
+| **MM (image)** | 90.3% mean, **93.1%** final |
+| text prefix | 42.3% mean, **33.7%** final |
+
+A board sent as an image lands in a 93%-hit cache; the same board as text lands in a 34%-hit cache,
+because the text prompt shifts every turn and invalidates the prefix behind it. `ctxwindow_v1` is the
+supporting datapoint from the other direction — it grew prefill 18.3M → 24.5M and **lost 42% of its
+actions**. More prefill demonstrably hurts, so less prefill was the untested direction.
+
+**Sizing, so nobody re-derives it.** A rendered 512×512 board is a 3,994–4,510 byte base64 data URL
+(median 4,094, measured over 40 real v19 boards). Through Qwen3.8's 2×2 merger that is ~256 real
+tokens at patch 16, ~334 at patch 14. The naive `len(json.dumps(payload))//3` estimator reads it as
+**~1,361** — a 3.4× overstatement, which across an 8-turn segment is 10,888 phantom tokens of a
+28,672 budget. Images are costed at a flat constant instead; `tools/test_vision.py` asserts the
+estimate is *invariant to image size*.
+
+**What this arm is, and what it is not.** It runs `agent/avo/` (not Corvid) on the `no_world_model`
+rung with a 512×512 image alongside the exact text grid. It is *not* a faithful VISTA replication:
+VISTA scored 100.00 RHAE with **Claude Opus 5.0** using **7,542 actions across 25 games — 302 per
+game against our 93**, on a frontier model with free unlimited tool calls. The architecture ports;
+the compute does not.
+
+**Gate this arm on prefill share and MM cache hit rate, not just the usual two.** If prefill does not
+fall, the arm did not do the thing it exists to do, whatever the score says. And if MM cache hit rate
+collapses, the image is being re-encoded every turn and the whole rationale is gone.
+
+**Unverified risk, stated up front:** Qwen3.8's vision tower merges roughly 4×4 cells into one token,
+and the model config is not in our bundle so the exact patch size is unconfirmed. The image may carry
+layout without carrying cells. The text grid is kept for exactly this reason — a blurry encoder then
+degrades the observation instead of blinding the agent.
+
 ## The thinking cap backfires — `LOCAL_ANALYZER_MAX_OUTPUT` is coupled to the context budget
 
 Setting `LOCAL_ANALYZER_MAX_OUTPUT=2500` to buy more turns per game did the exact opposite: turns/game
