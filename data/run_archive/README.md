@@ -93,6 +93,52 @@ calibration, and it is the reference point for "what does no change look like". 
 `turn_economics` metrics move on a null pair (actions/game 77 → 91, p99 turn tokens 31.6k → 39.9k), so
 treat single-run deltas there as directional only.
 
+## `vista_capped_v16` — three confounds, one clean signal, and a budget bug
+
+The first VISTA run on `agent/avo/`. **Not a valid test of the arm**, and the reason is worth
+recording precisely because it took four separate checks to see.
+
+| | Corvid v19 | AVO v16 |
+|---|---|---|
+| actions | 2,318 | 2,397 |
+| model turns | 1,095 | **3,761** |
+| actions/turn | 2.12 | **0.64** |
+| generated tokens | 3,030,882 | **626,967** |
+| tokens/action | 1,308 | **262** |
+| **levels** | **26** | **4** |
+| mean RHAE | 4.58 | 0.22 |
+| seconds/game | 7,920 | **1,874** |
+| MM (image) cache | 93.1% | **95.4%** |
+| text prefix cache | 33.7% | **89.1%** |
+| **prefill share** | 84.1% | **91.3%** |
+
+**Three confounds, all of them ours:**
+
+1. **A quarter clock.** Interactive `TOTAL_BUDGET_S` was `45*60`. After a 420 s finalise margin
+   and ~406 s of setup, every game got **1,874 s against ~7,920 s**, and all 25 ended "out of
+   time". `SETUP_MARGIN_S` was defined and *never referenced*. Fixed to 3 h, which is what the
+   Corvid arm already runs interactively.
+2. **Thinking was off.** `VLLMSession.thinking` defaulted to `False` and nothing ever set it —
+   while the comment beside the request builder read *"Left ON by default: it matches the control
+   config."* The comment was right and the code was doing the opposite, so **every AVO run ever
+   made was a non-thinking harness measured against a thinking Corvid**. 262 tokens/action against
+   1,308. `reasoning_low_v1` cut 51% and lost 19% of levels; this was an 80% cut.
+3. **Metering tripled the prefills.** 3,761 turns for the same action count. Every turn re-prefills
+   the conversation, so prefill went **84.1% → 91.3%** — the exact opposite of what the vision
+   change exists to do. **The two VISTA elements fight each other on this hardware: images cut the
+   cost of a prefill, metering multiplies how many prefills there are.** It also undershot its own
+   target at 0.64 actions/turn, meaning a third of turns bought nothing.
+
+**The one clean signal, and it is a good one:** the text prefix cache went **33.7% → 89.1%**.
+AVO's reseed-from-disk compaction is dramatically better than Corvid's oldest-message eviction,
+and that is independent of every confound above. The MM cache also held at 95.4%, so the images
+genuinely reached the encoder.
+
+**Also measured, and unexplained by the confounds:** **175 of 518 segments (34%) bought zero
+actions**, 167 of them with no error at all — the model inspects to its 8-turn cap and never acts.
+163 fallback segments × 8 actions accounts for **53.7% of every action in the run** coming from the
+zero-token classical player rather than the model. Watch this number in v17.
+
 ## Prefill is 84.1% of the token work, and no arm had ever attacked it — the VISTA arm
 
 Every arm through `motionchannel_v19` attacked decode (`mtp-spec`), window size (`context-window`),

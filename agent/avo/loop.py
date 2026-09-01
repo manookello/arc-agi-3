@@ -97,6 +97,18 @@ class AvoConfig:
     # on Opus 5.0 at 302 actions per game -- we get about 93 -- so it is declared
     # as a flag and measured, not assumed.
     meter_actions: bool = False
+    # Qwen3.8's thinking mode.
+    #
+    # `VLLMSession` defaulted this to False and nothing ever set it, while the
+    # comment beside the request builder said "Left ON by default: it matches the
+    # control config". The comment was right about what we want and the code was
+    # doing the opposite, so every AVO run so far has been a non-thinking harness
+    # measured against a thinking Corvid: v16 spent 262 tokens per action against
+    # Corvid's 1,308 and completed 4 levels against 26.
+    #
+    # That is not a small confound. `reasoning_low_v1` cut tokens/action by 51%
+    # and lost 19% of its levels; this was an 80% cut.
+    thinking: bool = True
     plan_max_nodes: int = 20000
     plan_max_depth: int = 40
     plan_timeout_s: int = 25
@@ -380,6 +392,7 @@ def _build_session(root: Path, config: AvoConfig) -> Any:
             root,
             model=config.model,
             base_url=config.base_url or DEFAULT_BASE_URL,
+            thinking=config.thinking,
             system_prompt=vllm_system_prompt(
                 world_model=config.verify,
                 vision=config.vision,

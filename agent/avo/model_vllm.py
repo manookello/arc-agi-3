@@ -64,10 +64,16 @@ CHAT_RETRY_BACKOFF_S = 0.5
 # it is unbudgeted behaviour, and at 25k tokens per private game it buys about
 # one action.
 #
-# Thinking is off by default for the same reason. It is the dominant sink for
-# this model, and arXiv 2607.06764 reached 67.25% pass@2 with an open-weight
-# model in non-thinking mode, beating heavy test-time compute -- the pipeline
-# there was "generation-bound, not selection-bound", which is exactly our shape.
+# Thinking used to be off by default for the same reason: it is the dominant token
+# sink for this model, and arXiv 2607.06764 reached 67.25% pass@2 with an
+# open-weight model in non-thinking mode.
+#
+# It is ON now, because the reasoning did not survive contact with our own
+# measurements. Every gate that correlates with the leaderboard says action
+# *quality* is the constraint and action *count* is not: `reasoning_low_v1` cut
+# tokens/action 51% and bought +88% actions for -19% levels, and v16 -- a
+# non-thinking AVO run -- spent 262 tokens per action against Corvid's 1,308 and
+# completed 4 levels against 26. Cheap actions are not the thing we are short of.
 MAX_TURNS_PER_SEGMENT = 8
 
 # Repair gets a tighter cap than play, because it cannot spend actions at all.
@@ -265,7 +271,7 @@ class VLLMSession:
         effort: Optional[str] = None,
         context_window: int = CONTEXT_WINDOW,
         max_turns: int = MAX_TURNS_PER_SEGMENT,
-        thinking: bool = False,
+        thinking: bool = True,
     ) -> None:
         self.thinking = thinking
         self.root = Path(workspace_root)

@@ -76,8 +76,10 @@ evaluate -> diagnose -> repair**, driven by Qwen3.8-27B-FP8 served locally by vL
   that hits at 93.1% where the text prefix cache hits at 33.7%. The text grid stays because
   Qwen3.8's vision tower merges roughly 4x4 cells into one token, so it carries layout while
   the text carries cells.
-- **One action per turn (VISTA).** Observe, reason, act once; the frame that action produced
-  becomes the next observation. Anything queued behind the action is refused.
+- **Unmetered play, on evidence.** VISTA's one-action-per-turn cycle is implemented and
+  available (`AVO_METER_ACTIONS=1`), but off: v16 ran it and the turn count tripled, pushing
+  prefill from 84.1% to 91.3% of all token work, because every turn re-prefills the whole
+  conversation. Images cut the cost of a prefill; metering multiplies how many there are.
 - **Nothing seen is ever lost.** Every frame, including intermediate animation keyframes, is
   recorded. `wmlib.inspect(i, region)` brings any of them back and `wmlib.read_pixels` gives
   exact values. Both are free.
@@ -166,17 +168,28 @@ GATEWAY_URL = os.getenv("ARC_BASE_URL", "http://gateway:8001/")
 #                    workspaces.zip and marks the kernel ERROR -- i.e. it
 #                    destroys exactly the evidence the run was for.
 #
-# So an interactive run is budgeted to finish comfortably inside one hour.
-# Measured fixed costs from 2026-08-27: vLLM process start -> first request
-# served was 4 minutes (07:17:29 -> 07:21:35); the wheelhouse install precedes
-# that and is the larger, less predictable part.
+# The interactive budget was 45 minutes and that was too small to measure
+# anything. On v16 it gave every game 1,874 s against the ~7,920 s a real run
+# provides -- a quarter clock -- and all 25 games ended "out of time" with 4
+# levels between them against Corvid's 26. The arm under test was unreadable
+# through it.
 #
-# 45 minutes, not 50: this clock starts when *this cell* runs, but GPU is billed
-# from kernel boot, and dataset mount plus shutdown sit outside it. 45 leaves
-# ~15 minutes of headroom inside a one-hour quota.
+# 3 hours instead, which is what the Corvid arm already runs interactively
+# without trouble (its own full schedule needs ~2.5 h and its last run took
+# 2 h 12 m). After the finalise margin and ~7 min of setup that leaves roughly
+# 7,900 s of play per game, i.e. parity with Corvid, which is the whole point:
+# an arm compared against a baseline on a quarter of the baseline's clock is not
+# being compared at all.
 TOTAL_BUDGET_S = float(os.getenv(
-    "AVO_TOTAL_BUDGET_S", 10 * 3600 if COMPETITION_MODE else 45 * 60))
-SETUP_MARGIN_S = 45 * 60      # vLLM install + weight load
+    "AVO_TOTAL_BUDGET_S", 10 * 3600 if COMPETITION_MODE else 3 * 3600))
+# vLLM install + 36 GB weight load, measured at ~406 s on v16 but budgeted
+# generously because a slow dataset mount is the one thing that varies.
+#
+# This constant existed and was never referenced, which is how v16 came to run on
+# a quarter clock: the interactive budget was 45 min *total*, setup ate part of
+# it, and all 25 games ended "out of time" after 1,874 s against the ~7,920 s a
+# real run gives. A capped run cannot test an arm -- see data/run_archive.
+SETUP_MARGIN_S = 45 * 60
 FINALISE_MARGIN_S = (10 if COMPETITION_MODE else 7) * 60
 PLAY_DEADLINE = RUN_STARTED + TOTAL_BUDGET_S - FINALISE_MARGIN_S
 
@@ -196,9 +209,23 @@ POLICY = os.getenv("AVO_POLICY", "no_world_model")
 VISION = os.getenv("AVO_VISION", "1").strip().lower() not in {"0", "false", "off"}
 
 # VISTA's cycle: one environment action per model turn, and the frame it produces
-# becomes the next observation. This costs actions -- an unmetered turn can commit
-# a whole sequence -- so it is a declared flag, not an assumption.
-METER_ACTIONS = os.getenv("AVO_METER_ACTIONS", "1").strip().lower() not in {"0", "false", "off"}
+# becomes the next observation.
+#
+# OFF, on evidence. v16 ran it and the turn count tripled -- 3,761 model turns for
+# 2,397 actions, against Corvid's 1,095 for 2,318 -- because every turn re-prefills
+# the whole conversation. Prefill went 84.1% -> 91.3% of all token work, which is
+# the exact opposite of what the vision change exists to do. The two VISTA
+# elements fight each other on this hardware: images cut the cost of a prefill,
+# metering multiplies how many prefills there are.
+#
+# It also undershot its own target: 0.64 actions per turn, meaning a third of
+# turns bought nothing at all.
+METER_ACTIONS = os.getenv("AVO_METER_ACTIONS", "0").strip().lower() not in {"0", "false", "off"}
+
+# Qwen3.8's thinking mode. See AvoConfig.thinking -- this was silently off for
+# every AVO run before v17, which made every comparison against Corvid a
+# thinking-vs-non-thinking comparison.
+THINKING = os.getenv("AVO_THINKING", "1").strip().lower() not in {"0", "false", "off"}
 
 # Tier 3 -- the harness searching world_model.py and executing what it finds, at
 # zero tokens per action. Off gives the control arm: the same harness paying for
@@ -215,6 +242,7 @@ print("policy           :", POLICY)
 # reconstructed after the fact.
 print("observation      :", "text grid + 512x512 image" if VISION else "TEXT ONLY (vision off)")
 print("turn shape       :", "1 action/turn (VISTA)" if METER_ACTIONS else "unmetered play")
+print("thinking         :", "on" if THINKING else "OFF")
 print("mode             :", "PROBE (1 game, 3 actions)" if PROBE else "full run")
 
 if PROBE:
@@ -521,6 +549,7 @@ config = AvoConfig(
         planner=PLANNER,
         vision=VISION,
         meter_actions=METER_ACTIONS,
+        thinking=THINKING,
         max_actions=MAX_ACTIONS_PER_GAME,
         segment_actions=SEGMENT_ACTIONS,
         max_segments=200,
