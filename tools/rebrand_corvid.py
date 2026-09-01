@@ -104,6 +104,7 @@ SOLVER = "src/ARC3-Inference/inference/framework/solver.py"
 SERVING = "src/ARC3-Inference/inference/framework/kaggle.py"
 SETUP = "setup_commands.json"
 COMPAT = "src/ARC3-Inference/inference/utils/openai_compat.py"
+VISION = "src/ARC3-Inference/inference/agent/vision_context.py"
 
 # Behavioural edits, applied after the rename. They live here rather than as hand-edits in
 # `notebooks/corvid-source/` because this script rebuilds that tree from scratch under --force, and a
@@ -226,9 +227,84 @@ COMPAT = "src/ARC3-Inference/inference/utils/openai_compat.py"
 # The tree is back to exactly what produced noveltygate_v1 (4.34 mean, 27 levels, 18/25,
 # dead-action 33.7%), which is the only arm that ever passed the gate and has never been
 # submitted. Every leaderboard number we hold predates it.
-ACTIVE_ARMS: set = {"novelty-gate", "motion-channel"}
+# 2026-09-01: `motion-channel` RAN AND FAILED. It was delivered and verified -- 152 motion strings
+# reached the model, reproducing the sk48 ground-truth replay exactly -- and every correlated gate
+# got worse: dead-action 33.7% -> 37.8%, level-ups/100 1.22 -> 1.12, non-zero 18/25 -> 16/25.
+# Archived as motionchannel_v19. Turned OFF. Perceiving that objects moved is not the missing
+# capability; knowing what to do about it is.
+#
+# `vision-8x` replaces it, and unlike every arm before it, its mechanism is already proven on other
+# hardware of ours: AVO v17 drove prefill 84.1% -> 58.0% with a 512x512 board image. Prefill is 84%
+# of Corvid's GPU work and no Corvid arm has ever attacked it.
+ACTIVE_ARMS: set = {"novelty-gate", "vision-8x"}
 
 ALL_PATCHES: list[tuple[str, str, str, str, str]] = [
+    # -- vision-8x ---------------------------------------------------------------
+    #
+    # The one thing the VISTA arm actually proved. AVO v17 ran a 512x512 board image
+    # and drove **prefill 84.1% -> 58.0%** -- the first time any arm has moved the
+    # number that dominates our GPU cost. Six arms before it attacked decode, window
+    # size, thinking budget or scheduling; none touched the 84%.
+    #
+    # The reason it works is a cache asymmetry measured in our own logs: a board sent
+    # as an image lands in a cache hitting 93-95%, the same board as text lands in a
+    # prefix cache hitting 33.7%, because the text prompt shifts every turn and
+    # invalidates the prefix behind it.
+    #
+    # Corvid already sends an image -- this is not a new channel, it is the existing
+    # one at VISTA's resolution. 4x (256x256) means one visual token spans ~8x8 cells
+    # through Qwen3.8's 2x2 merger; 8x (512x512) halves that. Cost is ~256 real tokens
+    # against ~64, which is nothing beside an 84% prefill bill.
+    (
+        "vision-8x",
+        "upscale-8x",
+        SETUP,
+        "'MULTIMODAL_UPSCALE': '4',",
+        "'MULTIMODAL_UPSCALE': '8',",
+    ),
+    (
+        "vision-8x",
+        "grid-lines",
+        VISION,
+        "    if scale > 1:\n"
+        "        image = image.resize((cols * scale, rows * scale), Image.Resampling.NEAREST)\n",
+        "    if scale > 1:\n"
+        "        image = image.resize((cols * scale, rows * scale), Image.Resampling.NEAREST)\n"
+        "        # One-pixel grid lines between cells, as VISTA specifies. Drawn INTO\n"
+        "        # the upscaled image so the result stays exactly (cols*scale,\n"
+        "        # rows*scale), and via ImageDraw rather than a pixel loop -- at 8x a\n"
+        "        # loop writes ~66k pixels one call at a time, and 25 games render\n"
+        "        # concurrently on one box.\n"
+        "        if scale >= 3:\n"
+        "            from PIL import ImageDraw\n"
+        "            draw = ImageDraw.Draw(image)\n"
+        "            width, height = image.size\n"
+        "            for x in range(scale - 1, width, scale):\n"
+        "                draw.line([(x, 0), (x, height - 1)], fill=(128, 128, 128), width=1)\n"
+        "            for y in range(scale - 1, height, scale):\n"
+        "                draw.line([(0, y), (width - 1, y)], fill=(128, 128, 128), width=1)\n",
+    ),
+    # The vc33 failure, as an instruction. Watching that game get solved: the model
+    # derived the shear mechanic in ~7 actions with a clean reversibility experiment,
+    # then wrote "I'm speculating too much", noticed both of its leading goal
+    # hypotheses needed exactly 3 clicks, picked one, and happened to be right. It
+    # never discriminated them. goals.py records the same shape independently --
+    # transition models 97.4% accurate that defined no outcome() at all.
+    (
+        "vision-8x",
+        "goal-discrimination",
+        PROMPTS,
+        "    \"- Optimize for the shortest reliable sequence that advances the current goal as "
+        "described by your world model. If confidence is low, program a discriminating probe and "
+        "revise the world model from the result.\\n\"\n",
+        "    \"- Optimize for the shortest reliable sequence that advances the current goal as "
+        "described by your world model. If confidence is low, program a discriminating probe and "
+        "revise the world model from the result.\\n\"\n"
+        "    \"- When more than one goal would explain what you have seen, write the competing "
+        "versions down with what each one predicts, then choose the action whose outcome would "
+        "tell them apart. Guessing between two untested goals costs the same actions as testing "
+        "them and teaches you nothing.\\n\"\n",
+    ),
     (
         "batching",
         "turn-is-a-sequence",

@@ -64,6 +64,19 @@ def frame_to_png_data_url(frame: Frame, *, upscale: int | None = None) -> str:
             pixels[col_idx, row_idx] = ARC_COLOR_MAP.get(int(value), ARC_COLOR_MAP[0])
     if scale > 1:
         image = image.resize((cols * scale, rows * scale), Image.Resampling.NEAREST)
+        # One-pixel grid lines between cells, as VISTA specifies. Drawn INTO
+        # the upscaled image so the result stays exactly (cols*scale,
+        # rows*scale), and via ImageDraw rather than a pixel loop -- at 8x a
+        # loop writes ~66k pixels one call at a time, and 25 games render
+        # concurrently on one box.
+        if scale >= 3:
+            from PIL import ImageDraw
+            draw = ImageDraw.Draw(image)
+            width, height = image.size
+            for x in range(scale - 1, width, scale):
+                draw.line([(x, 0), (x, height - 1)], fill=(128, 128, 128), width=1)
+            for y in range(scale - 1, height, scale):
+                draw.line([(0, y), (width - 1, y)], fill=(128, 128, 128), width=1)
 
     buffer = io.BytesIO()
     image.save(buffer, format="PNG")

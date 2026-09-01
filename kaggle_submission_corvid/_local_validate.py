@@ -329,6 +329,52 @@ def main() -> int:
             check(f"inactive arm `{arm}` patch `{name}` stayed out",
                   replacement not in src and anchor in src,
                   f"{relpath} is not stock at this anchor")
+    if "vision-8x" in ACTIVE_ARMS:
+        # Patch text being present is not the same as the renderer producing the right
+        # image. `motion-channel` was present and correct in the bundle and still got
+        # discarded by a whitelist for a whole 2h12m run. Check the output, not the source.
+        import base64
+        import io
+
+        vp = BUNDLE / "src/ARC3-Inference/inference/agent/vision_context.py"
+        # The stubs must not outlive this block: the pickle check further down
+        # imports the real `inference.framework`, and a leftover placeholder
+        # `inference` module makes it fail with "is not a package".
+        _names = ("inference", "inference.agent", "inference.agent.runtime_state")
+        _saved = {n: sys.modules.get(n) for n in _names}
+        stub = types.ModuleType("inference.agent.runtime_state")
+        stub.Frame = object
+        sys.modules.setdefault("inference", types.ModuleType("inference"))
+        sys.modules.setdefault("inference.agent", types.ModuleType("inference.agent"))
+        sys.modules["inference.agent.runtime_state"] = stub
+        vns: dict = {}
+        exec(compile(vp.read_text(encoding="utf-8"), str(vp), "exec"), vns)  # noqa: S102
+        frame = types.SimpleNamespace(
+            grid=[[(r * 7 + c * 3) % 16 for c in range(64)] for r in range(64)])
+        try:
+            from PIL import Image
+
+            url = vns["frame_to_png_data_url"](frame, upscale=8)
+            img = Image.open(io.BytesIO(base64.b64decode(url.split(",", 1)[1])))
+            px = img.load()
+            check("vision-8x: a 64x64 board renders to exactly 512x512",
+                  img.size == (512, 512), str(img.size))
+            check("vision-8x: grid lines land on both axes",
+                  px[7, 3] == (128, 128, 128) and px[3, 7] == (128, 128, 128),
+                  f"{px[7, 3]} / {px[3, 7]}")
+            check("vision-8x: cell interiors keep their palette colour",
+                  px[3, 3] == vns["ARC_COLOR_MAP"][0], str(px[3, 3]))
+            check("vision-8x: identical boards render identically (MM cache needs this)",
+                  url == vns["frame_to_png_data_url"](frame, upscale=8))
+        except ImportError:
+            print("  [skip] PIL unavailable locally; vision-8x render not exercised")
+        finally:
+            for _n, _m in _saved.items():
+                if _m is None:
+                    sys.modules.pop(_n, None)
+                else:
+                    sys.modules[_n] = _m
+
     # setup_commands.json is a FROZEN pre-generated copy of inference/framework/kaggle.py, and it
     # is what Kaggle executes; kaggle.py itself is never imported there. The `mtp-spec` patch first
     # targeted kaggle.py and was a complete no-op on Kaggle -- v14's log printed the unpatched
