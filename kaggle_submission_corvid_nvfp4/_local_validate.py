@@ -398,6 +398,24 @@ def main() -> int:
     check("analyzer output cap left at the server default",
           '"LOCAL_ANALYZER_MAX_OUTPUT": "0"' in setup_text)
 
+    print("\nharness ported from the `luck` notebook")
+    # Hardcoding minimal_diagnostics=True is why version 1 published no
+    # intermediate_states.pkl and could never be scored by tools/dead_action_rate.py.
+    check("diagnostics follow the run mode, not a hardcoded True",
+          "minimal_diagnostics=TRUE_SUBMISSION" in joined
+          and "minimal_diagnostics=True" not in joined)
+    check("CORVID_MINIMAL_DIAGNOSTICS is conditional too",
+          'os.environ["CORVID_MINIMAL_DIAGNOSTICS"] = "1" if TRUE_SUBMISSION else "0"' in joined)
+    # Version 1's kernel log came back 0 KB and the probe had to be reconstructed from
+    # benchmark.json. stdout.log is written into /kaggle/working, which survives.
+    check("stdout is teed to a file that survives the run",
+          "_Tee(" in joined and "stdout.log" in joined)
+    check("the tee is installed before bm.run and restored in finally",
+          0 < joined.index("sys.stdout, sys.stderr = _Tee(") < joined.index("await bm.run(")
+          < joined.index("sys.stdout, sys.stderr = _stdout, _stderr"))
+    check("the log handle is closed on the teardown path",
+          "_run_log.close()" in joined)
+
     print("\nwall-clock budget (the cap must never reach a scored rerun)")
     for label, ok_, detail in check_schedule(joined):
         check(label, ok_, detail)

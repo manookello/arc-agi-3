@@ -160,6 +160,73 @@ PATCHES: list[tuple[str, str, str]] = [
         "# Restore the deployment target and record the real submission state on it.\n",
     ),
     (
+        # From `analyticaobscura/i-guess-it-s-just-luck-thanks-foysal`, which passes
+        # `minimal_diagnostics=run_as_submission` rather than hardcoding True. That one word is
+        # why that run publishes `intermediate_states.pkl` and ours does not -- and without
+        # that file `tools/dead_action_rate.py`, the only offline metric that has ever ranked
+        # configs correctly (r = -0.797), can never be run against this arm at all. A scored
+        # rerun still gets minimal diagnostics, so this costs nothing where it matters.
+        "diagnostics-follow-submission",
+        'os.environ["CORVID_MINIMAL_DIAGNOSTICS"] = "1"\n',
+        '# Diagnostics follow the run mode, they are not hardcoded. An interactive run keeps\n'
+        '# full diagnostics so it writes intermediate_states.pkl and can be scored by\n'
+        '# tools/dead_action_rate.py; a scored rerun keeps them minimal, as upstream had it.\n'
+        'os.environ["CORVID_MINIMAL_DIAGNOSTICS"] = "1" if TRUE_SUBMISSION else "0"\n',
+    ),
+    (
+        "diagnostics-follow-submission-run",
+        "    await bm.run(soft_end_time=soft_end, runtime_environment=target, minimal_diagnostics=True)\n",
+        "    await bm.run(\n"
+        "        soft_end_time=soft_end,\n"
+        "        runtime_environment=target,\n"
+        "        minimal_diagnostics=TRUE_SUBMISSION,\n"
+        "    )\n",
+    ),
+    (
+        # Also from the `luck` notebook: it tees stdout/stderr to a file that survives the run.
+        # Ours did not, and version 1's kernel log came back 0 KB -- the whole probe had to be
+        # reconstructed from benchmark.json after the fact. A run you cannot read is a run you
+        # cannot debug, and this arm has four steps whose failure modes we have never seen.
+        "tee-stdout",
+        "# Play the benchmark; watchdog stop and teardown run even if it raises.\n",
+        "# Mirror stdout/stderr into /kaggle/working so the run is readable afterwards. Kaggle's\n"
+        "# own kernel log came back empty for version 1 of this notebook; this file does not.\n"
+        "class _Tee:\n"
+        "    def __init__(self, *streams):\n"
+        "        self._streams = streams\n"
+        "\n"
+        "    def write(self, data):\n"
+        "        count = 0\n"
+        "        for stream in self._streams:\n"
+        "            count = stream.write(data)\n"
+        "        return count\n"
+        "\n"
+        "    def flush(self):\n"
+        "        for stream in self._streams:\n"
+        "            stream.flush()\n"
+        "\n"
+        "    def isatty(self):\n"
+        "        return any(getattr(s, 'isatty', lambda: False)() for s in self._streams)\n"
+        "\n"
+        "\n"
+        "_run_log = open(WORKING_DIR / 'stdout.log', 'w', buffering=1, encoding='utf-8')\n"
+        "_stdout, _stderr = sys.stdout, sys.stderr\n"
+        "sys.stdout, sys.stderr = _Tee(_stdout, _run_log), _Tee(_stderr, _run_log)\n"
+        "\n"
+        "# Play the benchmark; watchdog stop and teardown run even if it raises.\n",
+    ),
+    (
+        "tee-stdout-restore",
+        "finally:\n"
+        "    try:\n"
+        "        vllm_watchdog.stop_background(timeout_seconds=15.0)\n",
+        "finally:\n"
+        "    sys.stdout, sys.stderr = _stdout, _stderr\n"
+        "    _run_log.close()\n"
+        "    try:\n"
+        "        vllm_watchdog.stop_background(timeout_seconds=15.0)\n",
+    ),
+    (
         # Upstream derives soft_end straight from the deploy target, so an interactive run
         # always costs the full ~2.2 h. Corvid solved this at build_notebook.py:253-284; this
         # is the same arithmetic, wave-fitted the same way and clamped downward only.
