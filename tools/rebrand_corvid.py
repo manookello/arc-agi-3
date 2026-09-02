@@ -816,6 +816,291 @@ ALL_PATCHES: list[tuple[str, str, str, str, str]] = [
         "                    \"different approach rather than re-issuing the same sequence.\"\n"
         "                )\n",
     ),
+    # --- dead-signature: stop clicking a CLASS of object that does nothing ----------------------
+    #
+    # Ported from Reki, the milestone-1 2nd place (`ruichardliu/milestone1-2nd-solution`). Not
+    # ported because it placed -- it did not beat us; Duck won that milestone at LB 1.21 and
+    # measures 59.8% dead on our own gate against noveltygate_v1's 33.7%. Ported because it is
+    # the only mechanism in the public field that attacks the same quantity `novelty-gate`
+    # attacks, and attacks it from the other side.
+    #
+    # `novelty-gate` is REACTIVE and POSITIONAL: it counts consecutive actions that returned the
+    # board to a state this level has already been in, and cuts the batch after 8. It learns
+    # nothing that survives the batch, and it cannot tell you WHICH action was wasteful.
+    #
+    # This is PREVENTIVE and STRUCTURAL. Clicking a component yields a class signature
+    # (colour, size, is_rect). If clicking that class is inert _DEADSIG_K times, every
+    # component of that class is refused for the rest of the level -- so "blue 4-pixel squares do
+    # nothing" is learned once and applied to all of them, including ones never clicked. That
+    # generalisation is the whole point; a per-pixel memory would need 4096 probes to learn what
+    # this learns in two.
+    #
+    # The protection rule is load-bearing and is Reki's, not an embellishment: a signature that
+    # has EVER changed the board goes into the effective set and can never be suppressed
+    # afterwards. Without it, a class that works only in the right game phase (a switch that is
+    # inert until a door opens) gets banned permanently on two early misses. Reki's own comment
+    # flags the residual risk -- identical tiles in maze/tile games can over-suppress -- which is
+    # why the LLM-facing veto is separable there and why the arm is separable here.
+    #
+    # Costs zero model tokens: the signature comes from the grid the solver already holds. One
+    # short line reaches the model per turn, and only when something is actually suppressed.
+    #
+    # MEASURED BEFORE SHIPPING, and the measurement says do not ship it yet. Replaying three
+    # archived runs' real clicks through this exact state machine
+    # (`python tools/test_dead_signature.py` reports the headline; the full sweep is in the
+    # 2026-09-02 session notes):
+    #
+    #   run                      clicks   dead clicks   refused (K=2)   share of all actions
+    #   corvid_rebrand_control      626           171              37                   1.6%
+    #   motionchannel_v19           839           262              52                   2.2%
+    #   batching_v1                 829           305              25                   1.2%
+    #
+    # Against `novelty-gate`'s 31% recoverable and its shipped 40.7% -> 33.7%. A 1-2% action
+    # recovery cannot be read on a leaderboard whose noise floor is +/-0.6 (the same notebook
+    # scored 2.16 and 1.57), so this would burn a GPU day to measure nothing.
+    #
+    # The reason is the diagnostic worth keeping: **77% of the control's dead actions are
+    # movement, not clicks** (713 of 924; clicks are 626 of 2270 actions and only 33.7% of those
+    # are dead). Every click-suppression mechanism, however good, is fishing in 23% of the pond.
+    # Reki needs this because Reki's agent clicks badly; Corvid's does not have that failure.
+    #
+    # Kept, off, and correct, because the state machine is the reusable part -- point it at
+    # movement and the numbers change. Do not enable it as a leaderboard play on its own.
+    #
+    # Composes with `novelty-gate` rather than replacing it: this prunes clicks before they are
+    # spent, the gate still catches circling that has nothing to do with clicks. Run them apart
+    # before running them together -- l5l6_run is the standing reminder of what a confounded arm
+    # costs.
+    (
+        "dead-signature",
+        "dead-signature-helpers",
+        SOLVER,
+        "def _grid_from_state(state: corvid.game.GameState | None)"
+        " -> tuple[tuple[int, ...], ...]:\n",
+        # Deliberately stdlib and self-contained rather than reusing
+        # inference/utils/segmentation.py: that wants a colour-char map and returns contours and
+        # adjacency this never looks at. Four thousand cells once per click is not worth an API
+        # coupling.
+        "# Inert observations of one structural class before it is refused. Reki's value.\n"
+        "# 2 is deliberately twitchy: the protection rule below means a false positive is\n"
+        "# undone the first time a member of the class ever does something, so the cost of\n"
+        "# guessing low is one wasted click and the cost of guessing high is many.\n"
+        "_DEADSIG_K = 2\n"
+        "\n"
+        "\n"
+        "def _grid_components(\n"
+        "    grid: tuple[tuple[int, ...], ...],\n"
+        ") -> dict[tuple[int, int], tuple[int, int, int]]:\n"
+        "    \"\"\"Map every non-background cell to its component's class signature\n"
+        "    (colour, size, is_rect). Background is the most common colour, which is\n"
+        "    what makes this cheap and what makes it wrong on a board with no clear ground --\n"
+        "    such a board simply yields few signatures rather than bad ones.\"\"\"\n"
+        "    if not grid or not grid[0]:\n"
+        "        return {}\n"
+        "    counts: dict[int, int] = {}\n"
+        "    for row in grid:\n"
+        "        for value in row:\n"
+        "            counts[value] = counts.get(value, 0) + 1\n"
+        "    background = max(counts, key=lambda value: counts[value])\n"
+        "    height, width = len(grid), len(grid[0])\n"
+        "    seen: set[tuple[int, int]] = set()\n"
+        "    found: list[tuple[list[tuple[int, int]], tuple[int, int, int]]] = []\n"
+        "    for row_index in range(height):\n"
+        "        for col_index in range(width):\n"
+        "            if grid[row_index][col_index] == background:\n"
+        "                continue\n"
+        "            if (row_index, col_index) in seen:\n"
+        "                continue\n"
+        "            colour = grid[row_index][col_index]\n"
+        "            stack = [(row_index, col_index)]\n"
+        "            seen.add((row_index, col_index))\n"
+        "            cells: list[tuple[int, int]] = []\n"
+        "            while stack:\n"
+        "                cell_row, cell_col = stack.pop()\n"
+        "                cells.append((cell_row, cell_col))\n"
+        "                for next_row, next_col in (\n"
+        "                    (cell_row + 1, cell_col),\n"
+        "                    (cell_row - 1, cell_col),\n"
+        "                    (cell_row, cell_col + 1),\n"
+        "                    (cell_row, cell_col - 1),\n"
+        "                ):\n"
+        "                    if not (0 <= next_row < height and 0 <= next_col < width):\n"
+        "                        continue\n"
+        "                    if (next_row, next_col) in seen:\n"
+        "                        continue\n"
+        "                    if grid[next_row][next_col] != colour:\n"
+        "                        continue\n"
+        "                    seen.add((next_row, next_col))\n"
+        "                    stack.append((next_row, next_col))\n"
+        "            rows = [cell[0] for cell in cells]\n"
+        "            cols = [cell[1] for cell in cells]\n"
+        "            bbox = (max(rows) - min(rows) + 1) * (max(cols) - min(cols) + 1)\n"
+        "            found.append((cells, (colour, len(cells), int(len(cells) == bbox))))\n"
+        # Reki's signature also carries a `twins` count -- how many identical components share
+        # the board. Dropped, because it makes the class UNSTABLE: the twin count changes every
+        # time any sibling appears or disappears, so the same object gets a different signature
+        # from one frame to the next and nothing ever accumulates to K. Measured over three
+        # archived runs at K=2 it costs 3-6x the refusals it should catch (control 6 vs 20,
+        # motionchannel_v19 15 vs 15, batching_v1 5 vs 5 on the changed signal; 19 vs 37 on the
+        # gate's own signal). Reki's own comment flags twins as the over-suppression risk; on our
+        # trajectories it is an under-suppression bug instead.
+        "    owners: dict[tuple[int, int], tuple[int, int, int]] = {}\n"
+        "    for cells, shape in found:\n"
+        "        for cell in cells:\n"
+        "            owners[cell] = shape\n"
+        "    return owners\n"
+        "\n"
+        "\n"
+        "def _click_signature(\n"
+        "    grid: tuple[tuple[int, ...], ...], row: int, col: int\n"
+        ") -> tuple[int, int, int] | None:\n"
+        "    \"\"\"Class of the component under a click, or None for background/out of bounds.\n"
+        "    None means 'no opinion' everywhere below -- clicking empty ground is never\n"
+        "    suppressed, because there is no class to generalise over.\"\"\"\n"
+        "    if not grid or not grid[0]:\n"
+        "        return None\n"
+        "    if not (0 <= row < len(grid) and 0 <= col < len(grid[0])):\n"
+        "        return None\n"
+        "    return _grid_components(grid).get((row, col))\n"
+        "\n"
+        "\n"
+        "def _grid_from_state(state: corvid.game.GameState | None)"
+        " -> tuple[tuple[int, ...], ...]:\n",
+    ),
+    (
+        "dead-signature",
+        "dead-signature-veto",
+        SOLVER,
+        # Anchored on the availability check so the veto sits in the same place, and behaves the
+        # same way, as the engine's own refusal: break if the batch has already done something,
+        # refuse the turn if it has not. Deviating from that shape is how a batch ends up
+        # returning "No action was executed." with no explanation.
+        "                return self._error_payload(message)\n"
+        "\n"
+        "            try:\n",
+        "                return self._error_payload(message)\n"
+        "\n"
+        "            # Arm `dead-signature`. Per level and lazy, like the novelty gate, so a\n"
+        "            # level restart cannot inherit the previous level's verdicts.\n"
+        "            deadsig_pre_grid = _grid_from_state(self.game.current_state)\n"
+        "            deadsig_signature = None\n"
+        "            if action.id == arcengine.GameAction.ACTION6:\n"
+        "                deadsig_signature = _click_signature(\n"
+        "                    deadsig_pre_grid,\n"
+        "                    int(dict(action.data).get(\"y\", 0)),\n"
+        "                    int(dict(action.data).get(\"x\", 0)),\n"
+        "                )\n"
+        "            deadsig_level = int(_level_number(self.game))\n"
+        "            deadsig_dead = self._deadsig_state(deadsig_level)[\"dead\"]\n"
+        "            if deadsig_signature is not None and deadsig_signature in deadsig_dead:\n"
+        "                deadsig_suppressed.add(deadsig_signature)\n"
+        "                if executed_payloads:\n"
+        "                    stop_reason = \"dead_click_class\"\n"
+        "                    break\n"
+        "                continue\n"
+        "\n"
+        "            try:\n",
+    ),
+    (
+        "dead-signature",
+        "dead-signature-record",
+        SOLVER,
+        "            executed_payloads.append(payload)\n"
+        "            total_reward += float(payload.get(\"reward\", 0.0) or 0.0)\n",
+        # Placed immediately after the append and therefore BEFORE novelty-gate-halt's block,
+        # which may break out of the loop. Recording the verdict for an action that was actually
+        # executed must not depend on which gate fires afterwards.
+        "            executed_payloads.append(payload)\n"
+        "            total_reward += float(payload.get(\"reward\", 0.0) or 0.0)\n"
+        "\n"
+        "            # Arm `dead-signature`. A class that has ever done something is protected\n"
+        "            # forever; a class that has been inert _DEADSIG_K times is refused.\n"
+        "            if deadsig_signature is not None:\n"
+        "                deadsig_state = self._deadsig_state(deadsig_level)\n"
+        "                worked = bool(payload.get(\"board_changed\")) or bool(\n"
+        "                    payload.get(\"level_completed\")\n"
+        "                )\n"
+        "                if worked:\n"
+        "                    deadsig_state[\"effective\"].add(deadsig_signature)\n"
+        "                    deadsig_state[\"counts\"].pop(deadsig_signature, None)\n"
+        "                    deadsig_state[\"dead\"].discard(deadsig_signature)\n"
+        "                elif deadsig_signature not in deadsig_state[\"effective\"]:\n"
+        "                    seen_count = deadsig_state[\"counts\"].get(deadsig_signature, 0) + 1\n"
+        "                    deadsig_state[\"counts\"][deadsig_signature] = seen_count\n"
+        "                    if seen_count >= _DEADSIG_K:\n"
+        "                        deadsig_state[\"dead\"].add(deadsig_signature)\n",
+    ),
+    (
+        "dead-signature",
+        "dead-signature-scaffold",
+        SOLVER,
+        # The per-level store and the per-batch suppression set. `executed_payloads` is the one
+        # line guaranteed to sit at the top of this batch loop's scope in every arm combination,
+        # which is why the initialisation hangs off it rather than off __init__.
+        "        executed_payloads: list[dict[str, Any]] = []\n"
+        "        total_reward = 0.0\n",
+        "        executed_payloads: list[dict[str, Any]] = []\n"
+        "        total_reward = 0.0\n"
+        "        # Arm `dead-signature`: classes refused during THIS batch, for the model note.\n"
+        "        deadsig_suppressed: set[tuple[int, int, int]] = set()\n",
+    ),
+    (
+        "dead-signature",
+        "dead-signature-store",
+        SOLVER,
+        "    def _execute_action(\n",
+        "    def _deadsig_state(self, level: int) -> dict[str, Any]:\n"
+        "        \"\"\"Arm `dead-signature`. Per-level structural click memory, created lazily so\n"
+        "        this needs no __init__ anchor and cannot survive a level change.\"\"\"\n"
+        "        store = getattr(self, \"_deadsig_by_level\", None)\n"
+        "        if store is None:\n"
+        "            store = self._deadsig_by_level = {}\n"
+        "        return store.setdefault(\n"
+        "            int(level), {\"counts\": {}, \"dead\": set(), \"effective\": set()}\n"
+        "        )\n"
+        "\n"
+        "    def _execute_action(\n",
+    ),
+    (
+        "dead-signature",
+        "dead-signature-explain",
+        SOLVER,
+        # Same route the novelty gate uses: _compact_action_result passes stop_reason and
+        # stop_detail through, and _describe_last_outcome puts them in the turn summary. A new
+        # payload key would be DROPPED -- that function rebuilds from a fixed whitelist, which is
+        # exactly what made motionchannel_inert_v18 a 2h12m no-op.
+        "        if stop_reason is not None:\n"
+        "            final_payload[\"stop_reason\"] = stop_reason\n",
+        "        if deadsig_suppressed:\n"
+        "            final_payload[\"dead_click_classes\"] = sorted(\n"
+        "                f\"colour {signature[0]}, {signature[1]} cells\"\n"
+        "                + (\", rectangular\" if signature[2] else \"\")\n"
+        "                for signature in deadsig_suppressed\n"
+        "            )\n"
+        "        if stop_reason is not None:\n"
+        "            final_payload[\"stop_reason\"] = stop_reason\n"
+        "            if stop_reason == \"dead_click_class\":\n"
+        "                final_payload[\"stop_detail\"] = (\n"
+        "                    \"The remaining actions were not executed: the plan clicked a kind \"\n"
+        "                    \"of object that has already been clicked \"\n"
+        "                    f\"{_DEADSIG_K} times this level without changing the board. \"\n"
+        "                    \"Clicking any object of that kind does nothing here. Try a \"\n"
+        "                    \"different kind of object, or a different action entirely.\"\n"
+        "                )\n",
+    ),
+    (
+        "dead-signature",
+        "dead-signature-surface",
+        TOOL_AGENT,
+        "        if payload.get(\"stop_reason\"):\n"
+        "            compact[\"stop_reason\"] = payload.get(\"stop_reason\")\n",
+        # Without this the model never sees it: the compact dict is built from a fixed key list,
+        # so anything the solver adds and this does not name is silently discarded.
+        "        if payload.get(\"dead_click_classes\"):\n"
+        "            compact[\"dead_click_classes\"] = payload.get(\"dead_click_classes\")\n"
+        "        if payload.get(\"stop_reason\"):\n"
+        "            compact[\"stop_reason\"] = payload.get(\"stop_reason\")\n",
+    ),
     # --- motion-channel: tell the model an object moved ----------------------------------------
     #
     # Five arms bought the model more actions and every one lost levels. This is the first that

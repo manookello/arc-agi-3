@@ -30,6 +30,29 @@ Two failure families are closed; do not reopen either without new evidence:
 * **tuning the serving config** — the four above plus `vllm-0271` (FlashInfer refused Blackwell),
   and romantamrazov's own V31 config scores 1.60 in the wild.
 
+## Where the dead actions actually are — read this before designing a click arm
+
+Measured 2026-09-02 over three archived runs' real frames (scratch script; the state machine it
+replays is `dead-signature` in `tools/rebrand_corvid.py`). Dead = the 3-cell-border-masked board
+is one the game has already been in, i.e. the gate's own definition:
+
+| run | actions | dead | clicks | dead clicks | **share of dead that are MOVES** |
+|---|---|---|---|---|---|
+| `corvid_rebrand_control` | 2270 | 40.7% | 626 (27.6%) | 211 (33.7% of clicks) | **77.2%** |
+| `motionchannel_v19` | 2318 | 37.9% | 839 (36.2%) | 298 (35.5%) | **66.1%** |
+| `batching_v1` | 2126 | 42.0% | 829 (39.0%) | 341 (41.1%) | **61.8%** |
+
+**Two thirds to three quarters of every wasted action is a movement action, not a click.** Any
+mechanism that suppresses clicks — however well it generalises — is fishing in a quarter of the
+pond. This is why `dead-signature` (ported from Reki, the milestone-1 2nd place) was measured and
+parked: at K=2 it refuses 20–52 clicks per run, about 1–2% of the action budget, against a
+leaderboard noise floor of ±0.6. The mechanism works; the target was wrong.
+
+Note also the trap that made the first pass of that measurement wrong by 6x: `board_changed` and
+"dead" are **not** the same signal. 93% of the control's clicks changed the board, and 33.7% of
+them were still dead, because a click can change the board and return it to a state already seen.
+Reki's port uses `board_changed`; our gate uses revisited-state. Sweep on the one you gate on.
+
 ---
 
 Every historical run artifact previously lived only in per-session Claude scratchpads under
