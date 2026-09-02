@@ -27,6 +27,7 @@ import importlib.machinery
 import json
 import pathlib
 import pickle
+import re
 import sys
 import types
 from pathlib import Path
@@ -112,6 +113,131 @@ def iter_tree(root: Path) -> list[Path]:
         and not any(part in skip for part in p.relative_to(root).parts)
         and p.suffix not in {".pyc", ".pyo"}
     ]
+
+
+def check_schedule(joined: str) -> list[tuple[str, bool, str]]:
+    """Execute the notebook's own budget arithmetic against every queue shape.
+
+    Same guard as kaggle_submission_corvid/_local_validate.py:60-139, and it matters more
+    here: this arm has four steps that have never executed on Kaggle, so the FIRST run must
+    be cheap, and a version is only submittable once its Save & Run completes. The block is
+    extracted from the built notebook and run for real rather than grepped, because
+    `motionchannel_inert_v18` proved that patch text being present is not the same as the
+    code doing anything.
+    """
+    import datetime as _dt
+    import os as _os
+    import time as _time
+    import types as _types
+
+    # Runs to the end of the wave-fitting print, not to the first column-0 `)` -- that one
+    # closes the soft_end timedelta and would cut the fitting block out of the test entirely,
+    # which is how the 110-game overrun stayed invisible in the first place.
+    block = re.search(r"^SOFT_END_MARGIN_S = .*?^    flush=True,\n\)\n", joined, re.M | re.S)
+    if block is None:
+        return [("wall-clock guard block is extractable", False, "pattern did not match")]
+    source = block.group(0)
+
+    # Corvid models setup at 450 s (vLLM ready at t=378 s). This arm cannot: serving_setup.py's
+    # SETUP_TOTAL_TIMEOUT is 1800 s because it extracts 7.9 GB of container layers, patches vLLM
+    # and loads a 135 GB NVFP4 checkpoint. Validating 450 s arithmetic here would validate a run
+    # that never happens.
+    SETUP_S = 1800.0
+
+    def run(true_submission: bool, games: int, cap_env: str | None, setup_s: float = SETUP_S):
+        solver = _types.SimpleNamespace(concurrency=28, max_runtime_s_per_game=7920.0)
+        bm = _types.SimpleNamespace(solver=solver, games=[None] * games)
+        target = _types.SimpleNamespace(max_runtime_s=32400.0)
+        # A fake os whose environ carries the cap, so the real environment cannot change
+        # the verdict and CI does not depend on shell state.
+        fake_os = _types.SimpleNamespace(
+            environ=dict(_os.environ, **({"CORVID_INTERACTIVE_BUDGET_S": cap_env} if cap_env else {}))
+        )
+        if not cap_env:
+            fake_os.environ.pop("CORVID_INTERACTIVE_BUDGET_S", None)
+        env = {
+            "bm": bm, "target": target,
+            "NOTEBOOK_START_EPOCH": _time.time() - setup_s,
+            "time": _time, "os": fake_os, "TRUE_SUBMISSION": true_submission,
+            "datetime": _dt.datetime, "timedelta": _dt.timedelta,
+            "print": lambda *a, **k: None,
+        }
+        exec(source, env)  # noqa: S102 -- executing our own generated cell is the point
+        return env, solver
+
+    # Read the shipped cap out of the built notebook rather than restating it, so the assertions
+    # cannot drift from the value that actually ships.
+    cap_match = re.search(
+        r'INTERACTIVE_BUDGET_S = float\(os\.environ\.get\(\s*'
+        r'"CORVID_INTERACTIVE_BUDGET_S",\s*([0-9.]+)\)\)',
+        source,
+    )
+    shipped_cap = float(cap_match.group(1)) if cap_match else -1.0
+
+    results = [(
+        "the shipped cap is either off or large enough to leave play time",
+        shipped_cap == 0.0 or shipped_cap >= 2700.0,
+        f"INTERACTIVE_BUDGET_DEFAULT={shipped_cap:.0f}",
+    )]
+
+    # (label, true_submission, games, cap, expect per-game clamped, expect final budget)
+    for label, sub, games, cap, clamped, expect_budget in [
+        ("uncapped interactive run keeps the full budget", False, 25, "0", False, 32400.0),
+        ("a 3600s cap engages on an interactive run", False, 25, "3600", True, 3600.0),
+        ("scored 25-game rerun ignores the cap", True, 25, "3600", False, 32400.0),
+        # Budget ignores the cap (32400) but per-game IS fitted to the 4-wave queue. Two
+        # different mechanisms: the cap is interactive-only, the fitting applies always.
+        ("scored 110-game rerun ignores the cap but fits its queue", True, 110, "3600", True, 32400.0),
+    ]:
+        try:
+            env, solver = run(sub, games, cap)
+        except Exception as exc:  # noqa: BLE001
+            results.append((label, False, f"{type(exc).__name__}: {exc}"))
+            continue
+        was_clamped = solver.max_runtime_s_per_game < 7920.0
+        ok = was_clamped == clamped and abs(env["budget"] - expect_budget) < 1.0
+        results.append((label, ok,
+                        f"budget {env['budget']:.0f}s, per-game "
+                        f"{solver.max_runtime_s_per_game:.0f}s, clamped={was_clamped}"))
+
+    # Every shape must finish its LAST wave inside the soft end. The 110-game case is the
+    # regression test for the bug this patch fixes: upstream pinned 7920 s per game, which only
+    # ever ran as a single 25-game wave. 1800 + 4 x 7920 = 33480 s against a 31800 s soft end
+    # cuts the fourth wave ~1700 s short, and nothing offline would have caught it.
+    for label, sub, games, cap in [
+        ("capped interactive run finishes inside its soft end", False, 25, "3600"),
+        ("scored 25-game rerun finishes inside its soft end", True, 25, "0"),
+        ("scored 110-game rerun finishes inside its soft end (4 waves)", True, 110, "0"),
+    ]:
+        try:
+            env, solver = run(sub, games, cap)
+            waves = -(-games // 28)
+            finish = SETUP_S + waves * solver.max_runtime_s_per_game
+            deadline = env["budget"] - min(600.0, env["budget"] / 2)
+            results.append((label, finish <= deadline + 1.0,
+                            f"{waves} wave(s) x {solver.max_runtime_s_per_game:.0f}s ends "
+                            f"{finish:.0f}s vs soft end {deadline:.0f}s"))
+        except Exception as exc:  # noqa: BLE001
+            results.append((label, False, repr(exc)))
+
+    # The strongest form of the load-bearing claim: even with an absurd cap forced into the
+    # environment, a scored rerun keeps the full budget. This proves the guard is
+    # TRUE_SUBMISSION and not merely a small shipped default.
+    try:
+        env, _ = run(True, 110, "60")
+        results.append(("a forced 60s cap still cannot touch a scored rerun",
+                        env["budget"] == 32400.0, f"budget {env['budget']:.0f}s"))
+    except Exception as exc:  # noqa: BLE001
+        results.append(("a forced 60s cap still cannot touch a scored rerun", False, repr(exc)))
+
+    # A future edit must never be able to RAISE the per-game budget in a scored rerun -- that
+    # would be a config change wearing a safety guard's clothes.
+    results.append((
+        "the per-game budget is only ever clamped downward",
+        "if 0 < fitted < previous or previous <= 0:" in source,
+        "",
+    ))
+    return results
 
 
 def load_pickles_through_alias() -> str:
@@ -271,6 +397,10 @@ def main() -> int:
     check("PLE CPU offload still enabled", '"VLLM_PLE_CPU_OFFLOAD": "1"' in setup_text)
     check("analyzer output cap left at the server default",
           '"LOCAL_ANALYZER_MAX_OUTPUT": "0"' in setup_text)
+
+    print("\nwall-clock budget (the cap must never reach a scored rerun)")
+    for label, ok_, detail in check_schedule(joined):
+        check(label, ok_, detail)
 
     print("\npickles")
     try:

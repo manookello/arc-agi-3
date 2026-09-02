@@ -43,6 +43,32 @@ sys.path.insert(0, str(REPO_ROOT / "tools"))
 
 from rebrand_corvid import ACTIVE_ARMS, rebrand_text  # noqa: E402  (needs the path insert above)
 
+# Seconds an interactive Save & Run may spend, or 0 for "no cap, use the deploy target's
+# own budget". Same knob and same default as kaggle_submission_corvid/build_notebook.py:51.
+#
+# It matters more here than there. Four steps in this arm have never executed on Kaggle --
+# container-layer extraction, the PLE patch, the NVFP4 load, and MTP -- and `serving_setup.py`
+# has a 1800 s ceiling of its own. A run killed part-way leaves NO completed version, and a
+# version is only submittable once its Save & Run completes. So the first attempt should buy
+# execution evidence cheaply rather than gamble a full-length run on four unknowns.
+#
+# Capping is interactive-only. A scored rerun keeps `target.max_runtime_s` untouched and is
+# what actually gets graded, so this cannot move the score -- asserted in _local_validate.py.
+#
+# THIS CONSTANT IS THE KNOB, not the env var. Kaggle gives you no way to inject an env var
+# into a Save & Run; `CORVID_INTERACTIVE_BUDGET_S` exists only so _local_validate.py can read
+# the shipped value back out and so a local run can override it. Changing the cap means
+# editing this line and rebuilding.
+#
+# 3600 is chosen against this arm's own floor, not Corvid's. serving_setup.py has
+# SETUP_TOTAL_TIMEOUT = 1800 (layer extraction + PLE patch + a 135 GB NVFP4 load), so a cap
+# below ~2700 leaves no play time at all and the run proves nothing. 3600 leaves ~1100 s of
+# play across one wave -- enough to show the stack serves and acts, which is all a probe buys.
+INTERACTIVE_BUDGET_DEFAULT = 3600
+
+# Below setup + margin the run caps before a single action and the probe is worthless.
+_MIN_USEFUL_INTERACTIVE_BUDGET_S = 2700
+
 SOURCE_NB = HERE / "_upstream" / "duck-qwen3-8-flash-next-nvfp4-mtp.ipynb"
 # Pinned so an accidental re-pull of a newer kernel version cannot silently change the baseline.
 # Kernel version 14, run 2026-09-01, the offline public-25 draw this arm is derived from.
@@ -132,6 +158,57 @@ PATCHES: list[tuple[str, str, str]] = [
         '        sys.modules["taaf" + _module_name[len("corvid"):]] = _module\n'
         "\n"
         "# Restore the deployment target and record the real submission state on it.\n",
+    ),
+    (
+        # Upstream derives soft_end straight from the deploy target, so an interactive run
+        # always costs the full ~2.2 h. Corvid solved this at build_notebook.py:253-284; this
+        # is the same arithmetic, wave-fitted the same way and clamped downward only.
+        "interactive-budget",
+        "# Outside a real submission, stop ~10 min before the wall-clock budget for a graceful exit.\n"
+        'budget = float(getattr(target, "max_runtime_s", 0.0) or 0.0)\n'
+        "if budget <= 600.0:\n"
+        "    raise RuntimeError(f'Notebook budget is too small for the teardown reserve: {budget}.')\n"
+        "soft_end = datetime.fromtimestamp(NOTEBOOK_START_EPOCH) + timedelta(\n"
+        "    seconds=budget - 600.0\n"
+        ")\n",
+        "# Outside a real submission, stop ~10 min before the wall-clock budget for a graceful exit.\n"
+        "SOFT_END_MARGIN_S = 600.0\n"
+        'budget = float(getattr(target, "max_runtime_s", 0.0) or 0.0)\n'
+        "if budget <= SOFT_END_MARGIN_S:\n"
+        "    raise RuntimeError(f'Notebook budget is too small for the teardown reserve: {budget}.')\n"
+        "\n"
+        "# Cap an interactive Save & Run so it completes and the version becomes submittable.\n"
+        "# `not TRUE_SUBMISSION` is load-bearing: a scored rerun keeps the target's own budget\n"
+        "# and is what gets graded, so this can never move the score.\n"
+        f'INTERACTIVE_BUDGET_S = float(os.environ.get("CORVID_INTERACTIVE_BUDGET_S", '
+        f"{INTERACTIVE_BUDGET_DEFAULT}))\n"
+        "if not TRUE_SUBMISSION and INTERACTIVE_BUDGET_S > 0:\n"
+        "    budget = min(budget, INTERACTIVE_BUDGET_S) if budget > 0 else INTERACTIVE_BUDGET_S\n"
+        "    print(f'corvid-nvfp4: interactive run capped to {budget:.0f}s '\n"
+        "          f'(scored rerun is unaffected)', flush=True)\n"
+        "margin = min(SOFT_END_MARGIN_S, budget / 2)\n"
+        "soft_end = datetime.fromtimestamp(NOTEBOOK_START_EPOCH) + timedelta(\n"
+        "    seconds=budget - margin\n"
+        ")\n"
+        "\n"
+        "# Fit the per-game budget to the queue, in BOTH modes. Upstream pinned 7920 s, which was\n"
+        "# only ever exercised on a 25-game offline draw -- one wave. A scored rerun plays 110\n"
+        "# games in 4 waves of 28, so 1800 s of setup plus 4 x 7920 s needs 33480 s against a\n"
+        "# 31800 s soft end and the last wave is cut ~1700 s short. Clamped DOWNWARD only, so\n"
+        "# this can never make the config more aggressive than what was validated.\n"
+        "slots = max(1, int(bm.solver.concurrency))\n"
+        "waves = -(-len(bm.games) // slots)\n"
+        "remaining = budget - (time.time() - NOTEBOOK_START_EPOCH) - margin\n"
+        "previous = float(bm.solver.max_runtime_s_per_game or 0.0)\n"
+        "fitted = remaining / waves\n"
+        "if 0 < fitted < previous or previous <= 0:\n"
+        "    bm.solver.max_runtime_s_per_game = fitted\n"
+        "print(\n"
+        "    f'corvid-nvfp4: {len(bm.games)} games / {slots} slots = {waves} wave(s); '\n"
+        "    f'per-game budget {previous:.0f}s -> {bm.solver.max_runtime_s_per_game:.0f}s; '\n"
+        "    f'soft end {soft_end:%H:%M:%S} (margin {margin:.0f}s)',\n"
+        "    flush=True,\n"
+        ")\n",
     ),
 ]
 
@@ -296,6 +373,12 @@ def main() -> int:
         raise SystemExit("kernel-metadata must pin machine_shape=NvidiaRtxPro6000")
     if metadata.get("enable_internet") is not False:
         raise SystemExit("enable_internet must be false: the scored rerun has no network")
+    if 0 < INTERACTIVE_BUDGET_DEFAULT < _MIN_USEFUL_INTERACTIVE_BUDGET_S:
+        raise SystemExit(
+            f"INTERACTIVE_BUDGET_DEFAULT={INTERACTIVE_BUDGET_DEFAULT} is below the 1800 s "
+            "setup ceiling plus a 600 s margin; the Save & Run would cap before a single "
+            "action is played and the probe would prove nothing"
+        )
 
     # The run contract. `analyzer_timeout` is asserted at its stock 900.0 rather than banned:
     # cutting it burned 40% of all game time in l5l6_run, and raising it is untested. See
