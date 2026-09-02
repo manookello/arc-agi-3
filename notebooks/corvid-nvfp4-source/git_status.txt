@@ -1,0 +1,1 @@
+corvid-nvfp4-source: built by tools/build_nvfp4_bundle.py from notebooks/nvfp4-serving-stock (serving) and notebooks/corvid-source (policy).

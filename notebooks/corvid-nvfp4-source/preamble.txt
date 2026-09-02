@@ -1,0 +1,3 @@
+benchmark.label : corvid
+benchmark.solver: corvid harness (Qwen3.8-Flash-Next-NVFP4, vLLM + native MTP, single RTX Pro 6000)
+benchmark.passes: 1

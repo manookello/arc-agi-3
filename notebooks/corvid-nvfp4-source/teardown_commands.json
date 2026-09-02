@@ -1,0 +1,3 @@
+[
+  "\"$PYTHON\" \"$CORVID_KAGGLE_BUNDLE_DIR/serving_teardown.py\""
+]
