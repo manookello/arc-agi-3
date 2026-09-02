@@ -405,7 +405,11 @@ def main() -> int:
 
     check_serving_coupling(code_only, full_code)
 
-    OUT.write_text(json.dumps(nb, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    # ensure_ascii=True is not cosmetic. The Kaggle CLI reads the notebook with the machine's
+    # ANSI codepage, so a non-ASCII byte (an em dash in our own header, for instance) aborts the
+    # push with `'charmap' codec can't decode byte 0x9d`. Escaping to \uXXXX keeps the file pure
+    # ASCII, renders identically on Kaggle, and makes the push independent of the local locale.
+    OUT.write_text(json.dumps(nb, indent=1, ensure_ascii=True) + "\n", encoding="utf-8")
     print(f"\nwrote {OUT.relative_to(REPO_ROOT)} ({len(nb['cells'])} cells)")
     print(f"bundle: {OUR_BUNDLE}   runtime: {RUNTIME_DATASET}")
     print(f"active arms: {sorted(ACTIVE_ARMS)}")
