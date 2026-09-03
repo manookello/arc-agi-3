@@ -182,6 +182,8 @@ def check_schedule(joined: str) -> list[tuple[str, bool, str]]:
 
     # (label, true_submission, games, cap, expect per-game clamped, expect final budget)
     for label, sub, games, cap, clamped, expect_budget in [
+        # The shipped setting. 7920 s/game x 1 wave + ~611 s setup = ~2h22m, which puts this
+        # run in the same regime as corvid_rebrand_control and the two NVFP4 draws.
         ("uncapped interactive run keeps the full budget", False, 25, "0", False, 32400.0),
         ("a 3600s cap engages on an interactive run", False, 25, "3600", True, 3600.0),
         ("scored 25-game rerun ignores the cap", True, 25, "3600", False, 32400.0),
@@ -237,6 +239,30 @@ def check_schedule(joined: str) -> list[tuple[str, bool, str]]:
         "if 0 < fitted < previous or previous <= 0:" in source,
         "",
     ))
+
+    # The run must be full-length, so it sits in the same regime as corvid_rebrand_control and
+    # the two NVFP4 draws. Bracketed by the two setup times that actually bound it: 611 s
+    # measured on v1, and serving_setup.py's own 1800 s ceiling. A future cap change cannot
+    # silently turn the measurement run back into a 41-minute probe without failing here.
+    try:
+        env, solver = run(False, 25, None)
+        per_game = solver.max_runtime_s_per_game
+        fast = 611.0 + per_game
+        slow = 1800.0 + per_game
+
+        def hm(seconds):
+            h, m = divmod(int(seconds) // 60, 60)
+            return f"{h}h{m:02d}m"
+
+        results.append((
+            "the shipped default gives a full-length interactive run (~2h20m-2h45m)",
+            per_game == 7920.0 and 8400.0 <= fast <= 8700.0 and 9600.0 <= slow <= 9900.0,
+            f"{hm(fast)} at measured 611s setup, {hm(slow)} at the 1800s ceiling, "
+            f"{per_game:.0f}s/game",
+        ))
+    except Exception as exc:  # noqa: BLE001
+        results.append(("the shipped default gives a full-length interactive run (~2h20m-2h45m)",
+                        False, repr(exc)))
     return results
 
 
@@ -415,6 +441,23 @@ def main() -> int:
           < joined.index("sys.stdout, sys.stderr = _stdout, _stderr"))
     check("the log handle is closed on the teardown path",
           "_run_log.close()" in joined)
+    # The roll-up that answers "how many of the 25 are we getting". The per-game table itself
+    # comes free from corvid.diagnostics.run_summary_text, which prints unconditionally.
+    check("a PUBLIC25_DIAGNOSTICS roll-up is emitted",
+          "PUBLIC25_DIAGNOSTICS" in joined
+          and "games fully won" in joined and "games that scored anything" in joined)
+    check("the roll-up is persisted to a file, not just stdout",
+          "public25_diagnostics.txt" in joined)
+    check("render_evaluation is imported where it is used",
+          "render_evaluation" in joined
+          and joined.index("render_evaluation,") < joined.index("print(render_evaluation("))
+    # Cell 17 claimed minimal diagnostics were on and skipped the render. Since f21e847 an
+    # interactive run does write diagnostics.html, so that cell was throwing it away.
+    check("the stale 'skip post-run HTML rendering' cell is gone",
+          "skip post-run HTML rendering" not in joined)
+    check("diagnostics.html is rendered when present",
+          'diagnostics_html = WORKING_DIR / "diagnostics.html"' in joined
+          and "iframe srcdoc" in joined)
 
     print("\nwall-clock budget (the cap must never reach a scored rerun)")
     for label, ok_, detail in check_schedule(joined):

@@ -60,11 +60,18 @@ from rebrand_corvid import ACTIVE_ARMS, rebrand_text  # noqa: E402  (needs the p
 # the shipped value back out and so a local run can override it. Changing the cap means
 # editing this line and rebuilding.
 #
-# 3600 is chosen against this arm's own floor, not Corvid's. serving_setup.py has
-# SETUP_TOTAL_TIMEOUT = 1800 (layer extraction + PLE patch + a 135 GB NVFP4 load), so a cap
-# below ~2700 leaves no play time at all and the run proves nothing. 3600 leaves ~1100 s of
-# play across one wave -- enough to show the stack serves and acts, which is all a probe buys.
-INTERACTIVE_BUDGET_DEFAULT = 3600
+# 0 = no cap: the run uses the deploy target's own 7920 s per game. With setup measured at
+# 611 s on v1 and 25 games in a single 28-slot wave, that is a ~2h22m interactive run.
+#
+# 0 is the honest setting now that the probe has done its job. A cap makes the run comparable
+# to nothing; at 7920 s/game this run sits in the same regime as corvid_rebrand_control
+# (2h12m, 40.7% dead) and as keithtyser's and jakobbrggen's NVFP4 draws, which is the only way
+# to learn whether our policy tree helps or hurts on this serving stack.
+#
+# Anything >= ~9600 is identical to 0, because fitted = (32400 - 611 - 600) / 1 wave = 31189 s
+# exceeds 7920 and the block clamps downward only. The guard below still bans 1..2699, which
+# would cap before a single action is played.
+INTERACTIVE_BUDGET_DEFAULT = 0
 
 # Below setup + margin the run caps before a single action and the probe is worthless.
 _MIN_USEFUL_INTERACTIVE_BUDGET_S = 2700
@@ -225,6 +232,80 @@ PATCHES: list[tuple[str, str, str]] = [
         "    _run_log.close()\n"
         "    try:\n"
         "        vllm_watchdog.stop_background(timeout_seconds=15.0)\n",
+    ),
+    (
+        # The roll-up that the per-game table does not give you: how many of the 25 we are
+        # actually getting. `run_summary_text` (corvid/diagnostics.py:2267) already prints the
+        # per-game score/levels/actions/tokens table unconditionally, and its header already
+        # carries `runs (won: N)` -- so the only genuinely missing numbers are how many games
+        # scored anything at all, and the levels total. `render_evaluation` already exists in
+        # inference.tools.eval and this cell already imports from that module, so the per-game
+        # breakdown with levels and per-trial state costs one line rather than a new printer.
+        "public25-diagnostics",
+        "        from inference.tools.eval import evaluate_runs, save_score_file\n",
+        "        from inference.tools.eval import (\n"
+        "            evaluate_runs,\n"
+        "            render_evaluation,\n"
+        "            save_score_file,\n"
+        "        )\n",
+    ),
+    (
+        "public25-diagnostics-print",
+        "        print(\n"
+        "            f'PUBLIC25_AUDIT runs=25 actions={total_actions} score_path={score_path}',\n"
+        "            flush=True,\n"
+        "        )\n",
+        "        print(render_evaluation(score_summary), flush=True)\n"
+        "\n"
+        "        won = [r for r in public_runs if r.state == 'won']\n"
+        "        scored = [r for r in public_runs if float(r.final_score or 0.0) > 0.0]\n"
+        "        zero = [r for r in public_runs if float(r.final_score or 0.0) <= 0.0]\n"
+        "        levels = sum(int(getattr(r, 'levels_completed', 0) or 0) for r in public_runs)\n"
+        "        total_levels = sum(int(getattr(r, 'number_of_levels', 0) or 0) for r in public_runs)\n"
+        "        diagnostics_lines = [\n"
+        "            'PUBLIC25_DIAGNOSTICS',\n"
+        "            f'  games fully won (all levels) : {len(won)}/{len(public_runs)}',\n"
+        "            f'  games that scored anything   : {len(scored)}/{len(public_runs)}',\n"
+        "            f'  levels cleared               : {levels}/{total_levels}',\n"
+        "            f'  actions                      : {total_actions}',\n"
+        "            '  level-ups per 100 actions    : '\n"
+        "            + (f'{100.0 * levels / total_actions:.2f}' if total_actions else 'n/a'),\n"
+        "            '  scored: ' + ', '.join(sorted(r.game_id for r in scored)),\n"
+        "            '  zero  : ' + ', '.join(sorted(r.game_id for r in zero)),\n"
+        "        ]\n"
+        "        diagnostics_text = '\\n'.join(diagnostics_lines)\n"
+        "        print(diagnostics_text, flush=True)\n"
+        "        (WORKING_DIR / 'public25_diagnostics.txt').write_text(\n"
+        "            diagnostics_text + '\\n', encoding='utf-8'\n"
+        "        )\n"
+        "        print(\n"
+        "            f'PUBLIC25_AUDIT runs=25 actions={total_actions} score_path={score_path}',\n"
+        "            flush=True,\n"
+        "        )\n",
+    ),
+    (
+        # Cell 17 is now stale. It says minimal diagnostics are enabled and skips the render,
+        # but `minimal_diagnostics` follows TRUE_SUBMISSION since f21e847, so an interactive run
+        # DOES write diagnostics.html (benchmark.py:230-235) and this cell throws it away. The
+        # markdown above it has always promised the render. Copied verbatim from the corvid
+        # arm's last cell, which inherited a working version from stock Duck.
+        "render-diagnostics",
+        "# Minimal diagnostics are enabled; skip post-run HTML rendering.",
+        "from html import escape\n"
+        "\n"
+        "from IPython.display import HTML, display\n"
+        "\n"
+        "diagnostics_html = WORKING_DIR / \"diagnostics.html\"\n"
+        "if diagnostics_html.is_file():\n"
+        "    # Isolate the full document in an iframe so its styles don't leak into the notebook.\n"
+        "    display(\n"
+        "        HTML(\n"
+        "            f'<iframe srcdoc=\"{escape(diagnostics_html.read_text(), quote=True)}\" '\n"
+        "            'width=\"100%\" height=\"900\" style=\"border:0\"></iframe>'\n"
+        "        )\n"
+        "    )\n"
+        "else:\n"
+        "    print(\"No diagnostics.html -- minimal diagnostics (real submission) suppresses it.\")",
     ),
     (
         # Upstream derives soft_end straight from the deploy target, so an interactive run
