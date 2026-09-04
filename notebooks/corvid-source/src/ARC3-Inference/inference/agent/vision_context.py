@@ -64,28 +64,6 @@ def frame_to_png_data_url(frame: Frame, *, upscale: int | None = None) -> str:
             pixels[col_idx, row_idx] = ARC_COLOR_MAP.get(int(value), ARC_COLOR_MAP[0])
     if scale > 1:
         image = image.resize((cols * scale, rows * scale), Image.Resampling.NEAREST)
-        # One-pixel grid lines between cells, as VISTA specifies. Drawn INTO
-        # the upscaled image so the result stays exactly (cols*scale, rows*scale).
-        #
-        # By pasting solid strips -- NOT ImageDraw. v20 used ImageDraw and died
-        # on `cannot import name '_Ink' from 'PIL._typing'`, once per game: the
-        # analyzer runs with the vLLM site-packages overlay on PYTHONPATH and the
-        # Pillow it finds there cannot satisfy that import. Every render raised,
-        # every game took 0 actions, and the run was over in 12.6 seconds. `Image`
-        # alone has always worked here; nothing else may be imported.
-        #
-        # Wrapped, because an image without grid lines beats no image at all.
-        if scale >= 3:
-            try:
-                _w, _h = image.size
-                _v = Image.new('RGB', (1, _h), (128, 128, 128))
-                _hz = Image.new('RGB', (_w, 1), (128, 128, 128))
-                for _x in range(scale - 1, _w, scale):
-                    image.paste(_v, (_x, 0))
-                for _y in range(scale - 1, _h, scale):
-                    image.paste(_hz, (0, _y))
-            except Exception:
-                pass
 
     buffer = io.BytesIO()
     image.save(buffer, format="PNG")

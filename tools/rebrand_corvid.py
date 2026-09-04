@@ -236,9 +236,211 @@ VISION = "src/ARC3-Inference/inference/agent/vision_context.py"
 # `vision-8x` replaces it, and unlike every arm before it, its mechanism is already proven on other
 # hardware of ours: AVO v17 drove prefill 84.1% -> 58.0% with a 512x512 board image. Prefill is 84%
 # of Corvid's GPU work and no Corvid arm has ever attacked it.
-ACTIVE_ARMS: set = {"novelty-gate", "vision-8x"}
+# 2026-09-04: `history-compaction`. The first arm aimed at the thing that actually dominates the
+# GPU bill, on external evidence rather than on our own guesswork. OpenAI measured 13.3% -> 38.3%
+# on this exact benchmark from two changes -- retaining reasoning across moves, and replacing
+# rolling truncation with compaction -- at ~6x fewer output tokens, and named the standard
+# harness's "rolling truncation of history" as the defect. Corvid's `_drop_oldest_history_block`
+# IS that defect.
+#
+# Why it should move the number. vLLM's prefix cache matches from token 0. Front-eviction changes
+# where the history starts, so every token behind the cut is new and the common prefix collapses
+# to the system message alone -- measured 36.1% against ~71% on a run that never trimmed. An
+# append-only digest pinned right after the system message is a strict string *extension*: the
+# whole of the previous turn's [system][digest] is still a prefix of this turn's, so it stays
+# cached by construction. When the digest fills it freezes rather than truncating from the front,
+# which would break the cache it exists to protect; from then on the arm degrades to exactly the
+# control's behaviour, so it is never worse than eviction on information either.
+#
+# Isolated deliberately. `vision-8x` goes back OFF for this draw: its only run died on an
+# ImageDraw import (corvid v20) so it has never produced data, and it attacks prefill too --
+# shipping both would make the result unattributable, which is the `l5l6_run` mistake. The
+# baseline is `noveltygate_v1` (dead 33.7%, prefix cache 34.1% final, 27 levels, 2216 actions).
+#
+# Gate this arm on prefix cache hit rate FIRST. If the cache does not move, the mechanism did not
+# fire, whatever the score does -- the same rule `vision-8x` carries for MM cache.
+ACTIVE_ARMS: set = {"novelty-gate", "history-compaction"}
 
 ALL_PATCHES: list[tuple[str, str, str, str, str]] = [
+    # -- history-compaction ------------------------------------------------------
+    (
+        "history-compaction",
+        "compaction-constants",
+        TOOL_AGENT,
+        """_PERSISTENT_HISTORY_ASSISTANT_TURNS = 30
+_RESPONSE_META_MAX_CHARS = 4000""",
+        '''_PERSISTENT_HISTORY_ASSISTANT_TURNS = 30
+_RESPONSE_META_MAX_CHARS = 4000
+
+# history-compaction. Kept as env-readable knobs so a run can be reverted to the control
+# path without rebuilding the bundle, but the defaults are the arm.
+_COMPACTION_ENABLED = _get_env_bool("LOCAL_ANALYZER_COMPACTION", True)
+# Once the digest reaches this many characters it FREEZES. Truncating it from the front
+# would shift every token behind it -- the exact failure this arm exists to remove.
+_COMPACTION_MAX_CHARS = _get_env_int("LOCAL_ANALYZER_COMPACTION_MAX_CHARS", 6000)
+_COMPACTION_LINE_CHARS = _get_env_int("LOCAL_ANALYZER_COMPACTION_LINE_CHARS", 320)
+_COMPACTION_HEADER = "[compacted earlier context -- durable world-model notes]"
+# The prompt asks the model to prefix exactly these; they are the only part of an evicted
+# turn worth keeping. Everything else eviction already discarded, so the digest is strictly
+# more information than the control, never less.
+_COMPACTION_KEEP_PREFIXES = (
+    "World model:",
+    "Goal model:",
+    "Action model:",
+    "Recent findings:",
+    "Open questions:",
+    "Plan:",
+    "Cross-level notes:",
+)''',
+    ),
+    (
+        "history-compaction",
+        "compaction-init",
+        TOOL_AGENT,
+        """        self._last_action_result: dict[str, Any] | None = None
+        self._summarized_knowledge = _empty_world_model()""",
+        """        self._last_action_result: dict[str, Any] | None = None
+        self._summarized_knowledge = _empty_world_model()
+        self._compaction_lines: list[str] = []
+        self._compaction_chars = 0
+        self._compaction_frozen = False""",
+    ),
+    (
+        "history-compaction",
+        "compaction-session-reset",
+        TOOL_AGENT,
+        """            self._last_action_result = None
+            self._summarized_knowledge = _empty_world_model()""",
+        """            self._last_action_result = None
+            self._summarized_knowledge = _empty_world_model()
+            self._compaction_lines = []
+            self._compaction_chars = 0
+            self._compaction_frozen = False""",
+    ),
+    (
+        "history-compaction",
+        "compaction-trim",
+        TOOL_AGENT,
+        '''    def _trim_messages_for_context(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        tools: list[dict[str, Any]] | None = None,
+        preserve_recent: int = 1,
+        extra_safety_tokens: int = 0,
+    ) -> list[dict[str, Any]]:
+        if not messages:
+            return []
+        system_message = messages[0]
+        history = list(messages[1:])
+        preserve_recent = max(0, preserve_recent)
+        budget_tokens = max(1, self._context_budget_tokens - max(0, extra_safety_tokens))
+        while history and self._estimate_request_input_tokens([system_message, *history], tools=tools) > budget_tokens:
+            if not self._drop_oldest_history_block(history, preserve_recent=preserve_recent):
+                break
+        history = self._drop_until_first_user_message(history)
+        return [system_message, *history]''',
+        '''    def _take_oldest_history_block(self, history: list[dict[str, Any]], *, preserve_recent: int) -> list[dict[str, Any]]:
+        """`_drop_oldest_history_block`, but it hands back what it removed.
+
+        Identical block boundaries on purpose: compaction then absorbs exactly what
+        eviction would have discarded, so the two paths stay comparable and the arm
+        cannot be credited with keeping a different amount of history.
+        """
+        removable = len(history) - preserve_recent
+        if removable <= 0:
+            return []
+        taken = [history.pop(0)]
+        first_role = str(taken[0].get("role", "")).strip()
+        if first_role in {"assistant", "tool"}:
+            while history and history[0].get("role") == "tool" and len(history) > preserve_recent:
+                taken.append(history.pop(0))
+            return taken
+        while history and history[0].get("role") == "tool" and len(history) > preserve_recent:
+            taken.append(history.pop(0))
+        while history and history[0].get("role") != "user" and len(history) > preserve_recent:
+            taken.append(history.pop(0))
+        return taken
+
+    def _absorb_into_compaction(self, block: list[dict[str, Any]]) -> None:
+        """Fold one evicted block into the append-only digest.
+
+        Append-only is the whole mechanism: the digest may only ever grow at its end, so
+        the previous turn's rendered prefix stays a prefix of this turn's and the KV cache
+        behind it survives. Freezing on overflow keeps that true forever after.
+        """
+        if self._compaction_frozen:
+            return
+        for message in block:
+            if str(message.get("role", "")).strip() != "assistant":
+                continue
+            text = _normalize_message_content(message.get("content", ""))
+            kept = [
+                line.strip()
+                for line in text.splitlines()
+                if line.strip().startswith(_COMPACTION_KEEP_PREFIXES)
+            ]
+            if not kept:
+                continue
+            line = "- " + " ".join(kept)[:_COMPACTION_LINE_CHARS]
+            if self._compaction_chars + len(line) + 1 > _COMPACTION_MAX_CHARS:
+                self._compaction_frozen = True
+                return
+            self._compaction_lines.append(line)
+            self._compaction_chars += len(line) + 1
+
+    def _compaction_pinned_message(self) -> dict[str, Any] | None:
+        if not self._compaction_lines:
+            return None
+        return {
+            "role": "user",
+            "content": _COMPACTION_HEADER + "\\n" + "\\n".join(self._compaction_lines),
+        }
+
+    def _without_pinned_digest(self, history: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Drop a digest that survived into persistent history, so it is never doubled."""
+        return [
+            message
+            for message in history
+            if not _normalize_message_content(message.get("content", "")).startswith(_COMPACTION_HEADER)
+        ]
+
+    def _trim_messages_for_context(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        tools: list[dict[str, Any]] | None = None,
+        preserve_recent: int = 1,
+        extra_safety_tokens: int = 0,
+    ) -> list[dict[str, Any]]:
+        if not messages:
+            return []
+        system_message = messages[0]
+        history = list(messages[1:])
+        preserve_recent = max(0, preserve_recent)
+        budget_tokens = max(1, self._context_budget_tokens - max(0, extra_safety_tokens))
+        if not _COMPACTION_ENABLED:
+            while history and self._estimate_request_input_tokens([system_message, *history], tools=tools) > budget_tokens:
+                if not self._drop_oldest_history_block(history, preserve_recent=preserve_recent):
+                    break
+            history = self._drop_until_first_user_message(history)
+            return [system_message, *history]
+        history = self._without_pinned_digest(history)
+        pinned = self._compaction_pinned_message()
+        while history:
+            candidate = [system_message, *([pinned] if pinned else []), *history]
+            if self._estimate_request_input_tokens(candidate, tools=tools) <= budget_tokens:
+                break
+            block = self._take_oldest_history_block(history, preserve_recent=preserve_recent)
+            if not block:
+                break
+            self._absorb_into_compaction(block)
+            pinned = self._compaction_pinned_message()
+        history = self._drop_until_first_user_message(history)
+        if pinned:
+            return [system_message, pinned, *history]
+        return [system_message, *history]''',
+    ),
     # -- vision-8x ---------------------------------------------------------------
     #
     # The one thing the VISTA arm actually proved. AVO v17 ran a 512x512 board image
