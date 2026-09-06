@@ -195,7 +195,10 @@ def main() -> int:
     METADATA.write_text(
         json.dumps(
             {
-                "id": "amosokello451/arc3-bench110",
+                # The id must equal the slug Kaggle derives from the title, or the first
+                # push lands on a different kernel than every push after it. Corvid hit
+                # this once already (commit 8c38179).
+                "id": "amosokello451/arc3-bench110-unseen",
                 "title": "ARC3 Bench110 Unseen",
                 "code_file": OUT.name,
                 "language": "python",
