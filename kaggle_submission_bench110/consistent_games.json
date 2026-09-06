@@ -1,0 +1,1062 @@
+{
+  "schema": "arc3-bench110.consistent-games",
+  "rule": "len(metadata.baseline_actions) == env.observation_space.win_levels",
+  "consistent": [
+    "as01-63be02fb",
+    "bl01-63be02fb",
+    "bp01-63be02fb",
+    "cr01-63be02fb",
+    "dd01-63be02fb",
+    "dg01-63be02fb",
+    "dl01-63be02fb",
+    "dr01-63be02fb",
+    "dv01-63be02fb",
+    "ex02-63be02fb",
+    "ex03-63be02fb",
+    "ff01-63be02fb",
+    "ff02-63be02fb",
+    "ff03-63be02fb",
+    "fi01-63be02fb",
+    "fl01-63be02fb",
+    "fw01-63be02fb",
+    "gp01-63be02fb",
+    "gp02-63be02fb",
+    "gp03-63be02fb",
+    "hd01-63be02fb",
+    "jw01-63be02fb",
+    "kn01-63be02fb",
+    "ll01-63be02fb",
+    "lo01-63be02fb",
+    "lo02-63be02fb",
+    "lo03-63be02fb",
+    "mc01-63be02fb",
+    "ms02-63be02fb",
+    "ms03-63be02fb",
+    "mx01-63be02fb",
+    "ng01-63be02fb",
+    "ob01-63be02fb",
+    "pd01-63be02fb",
+    "pu01-63be02fb",
+    "qr01-63be02fb",
+    "rc01-63be02fb",
+    "sf01-63be02fb",
+    "sg01-63be02fb",
+    "sp01-63be02fb",
+    "st01-63be02fb",
+    "sv02-63be02fb",
+    "sv03-63be02fb",
+    "sw01-63be02fb",
+    "tb02-63be02fb",
+    "tb03-63be02fb",
+    "tt01-63be02fb",
+    "wl01-63be02fb"
+  ],
+  "mismatched": [
+    {
+      "game_id": "ab01-v1",
+      "baselines": 5,
+      "win_levels": 7
+    },
+    {
+      "game_id": "at01-v1",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "au01-v1",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "av01-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "bd01-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "bi01-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "bn01-63be02fb",
+      "baselines": 6,
+      "win_levels": 5
+    },
+    {
+      "game_id": "bn02-63be02fb",
+      "baselines": 6,
+      "win_levels": 5
+    },
+    {
+      "game_id": "bn03-63be02fb",
+      "baselines": 6,
+      "win_levels": 5
+    },
+    {
+      "game_id": "bn04-v1",
+      "baselines": 2,
+      "win_levels": 7
+    },
+    {
+      "game_id": "bt01-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "cf01-v1",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "ci01-v1",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "ck02-63be02fb",
+      "baselines": 6,
+      "win_levels": 5
+    },
+    {
+      "game_id": "ck03-63be02fb",
+      "baselines": 6,
+      "win_levels": 5
+    },
+    {
+      "game_id": "ck04-v1",
+      "baselines": 5,
+      "win_levels": 7
+    },
+    {
+      "game_id": "co01-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "cq01-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "cs01-v1",
+      "baselines": 5,
+      "win_levels": 7
+    },
+    {
+      "game_id": "ct01-v1",
+      "baselines": 5,
+      "win_levels": 7
+    },
+    {
+      "game_id": "cu01-v1",
+      "baselines": 2,
+      "win_levels": 7
+    },
+    {
+      "game_id": "cv01-v1",
+      "baselines": 1,
+      "win_levels": 7
+    },
+    {
+      "game_id": "cw01-v1",
+      "baselines": 1,
+      "win_levels": 7
+    },
+    {
+      "game_id": "cx01-v1",
+      "baselines": 1,
+      "win_levels": 7
+    },
+    {
+      "game_id": "cy01-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "cz01-v1",
+      "baselines": 5,
+      "win_levels": 7
+    },
+    {
+      "game_id": "df01-v1",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "df04-v1",
+      "baselines": 6,
+      "win_levels": 7
+    },
+    {
+      "game_id": "dm01-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "dm04-v1",
+      "baselines": 1,
+      "win_levels": 7
+    },
+    {
+      "game_id": "dn01-v1",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "dp01-v1",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "dt01-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "eb01-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "ec01-v1",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "eg01-v1",
+      "baselines": 5,
+      "win_levels": 7
+    },
+    {
+      "game_id": "em01-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "ep01-v1",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "es01-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "ex01-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "ez01-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "ez02-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "ez03-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "ez04-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "fb01-v1",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "fc01-v1",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "fe02-v1",
+      "baselines": 5,
+      "win_levels": 7
+    },
+    {
+      "game_id": "ff04-v1",
+      "baselines": 5,
+      "win_levels": 7
+    },
+    {
+      "game_id": "fg01-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "fl04-v1",
+      "baselines": 5,
+      "win_levels": 7
+    },
+    {
+      "game_id": "fs01-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "fs02-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "fs03-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "gc01-v1",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "gl01-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "gp04-v1",
+      "baselines": 5,
+      "win_levels": 7
+    },
+    {
+      "game_id": "gr01-63be02fb",
+      "baselines": 1,
+      "win_levels": 6
+    },
+    {
+      "game_id": "hm01-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "hn01-v1",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "hn04-v1",
+      "baselines": 5,
+      "win_levels": 7
+    },
+    {
+      "game_id": "hs01-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "hz01-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "ic01-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "ic02-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "ic03-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "ih01-v1",
+      "baselines": 6,
+      "win_levels": 7
+    },
+    {
+      "game_id": "in01-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "ju01-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "kb01-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "kv01-v1",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "kv04-v1",
+      "baselines": 5,
+      "win_levels": 7
+    },
+    {
+      "game_id": "lf01-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "lk01-v1",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "ll04-v1",
+      "baselines": 6,
+      "win_levels": 7
+    },
+    {
+      "game_id": "lo04-v1",
+      "baselines": 5,
+      "win_levels": 7
+    },
+    {
+      "game_id": "lo05-v1",
+      "baselines": 5,
+      "win_levels": 7
+    },
+    {
+      "game_id": "lp01-v1",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "lw01-63be02fb",
+      "baselines": 6,
+      "win_levels": 5
+    },
+    {
+      "game_id": "lw02-63be02fb",
+      "baselines": 6,
+      "win_levels": 5
+    },
+    {
+      "game_id": "lw03-63be02fb",
+      "baselines": 6,
+      "win_levels": 5
+    },
+    {
+      "game_id": "lw04-v1",
+      "baselines": 5,
+      "win_levels": 7
+    },
+    {
+      "game_id": "mb01-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "ml01-63be02fb",
+      "baselines": 6,
+      "win_levels": 5
+    },
+    {
+      "game_id": "ml02-63be02fb",
+      "baselines": 6,
+      "win_levels": 5
+    },
+    {
+      "game_id": "ml03-63be02fb",
+      "baselines": 6,
+      "win_levels": 5
+    },
+    {
+      "game_id": "ml04-v1",
+      "baselines": 2,
+      "win_levels": 7
+    },
+    {
+      "game_id": "mm01-63be02fb",
+      "baselines": 1,
+      "win_levels": 7
+    },
+    {
+      "game_id": "mm02-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "mm03-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "mm04-v1",
+      "baselines": 2,
+      "win_levels": 7
+    },
+    {
+      "game_id": "mm05-v1",
+      "baselines": 1,
+      "win_levels": 7
+    },
+    {
+      "game_id": "mo01-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "ms01-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "ms04-v1",
+      "baselines": 1,
+      "win_levels": 7
+    },
+    {
+      "game_id": "ng04-v1",
+      "baselines": 5,
+      "win_levels": 7
+    },
+    {
+      "game_id": "nu01-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "nw01-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "nw02-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "nw03-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "op01-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "or01-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "ox01-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "pb01-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "pb02-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "pb03-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "pb04-v1",
+      "baselines": 1,
+      "win_levels": 7
+    },
+    {
+      "game_id": "pd04-v1",
+      "baselines": 5,
+      "win_levels": 7
+    },
+    {
+      "game_id": "ph01-63be02fb",
+      "baselines": 6,
+      "win_levels": 5
+    },
+    {
+      "game_id": "ph02-63be02fb",
+      "baselines": 6,
+      "win_levels": 5
+    },
+    {
+      "game_id": "ph03-63be02fb",
+      "baselines": 6,
+      "win_levels": 5
+    },
+    {
+      "game_id": "ph04-v1",
+      "baselines": 5,
+      "win_levels": 7
+    },
+    {
+      "game_id": "pj01-v1",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "pj04-v1",
+      "baselines": 2,
+      "win_levels": 7
+    },
+    {
+      "game_id": "pk01-v1",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "pk02-v1",
+      "baselines": 1,
+      "win_levels": 7
+    },
+    {
+      "game_id": "pm01-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "pt01-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "pt02-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "pt03-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "pt04-v1",
+      "baselines": 1,
+      "win_levels": 7
+    },
+    {
+      "game_id": "pt05-v1",
+      "baselines": 1,
+      "win_levels": 7
+    },
+    {
+      "game_id": "pu04-v1",
+      "baselines": 5,
+      "win_levels": 7
+    },
+    {
+      "game_id": "pw01-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "qr04-v1",
+      "baselines": 1,
+      "win_levels": 7
+    },
+    {
+      "game_id": "qt01-v1",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "rb01-v1",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "rf01-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "rh01-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "rk01-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "rn01-v1",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "rp01-63be02fb",
+      "baselines": 6,
+      "win_levels": 5
+    },
+    {
+      "game_id": "rp02-63be02fb",
+      "baselines": 6,
+      "win_levels": 5
+    },
+    {
+      "game_id": "rp03-63be02fb",
+      "baselines": 6,
+      "win_levels": 5
+    },
+    {
+      "game_id": "rp04-v1",
+      "baselines": 2,
+      "win_levels": 7
+    },
+    {
+      "game_id": "rr01-v1",
+      "baselines": 2,
+      "win_levels": 7
+    },
+    {
+      "game_id": "rs01-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "rs02-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "rs03-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "rs04-v1",
+      "baselines": 2,
+      "win_levels": 7
+    },
+    {
+      "game_id": "rv01-v1",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "rz01-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "sb01-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "sc01-v1",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "sf04-v1",
+      "baselines": 2,
+      "win_levels": 7
+    },
+    {
+      "game_id": "sg04-v1",
+      "baselines": 1,
+      "win_levels": 7
+    },
+    {
+      "game_id": "sk01-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "sk02-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "sk03-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "sk04-v1",
+      "baselines": 5,
+      "win_levels": 7
+    },
+    {
+      "game_id": "sl01-v1",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "sn01-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "sp04-v1",
+      "baselines": 5,
+      "win_levels": 7
+    },
+    {
+      "game_id": "sq01-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "sq02-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "sq03-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "sq04-v1",
+      "baselines": 1,
+      "win_levels": 7
+    },
+    {
+      "game_id": "sq05-v1",
+      "baselines": 1,
+      "win_levels": 7
+    },
+    {
+      "game_id": "sr01-v1",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "sv01-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "sy01-63be02fb",
+      "baselines": 6,
+      "win_levels": 5
+    },
+    {
+      "game_id": "sy02-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "sy03-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "sy04-v1",
+      "baselines": 1,
+      "win_levels": 7
+    },
+    {
+      "game_id": "tb01-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "tc01-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "tc04-v1",
+      "baselines": 6,
+      "win_levels": 7
+    },
+    {
+      "game_id": "tf01-v1",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "tg01-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "tk01-v1",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "tm01-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "tp01-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "tp02-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "tp03-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "tr01-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "tt02-63be02fb",
+      "baselines": 4,
+      "win_levels": 3
+    },
+    {
+      "game_id": "tt03-63be02fb",
+      "baselines": 4,
+      "win_levels": 3
+    },
+    {
+      "game_id": "tw01-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "ul01-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "ul02-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "ul03-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "va01-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "va02-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "va03-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "vi01-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "vp01-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "vt01-v1",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "wa01-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "wb01-v1",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "wg01-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "wk01-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "wm01-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "wm02-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "wm03-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "wm04-v1",
+      "baselines": 5,
+      "win_levels": 7
+    },
+    {
+      "game_id": "wp01-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "wr01-v1",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "zm01-63be02fb",
+      "baselines": 6,
+      "win_levels": 5
+    },
+    {
+      "game_id": "zm04-v1",
+      "baselines": 2,
+      "win_levels": 7
+    },
+    {
+      "game_id": "zq01-63be02fb",
+      "baselines": 1,
+      "win_levels": 5
+    },
+    {
+      "game_id": "zq02-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    },
+    {
+      "game_id": "zq03-63be02fb",
+      "baselines": 4,
+      "win_levels": 5
+    }
+  ],
+  "broken": []
+}

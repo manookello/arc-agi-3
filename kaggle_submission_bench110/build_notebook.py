@@ -95,16 +95,32 @@ REPLACEMENT = '''    # Rehearsal run: play a fixed sample of games this solver h
         raise RuntimeError(
             f"need {{_bench_games}} unseen games, dataset has {{len(_by_id)}}"
         )
-    # Fixed seed so two rehearsals are comparable game-for-game. Change BENCH_SEED to
-    # draw a different sample; do not change it between a baseline and a candidate.
-    _picked = sorted(_bench_random.Random(_bench_seed).sample(sorted(_by_id), _bench_games))
+
+    # Only 48 of the 249 community games ship a baseline list that matches the engine's
+    # level count; the rest had theirs stripped at stage time so the run does not abort
+    # (see stage_games.py). A stripped game still exercises the queue, the waves and the
+    # wall clock, but contributes no RHAE. So take every scoreable game first and fill the
+    # rest of the queue from the remainder: mechanics are measured on all 110, score on
+    # as many as the set can honestly support.
+    _manifest_path = Path(_unseen_dir).parent / "arc3-unseen-games.json"
+    _scoreable = []
+    if _manifest_path.is_file():
+        _scoreable = [
+            gid for gid in json.loads(_manifest_path.read_text()).get("scoreable_games", [])
+            if gid in _by_id
+        ]
+    _rng = _bench_random.Random(_bench_seed)
+    _rest = sorted(set(_by_id) - set(_scoreable))
+    _rng.shuffle(_rest)
+    _picked = sorted(_scoreable[:_bench_games] + _rest[: max(0, _bench_games - len(_scoreable))])
     bm.games = [_by_id[gid] for gid in _picked]
     print(
         f"BENCH110 dir={{_unseen_dir}} pool={{len(_by_id)}} sampled={{len(bm.games)}} "
-        f"seed={{_bench_seed}}",
+        f"scoreable={{len([g for g in _picked if g in set(_scoreable)])}} seed={{_bench_seed}}",
         flush=True,
     )
     print("BENCH110_GAMES " + ",".join(_picked), flush=True)
+    print("BENCH110_SCOREABLE " + ",".join(g for g in _picked if g in set(_scoreable)), flush=True)
 '''.format(
     games=BENCH_GAMES_DEFAULT,
     seed=BENCH_SEED_DEFAULT,

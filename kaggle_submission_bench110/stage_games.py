@@ -33,6 +33,24 @@ DATASET = "amosokello451/arc3-unseen-games"
 MARKER = "arc3-unseen-games.json"
 
 
+def _consistent_games(env_dir: Path) -> set[str]:
+    """Game ids whose metadata baselines match the engine's level count.
+
+    Reads win_levels the same way `corvid.game_api` does -- by making the env and
+    looking at observation_space -- because that is the number the assert compares
+    against. Nothing else in the metadata predicts it.
+    """
+    cached = HERE / "consistent_games.json"
+    if cached.is_file():
+        data = json.loads(cached.read_text(encoding="utf-8"))
+        return set(data.get("consistent") or ())
+    raise SystemExit(
+        f"missing {cached.name}. Run first:\n"
+        "  python kaggle_submission_bench110/check_levels.py --write\n"
+        "(it must run against a freshly staged _stage, before baselines are stripped)"
+    )
+
+
 def game_ids(root: Path) -> set[str]:
     if not root.is_dir():
         raise SystemExit(f"missing: {root}")
@@ -69,6 +87,35 @@ def main() -> int:
     digest = hashlib.sha256()
     for gid in unseen:
         shutil.copytree(COMMUNITY / gid, dest / gid)
+
+    # `corvid.game_api` takes number_of_levels from the live engine
+    # (observation_space.win_levels) but base_actions_per_level from metadata.json, and
+    # `corvid.game.start_game` asserts the two agree. Only 48 of the 249 community games
+    # actually do -- most declare 1-4 baselines for a 5- or 7-level game -- and ONE
+    # disagreement aborts the whole run before any game plays. That is how bench110 v1
+    # died at 381 s.
+    #
+    # The assert explicitly permits base_actions_per_level=None (R11.02: submission mode
+    # hides baselines), so strip the bad lists rather than dropping the games. A stripped
+    # game still exercises the queue, the waves and the wall clock -- which is most of what
+    # a rehearsal is for -- it just cannot contribute a score. Never pad or truncate a
+    # baseline list to fit: that fabricates the denominator RHAE is computed against.
+    scoreable = sorted(_consistent_games(dest))
+    stripped = []
+    for meta_path in sorted(dest.rglob("metadata.json")):
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        gid = str(meta.get("game_id") or "")
+        if gid in scoreable:
+            continue
+        if meta.pop("baseline_actions", None) is not None:
+            meta["baseline_actions_removed"] = (
+                "metadata disagreed with engine win_levels; see check_levels.py"
+            )
+            meta_path.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+            stripped.append(gid)
+    print(f"scoreable (baselines match) : {len(scoreable)}")
+    print(f"baselines stripped          : {len(stripped)}")
+
     for path in sorted(dest.rglob("*")):
         if path.is_file():
             files += 1
@@ -85,6 +132,10 @@ def main() -> int:
                 "files": files,
                 "content_sha256": digest.hexdigest(),
                 "excluded_public_25_overlap": overlap,
+                # Only these can contribute an RHAE score; the rest kept their engine
+                # but lost a baseline list that disagreed with the engine's level count.
+                "scoreable_games": scoreable,
+                "baselines_stripped": stripped,
                 "game_ids": unseen,
             },
             indent=2,
