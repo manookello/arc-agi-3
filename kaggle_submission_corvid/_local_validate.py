@@ -507,20 +507,34 @@ def main() -> int:
     # score delta has sd 3.73 and the offline verdict was wrong on 3 of 3 comparisons. Assert
     # the built value matches the builder's constant, so a silent revert to upstream's 1 shows
     # up here instead of in a run nobody can read.
-    n_passes_match = re.search(r"^\s*bm\.n_passes\s*=\s*(\d+)\s*$", joined, re.M)
+    n_passes_match = re.search(
+        r"^\s*bm\.n_passes\s*=\s*1 if TRUE_SUBMISSION else (\d+)\s*$", joined, re.M)
     check("bm.n_passes is set exactly once", n_passes_match is not None
           and len(re.findall(r"^\s*bm\.n_passes\s*=", joined, re.M)) == 1)
+    # The load-bearing half: extra passes are an offline measurement device and would gut a
+    # scored rerun by dividing the per-game budget by the wave count. A scored run must play
+    # one pass, whatever the interactive value is.
+    check("a scored rerun is pinned to one pass",
+          "bm.n_passes = 1 if TRUE_SUBMISSION else" in joined)
     if n_passes_match:
         built = int(n_passes_match.group(1))
         check("built n_passes matches the builder constant", built == N_PASSES,
               f"notebook {built}, builder {N_PASSES}")
-        # 25 games x n_passes through solver.concurrency slots must still fit the 9 h budget
-        # once the wall-clock guard divides it by the wave count.
-        waves = -(-(25 * built) // 28)
-        per_game = (32400.0 - 600.0) / waves
-        check("the queue this creates still fits the notebook budget",
-              waves * per_game <= 32400.0 - 600.0 + 1.0,
-              f"{25 * built} runs / 28 slots = {waves} wave(s) x {per_game:.0f}s")
+        for label, games, passes, budget in [
+            ("interactive 25-game queue fits", 25, built, 32400.0),
+            ("scored 110-game rerun still gets a full-length per-game budget", 110, 1, 32400.0),
+        ]:
+            waves = -(-(games * passes) // 28)
+            per_game = (budget - 600.0) / waves
+            ok = waves * per_game <= budget - 600.0 + 1.0 and per_game >= 2000.0
+            check(label, ok,
+                  f"{games * passes} runs / 28 slots = {waves} wave(s) x {per_game:.0f}s")
+        # What the guard would have done to a scored rerun WITHOUT the pin, so the reason the
+        # pin exists stays visible rather than becoming folklore.
+        bad_waves = -(-(110 * built) // 28)
+        print(f"         (without the submission pin a scored rerun would be "
+              f"{110 * built} runs / {bad_waves} waves x "
+              f"{(32400.0 - 600.0) / bad_waves:.0f}s per game)")
         if built == 1:
             print("         NOTE: n_passes=1 is a smoke-test shape, not a measurement")
     check("header does not claim the upstream solver as ours",

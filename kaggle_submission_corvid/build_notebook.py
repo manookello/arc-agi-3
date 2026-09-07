@@ -256,10 +256,17 @@ PATCHES: list[tuple[str, str, str]] = [
         # unresolvable one, because the thing that has blocked every arm is variance, not
         # per-game depth. Watch actions/game against the 1-pass baseline when reading the
         # first run under this.
-        f"bm.n_passes = {N_PASSES}\n"
+        # INTERACTIVE ONLY. A scored rerun plays 110 games from the gateway; at 3 passes that
+        # is 330 runs through 28 slots = 12 waves, and the wall-clock guard would size the
+        # per-game budget at 31800/12 = 2650s against the 7860s a single pass gets. Extra
+        # passes buy statistical resolution offline and would gut the submission, so
+        # TRUE_SUBMISSION keeps upstream's 1. Same shape as the interactive budget cap above,
+        # and asserted in _local_validate.py for the same reason.
+        f"bm.n_passes = 1 if TRUE_SUBMISSION else {N_PASSES}\n"
         "bm.game_weights = None\n"
         "print(f\"corvid: n_passes -> {bm.n_passes} "
-        "({len(bm.games)} games x {bm.n_passes} = {len(bm.games) * bm.n_passes} runs)\", "
+        "({len(bm.games)} games x {bm.n_passes} = {len(bm.games) * bm.n_passes} runs; "
+        "submission={TRUE_SUBMISSION})\", "
         "flush=True)\n",
     ),
     (
