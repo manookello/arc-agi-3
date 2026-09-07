@@ -98,13 +98,19 @@ def check_schedule(joined: str) -> list[tuple[str, bool, str]]:
     interactive_label = (f"interactive queue capped to {cap:.0f}s to fit the GPU quota"
                          if cap > 0 else
                          "interactive queue UNCAPPED: full budget, comparable to the control")
-    for label, true_submission, games, waves, clamped in [
-        (interactive_label, False, 25, 1, cap > 0),
-        ("scored 25-game rerun keeps the full budget", True, 25, 1, False),
-        ("110-game rerun queue is clamped to fit 4 waves", True, 110, 4, True),
+    # The queue is n_games * n_passes tasks, not n_games: solver._run_games creates one per
+    # game-run. Counting games alone undercounted the waves by exactly n_passes, so a 3-pass
+    # run was sized as 1 wave and kept the full 7920s per game -- it fit only because the 9 h
+    # budget had headroom. The multi-pass shapes below are here so that cannot come back.
+    for label, true_submission, games, passes, waves, clamped in [
+        (interactive_label, False, 25, 1, 1, cap > 0),
+        ("scored 25-game rerun keeps the full budget", True, 25, 1, 1, False),
+        ("110-game rerun queue is clamped to fit 4 waves", True, 110, 1, 4, True),
+        ("3-pass interactive queue counts 75 runs, not 25", False, 25, 3, 3, cap > 0),
+        ("4-pass interactive queue counts 100 runs and clamps", False, 25, 4, 4, True),
     ]:
         solver = _types.SimpleNamespace(concurrency=28, max_runtime_s_per_game=7920.0)
-        bm = _types.SimpleNamespace(solver=solver, games=[None] * games)
+        bm = _types.SimpleNamespace(solver=solver, games=[None] * games, n_passes=passes)
         target = _types.SimpleNamespace(max_runtime_s=32400.0)
         # Setup measured at ~450 s on the real hardware (vLLM ready at t=378 s).
         start = _time.time() - 450.0

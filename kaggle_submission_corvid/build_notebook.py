@@ -309,14 +309,23 @@ PATCHES: list[tuple[str, str, str]] = [
         "    soft_end = datetime.fromtimestamp(NOTEBOOK_START_EPOCH) + timedelta("
         "seconds=budget - margin)\n"
         "    slots = max(1, int(bm.solver.concurrency))\n"
-        "    waves = -(-len(bm.games) // slots)\n"
+        # The queue is one task per GAME-RUN, not per game: solver._run_games creates
+        # n_games * n_passes tasks and admits `concurrency` of them at a time. Counting
+        # games alone undercounts the waves by exactly n_passes, so the guard sized a
+        # 3-pass run as 1 wave and left the per-game budget at 7920s. That run fit only
+        # because the 9 h budget had headroom -- at 4 passes the last wave would have been
+        # cut off by soft_end with no warning.
+        "    passes = max(1, int(getattr(bm, 'n_passes', 1)))\n"
+        "    runs_queued = len(bm.games) * passes\n"
+        "    waves = -(-runs_queued // slots)\n"
         "    remaining = budget - (time.time() - NOTEBOOK_START_EPOCH) - margin\n"
         "    previous = float(bm.solver.max_runtime_s_per_game or 0.0)\n"
         "    fitted = remaining / waves\n"
         "    if 0 < fitted < previous or previous <= 0:\n"
         "        bm.solver.max_runtime_s_per_game = fitted\n"
         "    print(\n"
-        "        f\"corvid: {len(bm.games)} games / {slots} slots = {waves} wave(s); \"\n"
+        "        f\"corvid: {len(bm.games)} games x {passes} passes = {runs_queued} runs"
+        " / {slots} slots = {waves} wave(s); \"\n"
         "        f\"per-game budget {previous:.0f}s -> {bm.solver.max_runtime_s_per_game:.0f}s; \"\n"
         "        f\"soft end {soft_end:%H:%M:%S} (margin {margin:.0f}s)\",\n"
         "        flush=True,\n"
