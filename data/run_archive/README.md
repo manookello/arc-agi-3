@@ -86,6 +86,48 @@ versions are unrecoverable via the API (`kernels pull <k>/<version>` 403s even o
 `kernels output` silently ignores the version and returns the latest run). Its only offline
 validation was a 6-game probe that scored 0.00 on every game.
 
+## The offline/LB gap is not mechanical — `bench110_v2`, the first unseen-game run
+
+2026-09-06, `data/run_traces/bench110_v2`. The **unmodified Corvid policy** over 110 games
+from `amosokello451/arc3-unseen-games` (249 community environments, public-25 overlap
+removed), in the submission's own shape. The first number this project has ever produced
+from games it did not tune on.
+
+    corvid: 110 games / 28 slots = 4 wave(s); per-game budget 7920s -> 7860s
+    BENCH110 pool=249 sampled=110 scoreable=48 seed=20260906
+
+**Mechanics are clean, and that closes a hypothesis.** 110/110 games played, none took zero
+actions, the guard sized the budget as designed, and the run finished in 6.80 h of an 8.73 h
+schedule because winners freed their slots. Per-game token spend looks alarming (CV 70.9%
+against the 25-game run's 5.2%) until it is split by outcome:
+
+| | won (51) | gave_up (59) |
+|---|---|---|
+| tokens/game | 27,343 | **130,049** |
+| actions/game | 85.1 | 167.5 |
+| levels/game | **5.20** | 0.83 |
+
+130,049 for the losers is statistically identical to the 25-game run's 128,549. **Nothing
+starved.** So offline 4.85 -> LB 2.99 is not wave starvation or lost games, which was the
+leading explanation for it.
+
+**Nor is it a generalisation failure.** The solver won **51 of 110 unseen games** outright,
+median depth 5, where it wins **0 of 25** on the public set.
+
+**But the bench is not the LB predictor it was built to be.** The community games are
+structurally easier (16x16 grids, 3-7 levels) and 201 of 249 ship a baseline list that
+disagrees with the engine's `win_levels`, so only 48 can carry an RHAE at all (mean 5.948,
+median 0.224 over those 48). Treat it as a mechanical rig and a breadth check, not as a
+score that predicts the leaderboard, until it is calibrated against a config whose LB we
+already know.
+
+**The finding worth keeping:** games that succeed do so cheaply; games that fail burn 5x the
+tokens and go nowhere. 59 losing games absorbed 7.7M of the run's 9.07M tokens — 85% of
+everything the GPU did — to clear 0.83 levels each. Levels-per-token separates winners from
+losers by ~30x, which makes it the gate for any budget-reallocation arm. Note also
+tokens/action 637 here against 1350 on the public 25: the model spends twice as much per
+action on hard games and still fails them.
+
 ## Reading these
 
 ```
