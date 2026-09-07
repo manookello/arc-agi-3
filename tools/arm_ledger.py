@@ -32,6 +32,98 @@ REPO = Path(__file__).resolve().parent.parent
 LEDGER = REPO / "data" / "lb_submissions.csv"
 FIELDS = ["date", "arm", "label", "score", "notes"]
 
+COMPETITION = "arc-prize-2026-arc-agi-3"
+#: Cached leaderboard snapshot. Refresh with `--refresh-lb`.
+LB_SNAPSHOT = REPO / "data" / "lb_snapshot.csv"
+
+#: Ranks worth aiming at. Milestone #2 pays 1st/2nd/3rd only.
+TARGET_RANKS = (1, 2, 3, 5, 10, 20, 50)
+
+
+def refresh_leaderboard() -> None:
+    """Download the public leaderboard and cache it.
+
+    This exists because the ranks used to be hardcoded (1st = 1.86, 3rd = 1.65) and went
+    stale by a factor of four: by 2026-09-07 1st was 7.63 and 3rd 6.43. Run against those
+    constants the report said we needed a LOWER mean than we already had to take first
+    place. Any target that is typed in by hand rots the same way.
+    """
+    import shutil
+    import subprocess
+    import tempfile
+    import zipfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        result = subprocess.run(
+            ["kaggle", "competitions", "leaderboard", "-c", COMPETITION, "--download",
+             "-p", tmp],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+        )
+        archives = list(Path(tmp).glob("*.zip"))
+        if not archives:
+            raise SystemExit(
+                "leaderboard download produced no zip.\n"
+                + (result.stderr or result.stdout or "").strip()[:400]
+            )
+        with zipfile.ZipFile(archives[0]) as bundle:
+            name = bundle.namelist()[0]
+            LB_SNAPSHOT.parent.mkdir(parents=True, exist_ok=True)
+            with bundle.open(name) as src, LB_SNAPSHOT.open("wb") as dst:
+                shutil.copyfileobj(src, dst)
+    print(f"refreshed {LB_SNAPSHOT.relative_to(REPO)}")
+
+
+def leaderboard_targets() -> tuple[list[tuple[float, str]], str]:
+    """(score, label) for each rank in TARGET_RANKS, read from the cached snapshot."""
+    if not LB_SNAPSHOT.is_file():
+        return [], "no snapshot -- run `python tools/arm_ledger.py --refresh-lb`"
+    with LB_SNAPSHOT.open(encoding="utf-8-sig", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    if not rows:
+        return [], "snapshot is empty"
+    scores = sorted((float(r["Score"]) for r in rows), reverse=True)
+    out: list[tuple[float, str]] = []
+    for rank in TARGET_RANKS:
+        if rank <= len(scores):
+            out.append((scores[rank - 1], f"{rank}{_ordinal(rank)}"))
+    return out, f"{len(rows)} teams"
+
+
+def _ordinal(n: int) -> str:
+    return {1: "st", 2: "nd", 3: "rd"}.get(n if n < 20 else n % 10, "th")
+
+
+def backfill_from_api() -> int:
+    """Merge any scored submission the ledger is missing, keyed on the submission ref."""
+    import io
+    import subprocess
+
+    result = subprocess.run(
+        ["kaggle", "competitions", "submissions", "-c", COMPETITION, "-v"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+    rows = [r for r in csv.DictReader(io.StringIO(result.stdout)) if r.get("publicScore")]
+    if not rows:
+        raise SystemExit("no scored submissions returned by the API")
+    existing = LEDGER.read_text(encoding="utf-8") if LEDGER.is_file() else ""
+    added = 0
+    with LEDGER.open("a", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, FIELDS)
+        for row in rows:
+            ref = str(row.get("ref") or "").strip()
+            if not ref or f"submission {ref}" in existing:
+                continue
+            writer.writerow({
+                "date": str(row.get("date") or "")[:10],
+                "arm": "unattributed",
+                "label": "backfilled",
+                "score": f"{float(row['publicScore']):.2f}",
+                "notes": f"submission {ref}, backfilled from the Kaggle API",
+            })
+            added += 1
+    print(f"backfilled {added} submission(s) into {LEDGER.relative_to(REPO)}")
+    return added
+
 
 def load() -> list[dict]:
     with LEDGER.open(encoding="utf-8", newline="") as handle:
@@ -148,7 +240,16 @@ def main() -> int:
                         help="draws to assume in the probability table")
     parser.add_argument("--per-day", type=int, default=1,
                         help="scored submissions landed per day (observed: 1)")
+    parser.add_argument("--refresh-lb", action="store_true",
+                        help="re-download the leaderboard snapshot the rank targets use")
+    parser.add_argument("--backfill", action="store_true",
+                        help="merge scored submissions the ledger is missing, from the API")
     args = parser.parse_args()
+
+    if args.refresh_lb:
+        refresh_leaderboard()
+    if args.backfill:
+        backfill_from_api()
 
     if args.add:
         append(args.add[0], float(args.add[1]), args.label, args.notes)
@@ -183,14 +284,18 @@ def main() -> int:
           f" x {args.per_day}/day = {draws} draws")
     print(f"Observed cadence is 1/day -- we have never landed two scored submissions in one "
           f"day in 28 attempts.\nCurrent mean {current:.3f}. Mean REQUIRED to display a target:")
+    targets, provenance = leaderboard_targets()
+    if not targets:
+        print(f"\n!! cannot show rank targets: {provenance}")
+        return 0
     print(f"\n{'target (rank today)':<24}{'50% odds':>12}{'80% odds':>12}{'gap @80%':>12}")
     print("-" * 60)
-    for target, rank in ((1.86, "1st"), (1.69, "2nd"), (1.65, "3rd"),
-                         (1.61, "5th"), (1.58, "10th"), (1.50, "20th")):
+    for target, rank in targets:
         m50 = mean_needed(target, sd, draws, 0.50)
         m80 = mean_needed(target, sd, draws, 0.80)
         print(f"{f'{target:.2f} ({rank})':<24}{m50:>12.3f}{m80:>12.3f}{m80 - current:>+12.3f}")
-    print("\nRanks are TODAY's board and will drift up by September -- carry a margin.")
+    print(f"\nRanks are from {LB_SNAPSHOT.name} ({provenance}); refresh with --refresh-lb.")
+    print("They drift UP as the deadline nears -- carry a margin. Milestone #2 pays top 3.")
     return 0
 
 

@@ -48,9 +48,12 @@ VERBATIM = {
 
 # Rewritten wholesale rather than pattern-replaced -- both are stale deploy-time snapshots of a
 # machine we do not own, and cell 12 sets the live labels anyway.
+# `passes` is deliberately not stated here. It is set by the notebook
+# (kaggle_submission_corvid/build_notebook.py, arm `n-passes`) and printed by the run, so
+# hardcoding it in the bundle preamble only creates a second number that can go stale --
+# which it did, reading 1 while the notebook ran 3.
 PREAMBLE = """benchmark.label : corvid
 benchmark.solver: corvid harness (Qwen3.8-27B-FP8, vLLM, single RTX Pro 6000)
-benchmark.passes: 1
 """
 
 GIT_STATUS = "corvid-source: built by tools/rebrand_corvid.py from the stock serving bundle.\n"
@@ -259,7 +262,23 @@ VISION = "src/ARC3-Inference/inference/agent/vision_context.py"
 #
 # Gate this arm on prefix cache hit rate FIRST. If the cache does not move, the mechanism did not
 # fire, whatever the score does -- the same rule `vision-8x` carries for MM cache.
-ACTIVE_ARMS: set = {"novelty-gate", "history-compaction"}
+# 2026-09-04: `history-compaction` RAN AND FAILED. The digest was delivered and verified live
+# -- pinned right after the system prompt in 15 of 25 games' prompt snapshots, with real
+# content -- and it bought nothing: prefix cache 42.9% -> 43.0%, the one number the arm exists
+# to move. Dead-action rate 33.7% -> 38.6% (FAIL) and idle turns rose to 48.0%. Archived as
+# data/run_traces/compaction_v23.
+#
+# The design error is worth keeping. Append-only preserves the DIGEST's own prefix, but the
+# digest sits in front of the tail, so every time it grows the whole ~28k-token tail shifts and
+# is invalidated anyway; [system][digest] is only ~10% of the prompt against eviction's ~5%.
+# What the cache needs is a front that stays byte-identical for many consecutive turns, which
+# is the rewrite-every-N design the commit explicitly rejected. Its digest also filled with
+# transient plans -- 42 `Plan:` lines against 28 `World model:` -- so the model read a dozen
+# abandoned probe plans every turn.
+#
+# OFF. The tree is back to the noveltygate_v1 baseline, which is the only arm that ever passed
+# the gate, so the next draw is attributable against it.
+ACTIVE_ARMS: set = {"novelty-gate"}
 
 ALL_PATCHES: list[tuple[str, str, str, str, str]] = [
     # -- history-compaction ------------------------------------------------------

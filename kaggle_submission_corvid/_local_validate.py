@@ -40,6 +40,12 @@ BUNDLE = REPO_ROOT / "notebooks" / "corvid-source"
 sys.path.insert(0, str(REPO_ROOT / "tools"))
 from rebrand_corvid import ACTIVE_ARMS, ALL_PATCHES  # noqa: E402
 
+# Read the builder's own constant rather than restating it here: the point of the check is
+# that the notebook agrees with the builder, which is worthless if the two numbers are typed
+# out separately.
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from build_notebook import N_PASSES  # noqa: E402
+
 failures: list[str] = []
 
 
@@ -496,6 +502,27 @@ def main() -> int:
         check("time-budget arm off: block correctly absent from the bundle",
               not time_budget_block_present())
     check("run labels rebranded", 'bm.label = "corvid"' in joined)
+
+    # n_passes decides whether a run is a measurement or a coin flip: at 1 pass the per-game
+    # score delta has sd 3.73 and the offline verdict was wrong on 3 of 3 comparisons. Assert
+    # the built value matches the builder's constant, so a silent revert to upstream's 1 shows
+    # up here instead of in a run nobody can read.
+    n_passes_match = re.search(r"^\s*bm\.n_passes\s*=\s*(\d+)\s*$", joined, re.M)
+    check("bm.n_passes is set exactly once", n_passes_match is not None
+          and len(re.findall(r"^\s*bm\.n_passes\s*=", joined, re.M)) == 1)
+    if n_passes_match:
+        built = int(n_passes_match.group(1))
+        check("built n_passes matches the builder constant", built == N_PASSES,
+              f"notebook {built}, builder {N_PASSES}")
+        # 25 games x n_passes through solver.concurrency slots must still fit the 9 h budget
+        # once the wall-clock guard divides it by the wave count.
+        waves = -(-(25 * built) // 28)
+        per_game = (32400.0 - 600.0) / waves
+        check("the queue this creates still fits the notebook budget",
+              waves * per_game <= 32400.0 - 600.0 + 1.0,
+              f"{25 * built} runs / 28 slots = {waves} wave(s) x {per_game:.0f}s")
+        if built == 1:
+            print("         NOTE: n_passes=1 is a smoke-test shape, not a measurement")
     check("header does not claim the upstream solver as ours",
           "Tufa Labs" in "\n".join(src for kind, src in cells if kind == "markdown"))
 

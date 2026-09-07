@@ -151,27 +151,6 @@ _CONTEXT_OVERFLOW_RETRY_TRIM_TOKENS = 512
 _PERSISTENT_HISTORY_ASSISTANT_TURNS = 30
 _RESPONSE_META_MAX_CHARS = 4000
 
-# history-compaction. Kept as env-readable knobs so a run can be reverted to the control
-# path without rebuilding the bundle, but the defaults are the arm.
-_COMPACTION_ENABLED = _get_env_bool("LOCAL_ANALYZER_COMPACTION", True)
-# Once the digest reaches this many characters it FREEZES. Truncating it from the front
-# would shift every token behind it -- the exact failure this arm exists to remove.
-_COMPACTION_MAX_CHARS = _get_env_int("LOCAL_ANALYZER_COMPACTION_MAX_CHARS", 6000)
-_COMPACTION_LINE_CHARS = _get_env_int("LOCAL_ANALYZER_COMPACTION_LINE_CHARS", 320)
-_COMPACTION_HEADER = "[compacted earlier context -- durable world-model notes]"
-# The prompt asks the model to prefix exactly these; they are the only part of an evicted
-# turn worth keeping. Everything else eviction already discarded, so the digest is strictly
-# more information than the control, never less.
-_COMPACTION_KEEP_PREFIXES = (
-    "World model:",
-    "Goal model:",
-    "Action model:",
-    "Recent findings:",
-    "Open questions:",
-    "Plan:",
-    "Cross-level notes:",
-)
-
 _PYTHON_TOOL_DESCRIPTION = (
     "Run one ephemeral Python snippet against preloaded ASCII game state. Available globals: "
     "`current_frame`, `previous_frame`, `history`, `transitions`, `last_transition`, "
@@ -976,9 +955,6 @@ class ToolAgent:
         self._last_step_summary: dict[str, Any] | None = None
         self._last_action_result: dict[str, Any] | None = None
         self._summarized_knowledge = _empty_world_model()
-        self._compaction_lines: list[str] = []
-        self._compaction_chars = 0
-        self._compaction_frozen = False
 
     def _headers(self) -> dict[str, str]:
         api_key = (
@@ -1006,9 +982,6 @@ class ToolAgent:
             self._last_step_summary = None
             self._last_action_result = None
             self._summarized_knowledge = _empty_world_model()
-            self._compaction_lines = []
-            self._compaction_chars = 0
-            self._compaction_frozen = False
 
     @property
     def total_tokens(self) -> int:
@@ -1696,71 +1669,6 @@ class ToolAgent:
                 history = [previous_message, *history]
         return self._drop_until_first_user_message(history)
 
-    def _take_oldest_history_block(self, history: list[dict[str, Any]], *, preserve_recent: int) -> list[dict[str, Any]]:
-        """`_drop_oldest_history_block`, but it hands back what it removed.
-
-        Identical block boundaries on purpose: compaction then absorbs exactly what
-        eviction would have discarded, so the two paths stay comparable and the arm
-        cannot be credited with keeping a different amount of history.
-        """
-        removable = len(history) - preserve_recent
-        if removable <= 0:
-            return []
-        taken = [history.pop(0)]
-        first_role = str(taken[0].get("role", "")).strip()
-        if first_role in {"assistant", "tool"}:
-            while history and history[0].get("role") == "tool" and len(history) > preserve_recent:
-                taken.append(history.pop(0))
-            return taken
-        while history and history[0].get("role") == "tool" and len(history) > preserve_recent:
-            taken.append(history.pop(0))
-        while history and history[0].get("role") != "user" and len(history) > preserve_recent:
-            taken.append(history.pop(0))
-        return taken
-
-    def _absorb_into_compaction(self, block: list[dict[str, Any]]) -> None:
-        """Fold one evicted block into the append-only digest.
-
-        Append-only is the whole mechanism: the digest may only ever grow at its end, so
-        the previous turn's rendered prefix stays a prefix of this turn's and the KV cache
-        behind it survives. Freezing on overflow keeps that true forever after.
-        """
-        if self._compaction_frozen:
-            return
-        for message in block:
-            if str(message.get("role", "")).strip() != "assistant":
-                continue
-            text = _normalize_message_content(message.get("content", ""))
-            kept = [
-                line.strip()
-                for line in text.splitlines()
-                if line.strip().startswith(_COMPACTION_KEEP_PREFIXES)
-            ]
-            if not kept:
-                continue
-            line = "- " + " ".join(kept)[:_COMPACTION_LINE_CHARS]
-            if self._compaction_chars + len(line) + 1 > _COMPACTION_MAX_CHARS:
-                self._compaction_frozen = True
-                return
-            self._compaction_lines.append(line)
-            self._compaction_chars += len(line) + 1
-
-    def _compaction_pinned_message(self) -> dict[str, Any] | None:
-        if not self._compaction_lines:
-            return None
-        return {
-            "role": "user",
-            "content": _COMPACTION_HEADER + "\n" + "\n".join(self._compaction_lines),
-        }
-
-    def _without_pinned_digest(self, history: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Drop a digest that survived into persistent history, so it is never doubled."""
-        return [
-            message
-            for message in history
-            if not _normalize_message_content(message.get("content", "")).startswith(_COMPACTION_HEADER)
-        ]
-
     def _trim_messages_for_context(
         self,
         messages: list[dict[str, Any]],
@@ -1775,26 +1683,10 @@ class ToolAgent:
         history = list(messages[1:])
         preserve_recent = max(0, preserve_recent)
         budget_tokens = max(1, self._context_budget_tokens - max(0, extra_safety_tokens))
-        if not _COMPACTION_ENABLED:
-            while history and self._estimate_request_input_tokens([system_message, *history], tools=tools) > budget_tokens:
-                if not self._drop_oldest_history_block(history, preserve_recent=preserve_recent):
-                    break
-            history = self._drop_until_first_user_message(history)
-            return [system_message, *history]
-        history = self._without_pinned_digest(history)
-        pinned = self._compaction_pinned_message()
-        while history:
-            candidate = [system_message, *([pinned] if pinned else []), *history]
-            if self._estimate_request_input_tokens(candidate, tools=tools) <= budget_tokens:
+        while history and self._estimate_request_input_tokens([system_message, *history], tools=tools) > budget_tokens:
+            if not self._drop_oldest_history_block(history, preserve_recent=preserve_recent):
                 break
-            block = self._take_oldest_history_block(history, preserve_recent=preserve_recent)
-            if not block:
-                break
-            self._absorb_into_compaction(block)
-            pinned = self._compaction_pinned_message()
         history = self._drop_until_first_user_message(history)
-        if pinned:
-            return [system_message, pinned, *history]
         return [system_message, *history]
 
     def _force_reduce_messages(

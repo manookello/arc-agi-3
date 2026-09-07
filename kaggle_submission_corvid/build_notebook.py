@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import ast
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -49,6 +50,22 @@ _REASONING_EFFORT = "low" if "reasoning-effort" in ACTIVE_ARMS else ""
 # 0 = the full 7920 s per game, ~2.6 h of quota, and the only setting whose RHAE and dead-action
 # rate can be read against the control's 4.03 and 40.7%.
 INTERACTIVE_BUDGET_DEFAULT = 0
+
+# Passes over the game list. Upstream ships 1, and every archived run used it -- which is
+# why almost no arm has ever been resolvable. PLAN.md measured the cost: per-game score
+# delta has sd 3.73, so a single 25x1 run resolves only ~+-1.2 in mean per-game score, and
+# the offline verdict was wrong on 3 of 3 comparisons at the 0.90 bar. Tufa do not work
+# this way: configs/significance.json points at run dirs named `official-2gpu-20seed-12h`,
+# i.e. 20 seeds compared with a paired bootstrap.
+#
+# We were also leaving the room to fix it unused. compaction_v23 ran 2 h 13 m against a 9 h
+# `target.max_runtime_s` -- 24.6% of the budget Kaggle hands us. At 3 passes, 25 games x 3
+# = 75 runs through 28 slots is 3 waves, and `wall-clock-guard` re-fits the per-game budget
+# to remaining/waves automatically, so this stays inside the same 9 h with one setup cost
+# instead of three.
+#
+# Set to 1 only when a run's purpose is a smoke test rather than a measurement.
+N_PASSES = int(os.environ.get("CORVID_N_PASSES", "3"))
 
 SOURCE_NB = REPO_ROOT / "kaggle_submission_llm_stock" / "_upstream" / "duck-qwen3-8-27b-fp8.ipynb"
 OUT = HERE / "corvid-arc3-solver.ipynb"
@@ -229,6 +246,21 @@ PATCHES: list[tuple[str, str, str]] = [
         "# 40.0% of all game time, because the cut converts slow-but-successful requests into\n"
         "# failures rather than killing hung ones. Acting turns/game fell 22.1 -> 15.8 and levels\n"
         "# 26 -> 18. See data/run_archive/README.md, \"The timeout cut backfires too\".",
+    ),
+    (
+        "n-passes",
+        "bm.n_passes = 1\nbm.game_weights = None\n",
+        # More passes is not more compute -- the wall-clock guard divides the same budget by
+        # the wave count, so 3 passes means each game plays for a third as long. That is the
+        # trade being made deliberately: three shorter paired samples per game beat one long
+        # unresolvable one, because the thing that has blocked every arm is variance, not
+        # per-game depth. Watch actions/game against the 1-pass baseline when reading the
+        # first run under this.
+        f"bm.n_passes = {N_PASSES}\n"
+        "bm.game_weights = None\n"
+        "print(f\"corvid: n_passes -> {bm.n_passes} "
+        "({len(bm.games)} games x {bm.n_passes} = {len(bm.games) * bm.n_passes} runs)\", "
+        "flush=True)\n",
     ),
     (
         "wall-clock-guard",
