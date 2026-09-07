@@ -86,6 +86,54 @@ versions are unrecoverable via the API (`kernels pull <k>/<version>` 403s even o
 `kernels output` silently ignores the version and returns the latest run). Its only offline
 validation was a 6-game probe that scored 0.00 on every game.
 
+## The gate cannot resolve our arms — `baseline3x_v23`, the first 3-pass run
+
+2026-09-07, `data/run_traces/baseline3x_v23`. One config — novelty-gate only, compaction off
+— played the 25 games three times (`n_passes=3`, 75 game-runs). `corvid_setup_env.json` and
+`solver.pkl` diff to **zero** against `noveltygate_v1`, so the three passes differ only by
+sampling.
+
+| pass | actions | dead | rate | levels |
+|---|---|---|---|---|
+| 1 | 2537 | 875 | **34.5%** | 33 |
+| 2 | 1864 | 659 | **35.4%** | 30 |
+| 3 | 3265 | 1739 | **53.3%** | 29 |
+
+**mean 41.0%, sd 10.60 pp.** Every arm verdict this project ever issued was a 3-7 pp delta
+against a *single-sample* baseline of 33.7%: novelty-gate "PASS" (−7.0), compaction "FAIL"
+(+4.9), mtpspec "FAIL" (+1.5), motionchannel "FAIL" (+4.1). **All of them sit inside one
+standard deviation of this config's own spread.** Only `reasoning_low_v1` (48.8%) and
+`servingv22_v1` (45.1%) are far enough out to carry meaning.
+
+Do not read that as "the metric is worthless". The r = −0.797 correlation with the LB was
+computed across runs each carrying this much internal noise, so it can still hold on
+average; what it cannot support is a PASS/FAIL on one run at a delta under ~10 pp.
+
+**The variance has a specific, fixable cause.** Pass 3's spike is essentially one game:
+
+    su15   pass1  78 actions / 26% dead
+           pass2  84 actions / 33% dead
+           pass3 562 actions / 88.4% dead   <- 497 of pass 3's 1739 dead actions
+
+Drop su15 and pass 3 is 45.9%; drop the top two and it is 43.1%. Same shape in `lf52`
+(250 actions, 83.2%), `dc22` (77.4%), `g50t` (74.8%), `sp80` (356, 64.6%). These are runaway
+loops, and **`novelty-gate` cannot stop them** — `_NOVELTY_PATIENCE=8` truncates a *batch*
+after 8 consecutive dead actions and the model simply opens another. Nothing ends the game
+or takes its budget.
+
+Second confound found on the way: dead-action rate correlates with actions/game at
+**r = +0.665** across 11 archived runs (slope +0.138 pp per extra action/game), so runs at
+different action counts are not directly comparable on it either.
+
+**What the 3 passes bought elsewhere.** First direct measurement of within-config score
+spread: mean per-game sd **2.72** across identical passes, 8 of 25 games flip between scoring
+and not scoring, and only 13 of 25 score in all three. `ft09` ran 14.29 / 14.29 / 41.43.
+That is the noise every single-pass A/B has been fighting.
+
+Note the run was not budget-neutral: the wall-clock guard only clamps *downward*, so at 3
+waves the per-game budget stayed at 7920 s and the run used 6.61 h and 9.54 M tokens against
+noveltygate_v1's 2.2 h and 3.23 M. Three full-length samples, 3× the GPU.
+
 ## The offline/LB gap is not mechanical — `bench110_v2`, the first unseen-game run
 
 2026-09-06, `data/run_traces/bench110_v2`. The **unmodified Corvid policy** over 110 games
