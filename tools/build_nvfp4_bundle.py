@@ -100,16 +100,28 @@ PATCHES: list[tuple[str, str, str]] = [
         'SOURCE_DATASET = "keithtyser/duck-qwen38-nvfp4-mtp-vllm-smoke-v1"',
         f'SOURCE_DATASET = "{OUR_DATASET}"',
     ),
-    (
-        # Corvid runs the grid image at 8x; his bundle is at 4x. Everything else in his
-        # `persist_analyzer_environment` already matches Corvid's analyzer block exactly --
-        # MAX_OUTPUT=0, thinking on, context 32768, temp 0.6 / top_p 0.95 / top_k 20 -- so this
-        # is the only analyzer-side difference between the two stacks.
-        "vision-8x",
-        '        "MULTIMODAL_UPSCALE": "4",\n',
-        '        "MULTIMODAL_UPSCALE": "8",\n',
-    ),
 ]
+
+# `vision-8x` is three patches, and only one of them lives here. The other two -- `grid-lines`
+# (vision_context.py) and `goal-discrimination` (prompts.py) -- are in rebrand_corvid.ALL_PATCHES
+# and are gated on ACTIVE_ARMS. This one used to be unconditional, so with the arm dropped from
+# ACTIVE_ARMS the bundle shipped ONE THIRD of it: 512x512 images, no grid lines, no goal-
+# discrimination prompt, and nothing in `active_arms` saying so. That is the failure this repo
+# keeps re-learning -- the tree holds every lever anyone ever added, and an undeclared one is
+# indistinguishable from a bug. It matters more on this stack than on FP8: the profile sets
+# CORVID_VLLM_ENABLE_PREFIX_CACHING=0, so 8x quadruples an image prefill that is never cached.
+if "vision-8x" in ACTIVE_ARMS:
+    PATCHES.append(
+        (
+            # Corvid runs the grid image at 8x; his bundle is at 4x. Everything else in his
+            # `persist_analyzer_environment` already matches Corvid's analyzer block exactly --
+            # MAX_OUTPUT=0, thinking on, context 32768, temp 0.6 / top_p 0.95 / top_k 20 -- so
+            # this is the only analyzer-side difference between the two stacks.
+            "vision-8x",
+            '        "MULTIMODAL_UPSCALE": "4",\n',
+            '        "MULTIMODAL_UPSCALE": "8",\n',
+        )
+    )
 
 BUNDLE_JSON = {
     "schema_version": 1,
@@ -418,7 +430,9 @@ def main() -> int:
         f'SOURCE_DATASET = "{OUR_DATASET}"',
         'RUNTIME_DATASET = "keithtyser/qwen38-flash-next-vllm-nvfp4-runtime-v1"',
         'MODEL_HF_REPO = "RadixArk/Qwen3.8-Flash-Next-NVFP4"',
-        '"MULTIMODAL_UPSCALE": "8"',
+        # Follows ACTIVE_ARMS, like the patch itself. Pinning "8" here kept this check green
+        # while `vision-8x` was off, which is half of why the arm shipped undeclared.
+        f'"MULTIMODAL_UPSCALE": "{"8" if "vision-8x" in ACTIVE_ARMS else "4"}"',
         # vLLM's own env name -- nothing for the rename to touch, so it must survive verbatim.
         '"VLLM_PLE_CPU_OFFLOAD": "1"',
     ):

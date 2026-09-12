@@ -32,11 +32,18 @@ import sys
 import types
 from pathlib import Path
 
+# This validator imports modules out of the bundle to unpickle through the alias shim, and CPython
+# writes a __pycache__ next to every one it touches. Those .pyc files then trip this same file's
+# "no __pycache__ / .pyc shipped in the bundle" check on the NEXT run, and `bundle_source.py`
+# refuses to stage on that failure -- so validating twice in a row used to fail the second time
+# for a reason the first run created. Suppress bytecode before any bundle import happens.
+sys.dont_write_bytecode = True
+
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent
 sys.path.insert(0, str(REPO_ROOT / "tools"))
 
-from rebrand_corvid import rebrand_text  # noqa: E402
+from rebrand_corvid import ACTIVE_ARMS, rebrand_text  # noqa: E402
 
 NOTEBOOK = HERE / "corvid-nvfp4-arc3-solver.ipynb"
 METADATA = HERE / "kernel-metadata.json"
@@ -368,7 +375,11 @@ def main() -> int:
         expected = expected.replace(
             'SOURCE_DATASET = "keithtyser/duck-qwen38-nvfp4-mtp-vllm-smoke-v1"',
             'SOURCE_DATASET = "amosokello451/corvid-nvfp4-source"',
-        ).replace('        "MULTIMODAL_UPSCALE": "4",\n', '        "MULTIMODAL_UPSCALE": "8",\n')
+        )
+        if "vision-8x" in ACTIVE_ARMS:
+            expected = expected.replace(
+                '        "MULTIMODAL_UPSCALE": "4",\n', '        "MULTIMODAL_UPSCALE": "8",\n'
+            )
         if expected.encode("utf-8") != (BUNDLE / rel).read_bytes():
             drift.append(rel)
     check("serving layer is exactly rebrand(stock) + the named patches", not drift, str(drift))
@@ -418,8 +429,12 @@ def main() -> int:
     for name in ("CORVID_KAGGLE_BUNDLE_DIR", "CORVID_KAGGLE_WORKING_DIR",
                  "CORVID_KAGGLE_SETUP_ENV", "CORVID_KAGGLE_INPUT_PATHS"):
         check(f"notebook exports {name}", name in joined)
-    check("vision-8x survived into the analyzer environment",
-          '"MULTIMODAL_UPSCALE": "8"' in setup_text)
+    # Assert the upscale AGREES WITH ACTIVE_ARMS, not that it is 8. Pinning the value meant the
+    # guard went on passing after `vision-8x` left ACTIVE_ARMS, which is how a third of that arm
+    # kept shipping undeclared.
+    want_upscale = "8" if "vision-8x" in ACTIVE_ARMS else "4"
+    check(f"MULTIMODAL_UPSCALE agrees with ACTIVE_ARMS (vision-8x {'on' if want_upscale == '8' else 'off'})",
+          f'"MULTIMODAL_UPSCALE": "{want_upscale}"' in setup_text, f"expected {want_upscale}x")
     check("PLE CPU offload still enabled", '"VLLM_PLE_CPU_OFFLOAD": "1"' in setup_text)
     check("analyzer output cap left at the server default",
           '"LOCAL_ANALYZER_MAX_OUTPUT": "0"' in setup_text)

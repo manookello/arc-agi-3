@@ -2943,7 +2943,7 @@ def persist_analyzer_environment(env: dict[str, str]) -> dict[str, str]:
         "LOCAL_ANALYZER_TOP_K": "20",
         "LOCAL_ANALYZER_ENABLE_THINKING": "true",
         "MULTIMODAL_CONTEXT": "current_grid",
-        "MULTIMODAL_UPSCALE": "8",
+        "MULTIMODAL_UPSCALE": "4",
     }
     setup_env.update(runtime_keys)
     setup_env.update(analyzer)
