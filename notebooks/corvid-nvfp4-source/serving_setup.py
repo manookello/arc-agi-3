@@ -126,7 +126,7 @@ SERVED_MODEL_NAME = "Qwen/Qwen3.8-Flash-Next-NVFP4"
 HOST = "127.0.0.1"
 PORT = 1234
 BASE_URL = f"http://{HOST}:{PORT}/v1"
-ANALYZER_CONTEXT = 32_768
+ANALYZER_CONTEXT = 16_384
 # Preserve the frozen 28-lane Corvid solver. The v9 OOM came from the 32K-token
 # dummy warmup, so the primary profile cuts that batch without reducing lanes.
 MAX_NUM_SEQS = 28

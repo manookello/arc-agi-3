@@ -63,18 +63,47 @@ from rebrand_corvid import ACTIVE_ARMS, rebrand_text  # noqa: E402  (needs the p
 # 0 = no cap: the run uses the deploy target's own 7920 s per game. With setup measured at
 # 611 s on v1 and 25 games in a single 28-slot wave, that is a ~2h22m interactive run.
 #
-# 0 is the honest setting now that the probe has done its job. A cap makes the run comparable
-# to nothing; at 7920 s/game this run sits in the same regime as corvid_rebrand_control
-# (2h12m, 40.7% dead) and as keithtyser's and jakobbrggen's NVFP4 draws, which is the only way
-# to learn whether our policy tree helps or hurts on this serving stack.
+# 0 WAS the honest setting while the queue was one wave of 28 lanes. It is not any more.
+# At SERVING_CONCURRENCY=6 the 25 games become 5 waves, so an uncapped run fits per-game to
+# (32400 - setup - 600) / 5 = 6000 s and the whole thing lands at 8h30m-8h49m against an 8h50m
+# soft end. One minute of margin is not a margin: a Save & Run killed at the wall leaves NO
+# completed version, and only a completed version is submittable.
 #
-# Anything >= ~9600 is identical to 0, because fitted = (32400 - 611 - 600) / 1 wave = 31189 s
-# exceeds 7920 and the block clamps downward only. The guard below still bans 1..2699, which
-# would cap before a single action is played.
-INTERACTIVE_BUDGET_DEFAULT = 0
+# 14400 (4 h) fits 5 waves at (14400 - 1800 - 600) / 5 = 2400 s per game. That is still 2.5x the
+# ~950 s of *served* model time each game actually got in v4 (7920 s of wall clock at 3.21
+# served lanes out of 25), so it is a real session, not the 1500 s probe that measured nothing.
+# It also leaves the fix's two throughput changes -- prefix caching on, context halved -- clearly
+# readable against v4's 240 tok/s and 0.0% cache hit rate at the same GPU cost.
+#
+# The cap is interactive-only. A scored rerun keeps target.max_runtime_s and runs 19 waves of
+# 1579 s over the 110 games; _local_validate.py asserts the cap cannot reach it.
+INTERACTIVE_BUDGET_DEFAULT = 14400
 
 # Below setup + margin the run caps before a single action and the probe is worthless.
 _MIN_USEFUL_INTERACTIVE_BUDGET_S = 2700
+
+# Games in flight at once. Upstream's 28 is the frozen Duck solver's lane count, and on the FP8
+# stack it is fine. On THIS stack it is not, and v4 measured why:
+#
+#   Model loading took 81.8 GiB memory          (of a 94.43 GiB card)
+#   reserved 5.0 GiB memory for KV Cache as specified by kv_cache_memory_bytes
+#   GPU KV cache size: 105,202 tokens,
+#     Maximum concurrency for 32,768 tokens per request: 3.21x
+#
+# So the server could serve 3 requests and the harness queued 25. For essentially the whole
+# 2h12m run the log reads `Running: 3 reqs, Waiting: 22 reqs`, with `Prefix cache hit rate:
+# 0.0%`. `max_num_seqs: 8` never bound anything -- the KV cache did.
+#
+# That is not merely slow, it destroys turns. A turn is time-boxed at LOCAL_ANALYZER_YIELD_
+# SECONDS=60; a request sitting behind 22 others blows that budget before the model answers,
+# so the agent yields having made one call instead of running its tool loop. v4's symptoms
+# follow directly: actions per game spanned 35..428 and tokens per action spanned 174..2248.
+#
+# With ANALYZER_CONTEXT halved to 16 K (see the context-16k patch in tools/build_nvfp4_bundle.py)
+# the same 105,202-token cache holds 6.4 requests, so 6 lanes is the largest value that does not
+# re-queue. The wall-clock guard below divides the budget by the wave count, so this
+# automatically refits per-game time: 25 games / 6 = 5 waves.
+SERVING_CONCURRENCY = 6
 
 SOURCE_NB = HERE / "_upstream" / "duck-qwen3-8-flash-next-nvfp4-mtp.ipynb"
 # Pinned so an accidental re-pull of a newer kernel version cannot silently change the baseline.
@@ -308,6 +337,23 @@ PATCHES: list[tuple[str, str, str]] = [
         "    print(\"No diagnostics.html -- minimal diagnostics (real submission) suppresses it.\")",
     ),
     (
+        # Prefix caching was off in his profile and v4's server log confirms the cost:
+        # `Prefix cache hit rate: 0.0%` for the entire run, against 37.2% on the FP8 stack.
+        # It is the wrong setting for this harness. A game's prompt prefix -- the ~3-4 KB system
+        # block plus its own history -- is stable from turn to turn, and prefill is the dominant
+        # token cost, so with no cache every turn re-prefills the whole context from scratch.
+        # His profile was tuned on a smoke test where nothing repeats; ours replays 25 games
+        # for 2h12m, where almost everything does.
+        #
+        # Deliberately NOT touching CORVID_VLLM_KV_CACHE_MEMORY_BYTES. v4 logged
+        # `OOM ... free: 42336256` during MoE autotuning -- 42 MB spare on a 102 GB card, with
+        # 81.8 GiB of weights resident. There is no headroom to buy, which is exactly why the
+        # concurrency fix goes through context length and lane count instead.
+        "prefix-cache-on",
+        '    "CORVID_VLLM_ENABLE_PREFIX_CACHING": "0",\n',
+        '    "CORVID_VLLM_ENABLE_PREFIX_CACHING": "1",\n',
+    ),
+    (
         # Upstream derives soft_end straight from the deploy target, so an interactive run
         # always costs the full ~2.2 h. Corvid solved this at build_notebook.py:253-284; this
         # is the same arithmetic, wave-fitted the same way and clamped downward only.
@@ -344,6 +390,10 @@ PATCHES: list[tuple[str, str, str]] = [
         "# games in 4 waves of 28, so 1800 s of setup plus 4 x 7920 s needs 33480 s against a\n"
         "# 31800 s soft end and the last wave is cut ~1700 s short. Clamped DOWNWARD only, so\n"
         "# this can never make the config more aggressive than what was validated.\n"
+        "# Match the lane count to what the KV cache can actually serve. At 16K context the\n"
+        "# 105,202-token cache holds 6.4 concurrent requests; upstream's 28 lanes queued 22 of\n"
+        "# them behind 3 and blew the 60s turn box waiting. Clamped DOWNWARD only.\n"
+        f"bm.solver.concurrency = min(int(bm.solver.concurrency), {SERVING_CONCURRENCY})\n"
         "slots = max(1, int(bm.solver.concurrency))\n"
         "waves = -(-len(bm.games) // slots)\n"
         "remaining = budget - (time.time() - NOTEBOOK_START_EPOCH) - margin\n"

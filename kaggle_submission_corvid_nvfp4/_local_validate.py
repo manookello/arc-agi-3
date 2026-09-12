@@ -44,6 +44,10 @@ REPO_ROOT = HERE.parent
 sys.path.insert(0, str(REPO_ROOT / "tools"))
 
 from rebrand_corvid import ACTIVE_ARMS, rebrand_text  # noqa: E402
+from build_nvfp4_bundle import PATCHES as NVFP4_PATCHES  # noqa: E402
+
+sys.path.insert(0, str(HERE))
+from build_notebook import SERVING_CONCURRENCY  # noqa: E402
 
 NOTEBOOK = HERE / "corvid-nvfp4-arc3-solver.ipynb"
 METADATA = HERE / "kernel-metadata.json"
@@ -100,6 +104,21 @@ def module_string_constants(path: Path) -> dict[str, str]:
                 if isinstance(value, str):
                     out[target.id] = value
     return out
+
+
+def module_int_constant(path: Path, name: str) -> int:
+    """module_string_constants only keeps str values; ANALYZER_CONTEXT is an int."""
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target = node.targets[0]
+            if isinstance(target, ast.Name) and target.id == name:
+                try:
+                    value = ast.literal_eval(node.value)
+                except (ValueError, TypeError, SyntaxError):
+                    continue
+                if isinstance(value, int):
+                    return value
+    raise SystemExit(f"{name} not found as an int constant in {path.name}")
 
 
 def dict_literal(code: str, name: str):
@@ -191,9 +210,12 @@ def check_schedule(joined: str) -> list[tuple[str, bool, str]]:
     for label, sub, games, cap, clamped, expect_budget in [
         # The shipped setting. 7920 s/game x 1 wave + ~611 s setup = ~2h22m, which puts this
         # run in the same regime as corvid_rebrand_control and the two NVFP4 draws.
-        ("uncapped interactive run keeps the full budget", False, 25, "0", False, 32400.0),
+        # per-game is now CLAMPED in both 25-game rows, and that is the fix, not a regression:
+        # at 6 lanes 25 games is 5 waves, so 7920s/game no longer fits and the guard fits it to
+        # the queue. What these rows still assert is that the notebook BUDGET is untouched.
+        ("uncapped interactive run keeps the full budget", False, 25, "0", True, 32400.0),
         ("a 3600s cap engages on an interactive run", False, 25, "3600", True, 3600.0),
-        ("scored 25-game rerun ignores the cap", True, 25, "3600", False, 32400.0),
+        ("scored 25-game rerun ignores the cap", True, 25, "3600", True, 32400.0),
         # Budget ignores the cap (32400) but per-game IS fitted to the 4-wave queue. Two
         # different mechanisms: the cap is interactive-only, the fitting applies always.
         ("scored 110-game rerun ignores the cap but fits its queue", True, 110, "3600", True, 32400.0),
@@ -216,11 +238,13 @@ def check_schedule(joined: str) -> list[tuple[str, bool, str]]:
     for label, sub, games, cap in [
         ("capped interactive run finishes inside its soft end", False, 25, "3600"),
         ("scored 25-game rerun finishes inside its soft end", True, 25, "0"),
-        ("scored 110-game rerun finishes inside its soft end (4 waves)", True, 110, "0"),
+        ("scored 110-game rerun finishes inside its soft end", True, 110, "0"),
     ]:
         try:
             env, solver = run(sub, games, cap)
-            waves = -(-games // 28)
+            # Lanes AFTER the notebook's clamp, not the pickle's 28. Hardcoding 28 here made
+            # the wave count a fiction the moment concurrency moved.
+            waves = -(-games // max(1, int(solver.concurrency)))
             finish = SETUP_S + waves * solver.max_runtime_s_per_game
             deadline = env["budget"] - min(600.0, env["budget"] / 2)
             results.append((label, finish <= deadline + 1.0,
@@ -254,21 +278,27 @@ def check_schedule(joined: str) -> list[tuple[str, bool, str]]:
     try:
         env, solver = run(False, 25, None)
         per_game = solver.max_runtime_s_per_game
-        fast = 611.0 + per_game
-        slow = 1800.0 + per_game
+        waves = -(-25 // max(1, int(solver.concurrency)))
+        fast = 611.0 + waves * per_game
+        slow = 1800.0 + waves * per_game
+        deadline = env["budget"] - min(600.0, env["budget"] / 2)
 
         def hm(seconds):
             h, m = divmod(int(seconds) // 60, 60)
             return f"{h}h{m:02d}m"
 
+        # The property that matters is COMPLETION: a Save & Run that is killed part-way leaves
+        # no finished version, and only a finished version is submittable. The old form of this
+        # check asserted per_game == 7920 and a single wave, which silently encoded upstream's
+        # 28 lanes; it could not survive a concurrency change even though the run still fits.
         results.append((
-            "the shipped default gives a full-length interactive run (~2h20m-2h45m)",
-            per_game == 7920.0 and 8400.0 <= fast <= 8700.0 and 9600.0 <= slow <= 9900.0,
-            f"{hm(fast)} at measured 611s setup, {hm(slow)} at the 1800s ceiling, "
-            f"{per_game:.0f}s/game",
+            "the shipped default completes inside the notebook budget",
+            slow <= deadline + 1.0 and per_game >= 1800.0,
+            f"{waves} wave(s) x {per_game:.0f}s/game = {hm(fast)} at measured 611s setup, "
+            f"{hm(slow)} at the 1800s ceiling, soft end {hm(deadline)}",
         ))
     except Exception as exc:  # noqa: BLE001
-        results.append(("the shipped default gives a full-length interactive run (~2h20m-2h45m)",
+        results.append(("the shipped default completes inside the notebook budget",
                         False, repr(exc)))
     return results
 
@@ -369,17 +399,15 @@ def main() -> int:
     print("\nbundle reproducibility")
     # Recompute the rename from the frozen stock in memory. Any hand-edit to the bundle's serving
     # layer shows up here, without touching the tree on disk.
+    # Replay the generator's OWN patch table rather than restating it here. Restating it is what
+    # let `vision-8x` drift: this file hardcoded the 4->8 replacement, so the check stayed green
+    # after the arm left ACTIVE_ARMS and a third of it kept shipping undeclared.
     drift = []
     for rel in SERVING_REBRANDED:
         expected = rebrand_text((STOCK / rel).read_bytes().decode("utf-8"))
-        expected = expected.replace(
-            'SOURCE_DATASET = "keithtyser/duck-qwen38-nvfp4-mtp-vllm-smoke-v1"',
-            'SOURCE_DATASET = "amosokello451/corvid-nvfp4-source"',
-        )
-        if "vision-8x" in ACTIVE_ARMS:
-            expected = expected.replace(
-                '        "MULTIMODAL_UPSCALE": "4",\n', '        "MULTIMODAL_UPSCALE": "8",\n'
-            )
+        for _name, anchor, replacement in NVFP4_PATCHES:
+            if anchor in expected:
+                expected = expected.replace(anchor, replacement)
         if expected.encode("utf-8") != (BUNDLE / rel).read_bytes():
             drift.append(rel)
     check("serving layer is exactly rebrand(stock) + the named patches", not drift, str(drift))
@@ -421,11 +449,29 @@ def main() -> int:
     unknown = sorted(set(profile) - known)
     check("every tuning var in the profile is read by serving_setup.py",
           not unknown, str(unknown))
-    check("profile is the measured winner (mtp3 / 8 seqs / no prefix cache)",
+    # Was "the measured winner (mtp3 / 8 seqs / no prefix cache)". It was nothing of the kind:
+    # it is keithtyser's SMOKE-TEST profile, and v4 measured what it does under a 25-game load --
+    # `Maximum concurrency for 32,768 tokens per request: 3.21x`, `Running: 3 / Waiting: 22` for
+    # the whole run, and `Prefix cache hit rate: 0.0%`. Prefix caching is now on; the KV budget
+    # stays pinned because there is no GPU memory to give it.
+    check("profile serves a repeated workload (mtp3 / prefix cache on / KV budget pinned)",
           profile.get("CORVID_VLLM_MTP_TOKENS") == "3"
-          and profile.get("CORVID_VLLM_MAX_NUM_SEQS") == "8"
-          and profile.get("CORVID_VLLM_ENABLE_PREFIX_CACHING") == "0",
+          and profile.get("CORVID_VLLM_ENABLE_PREFIX_CACHING") == "1"
+          and profile.get("CORVID_VLLM_KV_CACHE_MEMORY_BYTES") == "5368709120",
           f"{len(profile)} vars")
+    # Lanes must not exceed what the KV cache can actually hold, or the harness re-creates v4's
+    # queue. The constant is measured, not guessed: with kv_cache_memory_bytes=5368709120 the
+    # v4 server logged `GPU KV cache size: 105,202 tokens`, and vLLM derives servable
+    # concurrency as that divided by max_model_len (it printed 3.21x at 32,768). This is the
+    # guard v4 did not have -- nothing anywhere related lane count to context length, so a
+    # smoke-test profile and a 28-lane solver could disagree by 8x in silence.
+    kv_tokens = 105_202
+    ctx = module_int_constant(setup, "ANALYZER_CONTEXT")
+    servable = kv_tokens / ctx if ctx else 0
+    check(f"lane count fits the KV cache ({kv_tokens:,} tok / {ctx:,} ctx = {servable:.1f} servable)",
+          0 < SERVING_CONCURRENCY <= servable,
+          f"concurrency={SERVING_CONCURRENCY}")
+
     for name in ("CORVID_KAGGLE_BUNDLE_DIR", "CORVID_KAGGLE_WORKING_DIR",
                  "CORVID_KAGGLE_SETUP_ENV", "CORVID_KAGGLE_INPUT_PATHS"):
         check(f"notebook exports {name}", name in joined)

@@ -100,6 +100,26 @@ PATCHES: list[tuple[str, str, str]] = [
         'SOURCE_DATASET = "keithtyser/duck-qwen38-nvfp4-mtp-vllm-smoke-v1"',
         f'SOURCE_DATASET = "{OUR_DATASET}"',
     ),
+    (
+        # ANALYZER_CONTEXT drives BOTH `--max-model-len` (serving_setup.py:2322) and
+        # `LOCAL_ANALYZER_CONTEXT_WINDOW` (:2935), so one constant keeps the server and the
+        # analyzer in agreement -- which is the only reason this is safe to move.
+        #
+        # Why it moves. v4 measured the NVFP4 checkpoint at 81.8 GiB of weights on a 94.43 GiB
+        # card, leaving the 5 GiB KV cache the profile pins: 105,202 tokens. At 32,768 per
+        # request vLLM reported `Maximum concurrency ... 3.21x` while the harness ran 25 games,
+        # and the log read `Running: 3 reqs, Waiting: 22 reqs` for the whole run. Halving the
+        # context doubles that to 6.4 requests, which is what makes 6 lanes serviceable.
+        #
+        # The cost is real and should be stated: the analyzer budget goes 31,744 -> 15,360
+        # tokens, so history holds roughly 3 assistant turns instead of 6. That is a bet that
+        # being served at all beats remembering more, and v4 is the evidence for it -- a queued
+        # request blows the 60 s turn box before the model answers, so the deeper history was
+        # not being spent on reasoning anyway.
+        "context-16k",
+        "ANALYZER_CONTEXT = 32_768\n",
+        "ANALYZER_CONTEXT = 16_384\n",
+    ),
 ]
 
 # `vision-8x` is three patches, and only one of them lives here. The other two -- `grid-lines`
