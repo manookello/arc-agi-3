@@ -459,6 +459,32 @@ def _format_action_span(start_action_num: int | None, end_action_num: int | None
     return f"{start_action_num}-{end_action_num}"
 
 
+_IMAGE_TOKEN_COST = 320
+
+
+def _cost_images_realistically(value: Any) -> Any:
+    """Replace every image data URL with a stand-in of its true token cost.
+
+    `_estimate_tokens` is chars/3 over the serialised request, so a base64 image is
+    charged kilobytes-worth of tokens for a picture the encoder turns into ~64. That
+    single error makes the whole estimate 1.58-1.63x too high (measured on nvfp4_v4 and
+    _v5), which is why the harness delivers ~62% of the context window it thinks it is
+    filling. 320 is deliberately ~5x the nominal 4x-upscale cost, so this stays an
+    over-estimate at 8x upscale too -- the failure we cannot afford is UNDER-counting.
+    """
+    if isinstance(value, dict):
+        out: dict[str, Any] = {}
+        for key, item in value.items():
+            if key == "url" and isinstance(item, str) and item.startswith("data:image"):
+                out[key] = "i" * (_IMAGE_TOKEN_COST * 3)
+            else:
+                out[key] = _cost_images_realistically(item)
+        return out
+    if isinstance(value, list):
+        return [_cost_images_realistically(item) for item in value]
+    return value
+
+
 def _estimate_tokens(value: Any) -> int:
     try:
         rendered = json.dumps(value, ensure_ascii=True, sort_keys=True, default=str)
@@ -934,7 +960,12 @@ class ToolAgent:
         self._yield_seconds = None if _LOCAL_ANALYZER_YIELD_SECONDS <= 0 else float(_LOCAL_ANALYZER_YIELD_SECONDS)
         configured_max_output = _LOCAL_ANALYZER_MAX_OUTPUT
         self._max_output_tokens = None if configured_max_output <= 0 else max(1, configured_max_output)
-        self._reply_reserve_tokens = self._max_output_tokens or 512
+        # Arm `context-truth`: 512 was only survivable because the token estimate ran
+        # 1.58x high and kept the real prompt near 63% of the window. With the estimate
+        # corrected, a 512 reserve would fill the prompt to 31,744 of a 32,768
+        # max_model_len and leave 1,024 tokens for a reply whose measured MEDIAN is
+        # 3,092. 4096 leaves 4,608 tokens of generation headroom at 32K.
+        self._reply_reserve_tokens = max(self._max_output_tokens or 512, 4096)
         self._tool_output_tokens = max(64, _LOCAL_ANALYZER_TOOL_OUTPUT_TOKENS)
         self._tool_output_chars = max(256, self._tool_output_tokens * 4)
         self._save_request_logs = bool(save_request_logs)
@@ -1603,7 +1634,7 @@ class ToolAgent:
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = _request_tool_choice(tools)
-        return _estimate_tokens(payload)
+        return _estimate_tokens(_cost_images_realistically(payload))
 
     def _drop_oldest_history_block(self, history: list[dict[str, Any]], *, preserve_recent: int) -> bool:
         removable = len(history) - preserve_recent

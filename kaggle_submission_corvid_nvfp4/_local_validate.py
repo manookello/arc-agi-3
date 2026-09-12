@@ -43,11 +43,11 @@ HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent
 sys.path.insert(0, str(REPO_ROOT / "tools"))
 
-from rebrand_corvid import ACTIVE_ARMS, rebrand_text  # noqa: E402
+from rebrand_corvid import ACTIVE_ARMS, PATCHES as POLICY_PATCHES, rebrand_text  # noqa: E402
 from build_nvfp4_bundle import PATCHES as NVFP4_PATCHES  # noqa: E402
 
 sys.path.insert(0, str(HERE))
-from build_notebook import SERVING_CONCURRENCY  # noqa: E402
+from build_notebook import LANES_OVERSUBSCRIBED, SERVING_CONCURRENCY  # noqa: E402
 
 NOTEBOOK = HERE / "corvid-nvfp4-arc3-solver.ipynb"
 METADATA = HERE / "kernel-metadata.json"
@@ -210,12 +210,12 @@ def check_schedule(joined: str) -> list[tuple[str, bool, str]]:
     for label, sub, games, cap, clamped, expect_budget in [
         # The shipped setting. 7920 s/game x 1 wave + ~611 s setup = ~2h22m, which puts this
         # run in the same regime as corvid_rebrand_control and the two NVFP4 draws.
-        # per-game is now CLAMPED in both 25-game rows, and that is the fix, not a regression:
-        # at 6 lanes 25 games is 5 waves, so 7920s/game no longer fits and the guard fits it to
-        # the queue. What these rows still assert is that the notebook BUDGET is untouched.
-        ("uncapped interactive run keeps the full budget", False, 25, "0", True, 32400.0),
+        # Back to clamped=False on both 25-game rows: at 28 lanes 25 games is a single wave, so
+        # 7920 s/game fits and the guard has nothing to fit. (These were briefly True while
+        # SERVING_CONCURRENCY was 6 and 25 games meant 5 waves.)
+        ("uncapped interactive run keeps the full budget", False, 25, "0", False, 32400.0),
         ("a 3600s cap engages on an interactive run", False, 25, "3600", True, 3600.0),
-        ("scored 25-game rerun ignores the cap", True, 25, "3600", True, 32400.0),
+        ("scored 25-game rerun ignores the cap", True, 25, "3600", False, 32400.0),
         # Budget ignores the cap (32400) but per-game IS fitted to the 4-wave queue. Two
         # different mechanisms: the cap is interactive-only, the fitting applies always.
         ("scored 110-game rerun ignores the cap but fits its queue", True, 110, "3600", True, 32400.0),
@@ -411,6 +411,19 @@ def main() -> int:
         if expected.encode("utf-8") != (BUNDLE / rel).read_bytes():
             drift.append(rel)
     check("serving layer is exactly rebrand(stock) + the named patches", not drift, str(drift))
+
+    # Every ACTIVE_ARMS policy patch must actually be PRESENT in the shipped bundle. Without
+    # this the arm can be silently absent: the policy tree is copied verbatim from
+    # notebooks/corvid-source/, so if rebrand_corvid.py was edited but never re-run, both trees
+    # agree and the byte-equality check below passes on a bundle carrying none of the arm.
+    # That happened on the first build of `context-truth`.
+    missing = []
+    for _name, relpath, _anchor, replacement in POLICY_PATCHES:
+        target = BUNDLE / relpath
+        if not target.exists() or replacement not in target.read_text(encoding="utf-8"):
+            missing.append(_name)
+    check(f"all {len(POLICY_PATCHES)} ACTIVE_ARMS policy patches present in the bundle",
+          not missing, f"missing: {missing}" if missing else f"arms {sorted(ACTIVE_ARMS)}")
     check("vllm-patches byte-identical to stock (sha-pinned inside serving_setup.py)",
           all((BUNDLE / r).read_bytes() == (STOCK / r).read_bytes() for r in SERVING_VERBATIM))
 
@@ -468,9 +481,14 @@ def main() -> int:
     kv_tokens = 105_202
     ctx = module_int_constant(setup, "ANALYZER_CONTEXT")
     servable = kv_tokens / ctx if ctx else 0
-    check(f"lane count fits the KV cache ({kv_tokens:,} tok / {ctx:,} ctx = {servable:.1f} servable)",
-          0 < SERVING_CONCURRENCY <= servable,
-          f"concurrency={SERVING_CONCURRENCY}")
+    over = SERVING_CONCURRENCY > servable
+    # Over-subscription is allowed but never SILENT. v5 proved the queue is not the thing to
+    # optimise -- removing it cost 43% of the levels because it was paid for with context -- so
+    # 28 lanes on 3.2 servable is now a deliberate choice, and it has to be declared.
+    check(f"lane count vs KV cache ({kv_tokens:,} tok / {ctx:,} ctx = {servable:.1f} servable)",
+          SERVING_CONCURRENCY > 0 and (not over or LANES_OVERSUBSCRIBED),
+          f"concurrency={SERVING_CONCURRENCY}"
+          + (f", oversubscribed {SERVING_CONCURRENCY/servable:.1f}x (declared)" if over else ""))
 
     for name in ("CORVID_KAGGLE_BUNDLE_DIR", "CORVID_KAGGLE_WORKING_DIR",
                  "CORVID_KAGGLE_SETUP_ENV", "CORVID_KAGGLE_INPUT_PATHS"):

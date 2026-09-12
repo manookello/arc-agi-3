@@ -21,12 +21,12 @@
   "competition_submission_ready": true,
   "corvid": {
     "active_arms": [
+      "context-truth",
       "novelty-gate"
     ],
     "generator": "tools/build_nvfp4_bundle.py",
     "patches": [
-      "source-dataset",
-      "context-16k"
+      "source-dataset"
     ],
     "policy_source": "notebooks/corvid-source",
     "serving_stock": "notebooks/nvfp4-serving-stock"
@@ -224,7 +224,7 @@
     ],
     "tool_parser": "qwen3_coder"
   },
-  "serving_setup_sha256": "c04ec383ebc91da83417843431ce51697d52ff5413add5dac52547817dc73292",
+  "serving_setup_sha256": "7e6d668797c6770060d2036149e4a306391909bc56eeec6db910cb9ffe145224",
   "serving_teardown_sha256": "191224945ec23dd49896f420b18ef620bf95a7dcd3547f1ae7c8443ee2b0192c",
   "setup_commands_sha256": "1fc684f9d4c0967316b37664ec55997f5ec08e539a0134f15dbb28f0cce6e683",
   "teardown_commands_sha256": "c2886f0739e6685e46c65eab02882056c696a34330329cf9006eca747c39c427"

@@ -100,27 +100,13 @@ PATCHES: list[tuple[str, str, str]] = [
         'SOURCE_DATASET = "keithtyser/duck-qwen38-nvfp4-mtp-vllm-smoke-v1"',
         f'SOURCE_DATASET = "{OUR_DATASET}"',
     ),
-    (
-        # ANALYZER_CONTEXT drives BOTH `--max-model-len` (serving_setup.py:2322) and
-        # `LOCAL_ANALYZER_CONTEXT_WINDOW` (:2935), so one constant keeps the server and the
-        # analyzer in agreement -- which is the only reason this is safe to move.
-        #
-        # Why it moves. v4 measured the NVFP4 checkpoint at 81.8 GiB of weights on a 94.43 GiB
-        # card, leaving the 5 GiB KV cache the profile pins: 105,202 tokens. At 32,768 per
-        # request vLLM reported `Maximum concurrency ... 3.21x` while the harness ran 25 games,
-        # and the log read `Running: 3 reqs, Waiting: 22 reqs` for the whole run. Halving the
-        # context doubles that to 6.4 requests, which is what makes 6 lanes serviceable.
-        #
-        # The cost is real and should be stated: the analyzer budget goes 31,744 -> 15,360
-        # tokens, so history holds roughly 3 assistant turns instead of 6. That is a bet that
-        # being served at all beats remembering more, and v4 is the evidence for it -- a queued
-        # request blows the 60 s turn box before the model answers, so the deeper history was
-        # not being spent on reasoning anyway.
-        "context-16k",
-        "ANALYZER_CONTEXT = 32_768\n",
-        "ANALYZER_CONTEXT = 16_384\n",
-    ),
 ]
+# REMOVED: `context-16k` (ANALYZER_CONTEXT 32_768 -> 16_384), shipped in nvfp4_v5.
+# It did exactly what it was designed to do -- servable concurrency 3.21 -> 6.4, waiting
+# requests 21.5 -> 0.9 -- and the run was a large regression: dead-action rate 38.9% -> 60.1%,
+# levels 35 -> 20. `tools/context_budget.py` then measured the mechanism: surviving history fell
+# from 8 assistant turns to 3. Memory is worth more here than service rate, so the context goes
+# back to 32K and the queue is accepted. See data/run_archive/README.md.
 
 # `vision-8x` is three patches, and only one of them lives here. The other two -- `grid-lines`
 # (vision_context.py) and `goal-discrimination` (prompts.py) -- are in rebrand_corvid.ALL_PATCHES

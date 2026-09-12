@@ -63,21 +63,11 @@ from rebrand_corvid import ACTIVE_ARMS, rebrand_text  # noqa: E402  (needs the p
 # 0 = no cap: the run uses the deploy target's own 7920 s per game. With setup measured at
 # 611 s on v1 and 25 games in a single 28-slot wave, that is a ~2h22m interactive run.
 #
-# 0 WAS the honest setting while the queue was one wave of 28 lanes. It is not any more.
-# At SERVING_CONCURRENCY=6 the 25 games become 5 waves, so an uncapped run fits per-game to
-# (32400 - setup - 600) / 5 = 6000 s and the whole thing lands at 8h30m-8h49m against an 8h50m
-# soft end. One minute of margin is not a margin: a Save & Run killed at the wall leaves NO
-# completed version, and only a completed version is submittable.
-#
-# 14400 (4 h) fits 5 waves at (14400 - 1800 - 600) / 5 = 2400 s per game. That is still 2.5x the
-# ~950 s of *served* model time each game actually got in v4 (7920 s of wall clock at 3.21
-# served lanes out of 25), so it is a real session, not the 1500 s probe that measured nothing.
-# It also leaves the fix's two throughput changes -- prefix caching on, context halved -- clearly
-# readable against v4's 240 tok/s and 0.0% cache hit rate at the same GPU cost.
-#
-# The cap is interactive-only. A scored rerun keeps target.max_runtime_s and runs 19 waves of
-# 1579 s over the 110 games; _local_validate.py asserts the cap cannot reach it.
-INTERACTIVE_BUDGET_DEFAULT = 14400
+# Back to 0 now that lanes are 28 again: 25 games is a single wave, so an uncapped run is
+# 7920 s/game and lands at ~2h22m, the same shape as v4 and as corvid_rebrand_control. The 4 h
+# cap only existed because 6 lanes made 5 waves, which would have run 8h49m against an 8h50m
+# soft end. Comparability to v4 matters more than anything the cap was buying.
+INTERACTIVE_BUDGET_DEFAULT = 0
 
 # Below setup + margin the run caps before a single action and the probe is worthless.
 _MIN_USEFUL_INTERACTIVE_BUDGET_S = 2700
@@ -99,11 +89,18 @@ _MIN_USEFUL_INTERACTIVE_BUDGET_S = 2700
 # so the agent yields having made one call instead of running its tool loop. v4's symptoms
 # follow directly: actions per game spanned 35..428 and tokens per action spanned 174..2248.
 #
-# With ANALYZER_CONTEXT halved to 16 K (see the context-16k patch in tools/build_nvfp4_bundle.py)
-# the same 105,202-token cache holds 6.4 requests, so 6 lanes is the largest value that does not
-# re-queue. The wall-clock guard below divides the budget by the wave count, so this
-# automatically refits per-game time: 25 games / 6 = 5 waves.
-SERVING_CONCURRENCY = 6
+# v5 clamped this to 6 to stop the queueing, and it worked -- and cost 43% of the levels,
+# because at 16 K context the agent kept only 3 assistant turns of history instead of 8.
+# Memory beats service rate on this workload, so the lanes go back to upstream's 28 and the
+# queue is accepted DELIBERATELY. That is not a silent mismatch: LANES_OVERSUBSCRIBED below
+# makes it an explicit, asserted choice, and v4 -- 28 lanes, 32 K, fully queued -- is the
+# configuration whose lineage drew our best leaderboard score (2.70).
+SERVING_CONCURRENCY = 28
+
+# Set when SERVING_CONCURRENCY deliberately exceeds what the KV cache can serve concurrently.
+# _local_validate.py refuses an over-subscribed lane count unless this is True, so the
+# 8x mismatch that produced `Running: 3 / Waiting: 22` can never happen by accident again.
+LANES_OVERSUBSCRIBED = True
 
 SOURCE_NB = HERE / "_upstream" / "duck-qwen3-8-flash-next-nvfp4-mtp.ipynb"
 # Pinned so an accidental re-pull of a newer kernel version cannot silently change the baseline.

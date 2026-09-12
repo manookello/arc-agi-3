@@ -278,7 +278,7 @@ VISION = "src/ARC3-Inference/inference/agent/vision_context.py"
 #
 # OFF. The tree is back to the noveltygate_v1 baseline, which is the only arm that ever passed
 # the gate, so the next draw is attributable against it.
-ACTIVE_ARMS: set = {"novelty-gate"}
+ACTIVE_ARMS: set = {"novelty-gate", "context-truth"}
 
 ALL_PATCHES: list[tuple[str, str, str, str, str]] = [
     # -- history-compaction ------------------------------------------------------
@@ -1744,6 +1744,96 @@ _COMPACTION_KEEP_PREFIXES = (
         "    # vLLM that expects the newer pair. Both shipped versions are >= what it installs.\\n"
         "    print('corvid: serving overlay skipped; wheelhouse ships transformers 5.15.0', flush=True)\\n"
         "    return\\n",
+    ),
+    # ------------------------------------------------------------------------------------
+    # `context-truth` -- stop evicting history the window has already paid for.
+    #
+    # Measured 2026-09-12 (tools/context_budget.py + each run's vllm-metrics-final.prom):
+    #
+    #     run   analyzer budget   true avg prompt   utilisation   estimate/actual
+    #     v4         31,744           20,051           63.2%          1.58x
+    #     v5         15,360            9,409           61.3%          1.63x
+    #
+    # Two different context sizes landing on the same ~62% is a multiplicative bias, not noise.
+    # The cause is `_estimate_tokens`: `len(json.dumps(payload)) // 3` over the WHOLE request,
+    # so every base64 image data URL is charged at ~1 token per 3 characters. A 4x-upscaled
+    # 64x64 board is 256x256 px = 256 patches, ~64 tokens after 2x2 merging; its data URL is
+    # kilobytes. There is one on every user turn, so the error compounds with history depth --
+    # the harness trims hardest exactly when memory is worth most.
+    #
+    # Why this matters: it is the only variable we have a controlled measurement on. v4 -> v5
+    # took surviving history from 8 assistant turns to 3 and dead-action rate went 38.9% ->
+    # 60.1% with levels 35 -> 20.
+    #
+    # TWO patches, and they are one intervention rather than two hypotheses. Correcting the
+    # estimate alone is unsafe: `_reply_reserve_tokens` defaults to 512 while the archive
+    # measures a MEDIAN 3,092 generated tokens per turn, so an accurate estimator would fill
+    # the prompt to 31,744 of a 32,768 `max_model_len` and leave 1,024 for generation. The
+    # 1.58x overcount is currently the only thing holding the reply reserve up. Raising the
+    # reserve on its own would only shrink the budget; it is the safety that makes the estimator
+    # fix legal, not an independent lever.
+    #
+    # Net at reply_reserve=4096: prompt budget 28,160 true tokens against 20,051 today, +40%
+    # history, with 4,608 tokens of generation headroom over a 3,092 median.
+    (
+        "context-truth",
+        "context-truth-image-cost",
+        TOOL_AGENT,
+        "        payload: dict[str, Any] = {\"messages\": messages}\n"
+        "        if tools:\n"
+        "            payload[\"tools\"] = tools\n"
+        "            payload[\"tool_choice\"] = _request_tool_choice(tools)\n"
+        "        return _estimate_tokens(payload)\n",
+        "        payload: dict[str, Any] = {\"messages\": messages}\n"
+        "        if tools:\n"
+        "            payload[\"tools\"] = tools\n"
+        "            payload[\"tool_choice\"] = _request_tool_choice(tools)\n"
+        "        return _estimate_tokens(_cost_images_realistically(payload))\n",
+    ),
+    (
+        "context-truth",
+        "context-truth-image-helper",
+        TOOL_AGENT,
+        "def _estimate_tokens(value: Any) -> int:\n",
+        "_IMAGE_TOKEN_COST = 320\n"
+        "\n"
+        "\n"
+        "def _cost_images_realistically(value: Any) -> Any:\n"
+        "    \"\"\"Replace every image data URL with a stand-in of its true token cost.\n"
+        "\n"
+        "    `_estimate_tokens` is chars/3 over the serialised request, so a base64 image is\n"
+        "    charged kilobytes-worth of tokens for a picture the encoder turns into ~64. That\n"
+        "    single error makes the whole estimate 1.58-1.63x too high (measured on nvfp4_v4 and\n"
+        "    _v5), which is why the harness delivers ~62% of the context window it thinks it is\n"
+        "    filling. 320 is deliberately ~5x the nominal 4x-upscale cost, so this stays an\n"
+        "    over-estimate at 8x upscale too -- the failure we cannot afford is UNDER-counting.\n"
+        "    \"\"\"\n"
+        "    if isinstance(value, dict):\n"
+        "        out: dict[str, Any] = {}\n"
+        "        for key, item in value.items():\n"
+        "            if key == \"url\" and isinstance(item, str) and item.startswith(\"data:image\"):\n"
+        "                out[key] = \"i\" * (_IMAGE_TOKEN_COST * 3)\n"
+        "            else:\n"
+        "                out[key] = _cost_images_realistically(item)\n"
+        "        return out\n"
+        "    if isinstance(value, list):\n"
+        "        return [_cost_images_realistically(item) for item in value]\n"
+        "    return value\n"
+        "\n"
+        "\n"
+        "def _estimate_tokens(value: Any) -> int:\n",
+    ),
+    (
+        "context-truth",
+        "context-truth-reply-reserve",
+        TOOL_AGENT,
+        "        self._reply_reserve_tokens = self._max_output_tokens or 512\n",
+        "        # Arm `context-truth`: 512 was only survivable because the token estimate ran\n"
+        "        # 1.58x high and kept the real prompt near 63% of the window. With the estimate\n"
+        "        # corrected, a 512 reserve would fill the prompt to 31,744 of a 32,768\n"
+        "        # max_model_len and leave 1,024 tokens for a reply whose measured MEDIAN is\n"
+        "        # 3,092. 4096 leaves 4,608 tokens of generation headroom at 32K.\n"
+        "        self._reply_reserve_tokens = max(self._max_output_tokens or 512, 4096)\n",
     ),
 ]
 
