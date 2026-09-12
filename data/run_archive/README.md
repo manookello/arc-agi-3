@@ -119,6 +119,60 @@ hypothesis about **memory**, not throughput, and it is the one the next arm shou
 can have 32 K context *or* serviceable concurrency, never both. FP8 27B beats it on every serving
 axis measured above while keeping 32 K.
 
+## Competitive survey, 2026-09-12 — and the offline-mean doctrine is wrong
+
+**Every public notebook in the 1.2-2.7 band is the same harness.** Sources pulled via the
+unauthenticated `kernels/pull` API (free, no credentials):
+
+| notebook | harness | base model | serving | policy edits | LB (our draw) |
+|---|---|---|---|---|---|
+| `jeroencottaar/tufa-labs-duck-harness-...` | Duck/TAAF | Qwen3.6-27B-FP8 | stock | — | 1.21 |
+| `foysalemonshanto/lb-9-arc3-duck-v12...` | Duck/TAAF | Qwen3.8-27B-FP8 repack | stock | **none** | 1.94 |
+| `romantamrazov/arc-real-agi-solution` | Duck/TAAF | Qwen3.8-27B-FP8 repack | V31 + watchdog | **none** | 1.60 |
+| `keithtyser/duck-qwen3-8-27b-fp8` | Duck/TAAF | Qwen3.8-27B-FP8 | prefix cache on | **none** | 2.18 |
+| `keithtyser/...-flash-next-nvfp4-mtp` + all `anim-base` forks | Duck/TAAF | Qwen3.8-Flash-Next-NVFP4 | MTP3, no prefix cache | **none** | 2.18 / **2.70** |
+
+The forks' own description is explicit: *"The Duck prompts, tool-use loop, game policy, and
+scorer remain unchanged. My changes are limited to model serving, performance, and (new,
+optional) prompt optimization."* So the public spread from 1.21 to 2.70 is **base model and
+serving**, not harness — which is exactly what Tufa say drove their own development
+(discussion 717133: *"The main driver of improvement came from better base models and
+introducing multi-modality"*). Note the "anim-base" forks are NOT jakobbrggen's animation arm;
+they attach keithtyser's NVFP4 datasets and the name is vestigial.
+
+Non-LLM frameworks are far below this band: `nihilisticneuralnet`'s BFS solver announces
+**0.46** in its own title, consistent with our own explorer measuring 0.151.
+
+**The offline-mean doctrine at the top of this file is wrong, and this is how.** It cites
+discussion 732854 for "r = -0.445 across six other teams". That thread has since filled in.
+The current nine self-reported (public-25 mean -> LB) pairs:
+
+    Fususu 17.34->5.19 | s3werst 11.95->3.99 | Scott Le Grand 11.04->2.71 | daoviet 6.8->1.19
+    Nick Pellegrin 5.2->1.6 | OverfitOracle 5.0->1.6 | mikelou1 2.8->2.4
+    Fususu(Aug) 3.8->~1.35 | Scott(Aug) 3.8->0.9
+
+**r = +0.89**, ratio LB ~ offline x 0.30. The original anti-correlation was computed across
+OUR OWN arms, every one of which sat between offline 0.96-3.05 and LB 0.83-1.15 — inside the
+noise band on both axes. Correlating noise against noise returns an arbitrary sign. Across a
+6x spread of real capability the relationship is strong and positive. **Offline mean is not
+anti-correlated; it is uninformative within noise and informative across large differences.**
+
+Two immediate consequences. It independently confirms `nvfp4_v5` as a real regression
+(1.91 offline -> ~0.6 predicted LB) and places `nvfp4_v4` (6.73 -> ~2.0) where our anim-base
+draws actually landed. And it sets the target arithmetically: **LB 8 needs offline ~25-30.**
+Van-Phuc Huynh reports 24.x, Fususu 17.34, CreateAMind 12.4. We are at 6.73.
+
+**Where the top of the board actually is.** Nobody above ~3 is running a stock Duck fork.
+OverfitOracle, at 5.0+ offline / 1.6 LB: *"a very different approach in the harness + model...
+We completely redesigned it."* Scott Le Grand reports 11.04 offline -> 2.71 LB from a
+*game-independent* harness, and separately that game-specific solvers hit ~38% RHAE / 116 of
+183 levels — which does not generalise and is not submittable as a general agent.
+
+ARC Prize's own docs name the distinction we keep circling: a **Standard harness** "carries
+forward model-selected notes", a **Provider Adapter harness** "preserves reasoning state and
+compacts longer conversations so the model can reuse prior work". Duck is the former. That is
+the same axis as OpenAI's 13.3%->38.3% result and as the context finding below.
+
 ## The harness evicts history it has already paid for — measured, 2026-09-12
 
 Free, from artifacts we already own (`tools/context_budget.py` + the runs' own
