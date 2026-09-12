@@ -79,12 +79,53 @@ would destroy the baseline for the one instrument we trust. Archived here 2026-0
 | `mtpspec_v1` | — | 5.14 | 26 | 2191 | 35.2% | **REGRESSION — do not ship.** `mtp-spec` on the novelty-gate baseline. MTP worked exactly as advertised (acceptance 3.0-3.4, decode 434.7 -> 550.1 tok/s) and bought **zero actions**: tokens/action rose 1314 -> 1674, the same +27%. Mean score is the only thing that improved; median, games>0, levels and the gate metric all fell. See "Throughput was never the constraint" below |
 | `noveltygate_v1` | — | 4.34 | 27 | 2216 | **33.7%** | **First arm to pass the gate.** `novelty-gate` alone (thinking back to stock `true`, context window and max_output at control values), full 7920 s/game, 2 h 12 m. Dead-action rate **40.7% → 33.7%**, `dead_action_rate.py` PASS. Gate firing confirmed directly: every non-terminal batch truncation in ar25 landed at a dead-streak of exactly 9 = patience + 1. Score +0.31 is inside the null CI and is **not** evidence |
 | `noveltygate_probe_v11` | — | 0.37 | 3 | 194 | 27.3% | **NOT AN ARM DRAW — quota-capped validation only.** Kernel v11, `novelty-gate` active, run capped to 1500 s so a Save & Run could finish inside the 1 h weekly quota. Per-game budget 7920 s → 529 s, so games got 7.8 actions each. The gate **fired 0 times and could not have**; see "A capped run cannot test an arm" below. Its one real measurement is prefix cache at 65–75% |
+| `nvfp4_v4` | — | 6.73 | 35 | 3723 | 38.9% | **First NVFP4 draw of our own, and it is 87% queue.** `vision-8x` fully off (see below), 25 games, 2 h 12 m, 1.90 M tokens. `vllm_throughput.py`: running 3.1 / **waiting 21.5**, prefix cache **0.0%**, prefill:decode **14.3**. The cause is in the server log: 81.8 GiB of weights on a 94.43 GiB card leave the profile's 5 GiB KV cache = `GPU KV cache size: 105,202 tokens, Maximum concurrency for 32,768 tokens per request: 3.21x`, against `concurrency=28`. `max_num_seqs: 8` never bound anything. Starved, it still cleared 35 levels on 1.90 M tokens — **54 k tokens/level against FP8's 107 k** |
+| `nvfp4_v5` | — | 1.91 | 20 | 4568 | **60.1%** | **REGRESSION — do not ship. The mechanism was delivered and the hypothesis failed.** Serving fixed exactly as designed: waiting 21.5 → **0.9**, prefill:decode 14.3 → **7.0**, prefix cache 0.0% → **18.8%**, tokens 1.90 M → 3.10 M, actions 3723 → 4568. Every outcome went the other way: dead **38.9% → 60.1% (+21.1 pp, twice the 10.6 pp within-config sd)**, novel states/100 61.1 → 39.9, level-ups/100 0.94 → 0.44, levels 35 → 20, non-zero 20/25 → 16/25. **CONFOUNDED — four variables moved at once** (context 32 K→16 K, lanes 28→6, prefix caching on, per-game 7920 s→2400 s), so attribution is inference, not measurement. The dead-up/novel-down signature is a memory failure, not a service failure, which points at the analyzer budget falling 31,744 → 15,360 (~3 assistant turns of history instead of ~6) |
 
 **No artifacts exist for the 1.28 or 1.48 submissions.** The 1.48 came from the fork kernel, whose
 last session was the scored rerun itself — `kaggle kernels output` returns 404 for it. Old kernel
 versions are unrecoverable via the API (`kernels pull <k>/<version>` 403s even on public kernels;
 `kernels output` silently ignores the version and returns the latest run). Its only offline
 validation was a 6-game probe that scored 0.00 on every game.
+
+## Serving was never the constraint — the NVFP4 pair closes it directly
+
+`nvfp4_v4` and `nvfp4_v5` are the cleanest test this project has run of "the GPU is holding the
+score down", because v4 was starved to an extreme nobody designed and v5 removed the starvation
+completely.
+
+| | FP8 `baseline3x_v23` | `nvfp4_v4` | `nvfp4_v5` |
+|---|---|---|---|
+| running / waiting reqs | 24.7 / 0.0 | 3.1 / **21.5** | 3.8 / **0.9** |
+| prefix cache hit | 38.9% | 0.0% | 18.8% |
+| prefill:decode | 5.8 | 14.3 | 7.0 |
+| generation tok/s | 419.5 | 246.6 | 260.1 |
+| analyzer context | 32 K | 32 K | 16 K |
+| levels | 30 (pass mean) | 35 | 20 |
+
+v5 gave the model **63% more tokens and 23% more actions** than v4 and cleared **43% fewer
+levels**. That is the same shape as `reasoning_low_v1` (+88% actions, level-ups/100 1.22 → 0.53)
+and `mtpspec_v1` (+27% decode, zero actions), and it is now the third independent confirmation
+that **action quantity is not the binding resource**. Treat "buy more actions / serve them
+faster" as closed. It has cost this project seven arms.
+
+What the pair *also* says, and this is the part worth carrying: v4 held 32 K of context and was
+served 12% of the time and beat v5, which was served ~100% of the time on 16 K. Whatever the
+agent does with a long context is worth more than four times the service rate. That is a
+hypothesis about **memory**, not throughput, and it is the one the next arm should test.
+
+**NVFP4 is closed as a serving stack for this harness**, on arithmetic rather than on a draw:
+81.8 GiB of resident weights on a 94.43 GiB card leave 105,202 tokens of KV cache, so the model
+can have 32 K context *or* serviceable concurrency, never both. FP8 27B beats it on every serving
+axis measured above while keeping 32 K.
+
+## A note on how these two runs were spent
+
+v5 moved four variables in one 3.82 GPU-hour run. The result is interpretable only because the
+mechanical instrumentation (`vllm_throughput.py`) separated "did the change happen" from "did the
+score move" — without that it would have been three hours for nothing. Every future arm gets one
+variable, a predicted direction, and a kill criterion written down before the push; see
+`PLAN.md`. The standing cost of ignoring this is documented at `l5l6_run` above.
 
 ## The gate cannot resolve our arms — `baseline3x_v23`, the first 3-pass run
 
