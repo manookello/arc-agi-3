@@ -119,6 +119,67 @@ hypothesis about **memory**, not throughput, and it is the one the next arm shou
 can have 32 K context *or* serviceable concurrency, never both. FP8 27B beats it on every serving
 axis measured above while keeping 32 K.
 
+## The harness evicts history it has already paid for — measured, 2026-09-12
+
+Free, from artifacts we already own (`tools/context_budget.py` + the runs' own
+`vllm-metrics-final.prom`). This is the first measurement of what the harness *gives* the model
+rather than what the model did with it.
+
+**1. History depth drives outcomes, and v4/v5 is the natural experiment.** Same policy tree,
+context 32 K vs 16 K:
+
+| | v4 | v5 |
+|---|---|---|
+| assistant turns surviving in the final request | **8** | **3** |
+| history tokens (median) | 14,404 | 4,660 |
+| history share of request | 82.0% | 59.5% |
+| reasoning blocks retained | 100% | 100% |
+| dead-action rate | 38.9% | 60.1% |
+| levels | 35 | 20 |
+
+Cutting memory from 8 turns to 3 doubled the dead-action rate. Note also that **retained
+reasoning is confirmed ON empirically** — every surviving `[ASSISTANT]` block in `prompts/*.log`
+carries its `[REASONING]`, which settles that question without reading vLLM's source.
+
+**2. Idle turns and dead actions are different wastes and can move in opposite directions.**
+v5 *improved* idle-turn rate 45.5% → 29.8% (the serving fix worked) while dead actions doubled.
+Chaining them gives the real currency:
+
+| | turns | actions | novel actions | levels | novel/level |
+|---|---|---|---|---|---|
+| v4 | 1,363 | 3,723 | **2,273** | 35 | 65 |
+| v5 | 1,512 | 4,568 | **1,823** | 20 | 91 |
+
+v5 ran more turns, wasted fewer of them entirely, got more actions out of each — and produced
+20% fewer novel actions. Gate on novel actions, not actions.
+
+**3. The context budget is computed with a heuristic that overcounts ~1.6x.**
+`_estimate_tokens` (`tool_agent.py:462-467`) is `(len(json.dumps(payload)) + 2) // 3` — chars ÷ 3
+of the JSON-serialised request, so it pays JSON escaping (every `\n` in the ASCII board costs
+two chars), `ensure_ascii` expansion, and **the base64 image data URI on every user turn**, for
+an image whose true cost is ~84 vision patches. The harness trims until that estimate reaches
+`_context_budget_tokens`, so it stops well short of the real window:
+
+| | analyzer budget | true avg prompt (server) | utilisation | estimate/actual |
+|---|---|---|---|---|
+| v4 | 31,744 | 20,051 | 63.2% | **1.58x** |
+| v5 | 15,360 | 9,409 | 61.3% | **1.63x** |
+
+Two different context sizes landing on the same ~62% is what makes this a multiplicative bias
+rather than noise. **The harness is discarding roughly 60% more history than it needs to, in a
+window it has already paid for.**
+
+And it does not need a better heuristic: the server returns exact `prompt_tokens` in `usage` on
+every response, `_chat_completion` already captures it (`:1333`), and `_accumulate_usage_tokens`
+(`:994-1020`) already parses it — for metering only. Nothing feeds it back into the trim loop.
+
+**The arm this implies** (pre-registered here before it is built): calibrate
+`_estimate_request_input_tokens` against observed `usage.prompt_tokens` with a running ratio.
+Predicted: surviving history 8 → ~13 assistant turns at identical token cost, no extra GPU.
+Gate: **novel actions** and level-ups/100, not dead-rate alone. Kill criterion: if
+`context_budget.py` does not show surviving turns rising, the mechanism did not fire and the
+score is not evidence.
+
 ## A note on how these two runs were spent
 
 v5 moved four variables in one 3.82 GPU-hour run. The result is interpretable only because the
