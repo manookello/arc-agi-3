@@ -119,6 +119,52 @@ hypothesis about **memory**, not throughput, and it is the one the next arm shou
 can have 32 K context *or* serviceable concurrency, never both. FP8 27B beats it on every serving
 axis measured above while keeping 32 K.
 
+## `nvfp4_v6` — `context-truth` + prefix caching. Mechanism failed; hypothesis falsified.
+
+2026-09-13, 2.34 GPU-h. Pre-registered in this file before the push, with the kill criterion
+"if `context_budget.py` does not show surviving turns rising, the mechanism did not fire and the
+score is not evidence". **It did not fire.**
+
+| | v4 | v6 | predicted |
+|---|---|---|---|
+| surviving assistant turns | 8 | **7** | ~11 |
+| true avg prompt (server) | 20,051 | **18,914** | 28,160 |
+| estimate/actual bias | 1.583 | **1.489** | ~1.0 |
+| prefix cache hit | 0.0% | **10.3%** | ~37% |
+| prefill:decode | 14.3 | 12.8 | — |
+| running / waiting reqs | 3.1 / 21.5 | 3.1 / 21.5 | — |
+| levels | 35 | 30 | ~45 |
+| dead-action rate | 38.9% | 45.4% | — |
+| idle-turn rate | 45.5% | 48.1% | — |
+
+**Why E1 failed, and it is a falsified causal claim rather than a bug.** The patch assumed the
+1.58x estimator bias was dominated by base64 image data URLs charged at chars/3. Correcting them
+moved the bias only **1.583 -> 1.489, about 6% of the overcount**. The bias is therefore
+dominated by the chars/3 rate applied to *text* plus JSON escaping of the ASCII board, not by
+images. Meanwhile the paired reply-reserve change (512 -> 4096) cut the budget 31,744 -> 28,160,
+an 11% loss that the 6% image saving could not cover — so net context went DOWN and history fell
+8 turns -> 7. The unit test was real (46% reduction on a *one-image* payload) but measured the
+patch, not the population: it says nothing about how much of a real request is image.
+
+**E2 fired and bought almost nothing.** Prefix caching engaged (0.0% -> 10.3%) but lands far
+below FP8's 38.9%, because the cache competes for the same 105,202-token KV budget that already
+leaves 22 requests queued. Generation throughput was flat (246.6 -> 248.2 tok/s) and running /
+waiting did not move at all. On this stack prefix caching is not a lever; there is no room to
+cache into.
+
+**On the outcome numbers: do not over-read them.** 35 -> 30 levels is ~1.7 sd on the difference
+given the 2.08-level within-config sd from `baseline3x_v23`. v6 is *not better*; claiming it is
+*worse* is not supported at n=1 per cell.
+
+**What survives.** The direction of the context finding is untouched — v4 (8 turns) still beats
+both v5 (3 turns, 20 levels) and v6 (7 turns, 30 levels), and **no run has ever tested more than
+8 turns.** The correct implementation is the one the first draft skipped for being fiddly:
+calibrate the estimator against the server's `usage.prompt_tokens`, which `_chat_completion`
+already captures (`tool_agent.py:1333`) and `_accumulate_usage_tokens` already parses
+(`:994-1020`) for metering only. A running ratio adapts to whatever the true rate is instead of
+assuming a cause. At the measured 1.489 that converts the 28,160 budget into ~28,160 real
+tokens against today's 18,914 — **+49% history**, with 4,608 tokens of generation headroom.
+
 ## Competitive survey, 2026-09-12 — and the offline-mean doctrine is wrong
 
 **Every public notebook in the 1.2-2.7 band is the same harness.** Sources pulled via the
