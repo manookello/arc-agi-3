@@ -332,11 +332,21 @@ def main() -> int:
     # This used to assert "pure stock" by testing a single line of tool_agent.py, which said
     # nothing about the other four policy files: three solver.py patches passed it untouched.
     # Drive it off the patch table instead, so a new arm cannot be invisible to the validator.
+    # Two arms that rewrite the same stock span are mutually exclusive (rebrand_corvid.py refuses to
+    # apply both: the second anchor no longer matches). When the active one owns the span, "stock at
+    # this anchor" cannot hold for the inactive one -- `level-memory` and `memory-supervisor` both
+    # replace _update_summarized_knowledge_from_step_summary. Not leaking in still must hold.
+    active_anchors = {(relpath, anchor): arm
+                      for arm, _, relpath, anchor, _ in ALL_PATCHES if arm in ACTIVE_ARMS}
     for arm, name, relpath, anchor, replacement in ALL_PATCHES:
         src = (BUNDLE / relpath).read_text(encoding="utf-8")
         if arm in ACTIVE_ARMS:
             check(f"arm `{arm}` patch `{name}` is in the bundle",
                   replacement in src, f"{relpath} does not carry it")
+        elif (relpath, anchor) in active_anchors:
+            check(f"inactive arm `{arm}` patch `{name}` stayed out "
+                  f"(span owned by active `{active_anchors[(relpath, anchor)]}`)",
+                  replacement not in src, f"{relpath} carries the inactive replacement")
         else:
             check(f"inactive arm `{arm}` patch `{name}` stayed out",
                   replacement not in src and anchor in src,

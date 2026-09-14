@@ -278,7 +278,27 @@ VISION = "src/ARC3-Inference/inference/agent/vision_context.py"
 #
 # OFF. The tree is back to the noveltygate_v1 baseline, which is the only arm that ever passed
 # the gate, so the next draw is attributable against it.
-ACTIVE_ARMS: set = {"novelty-gate", "context-truth"}
+#
+# 2026-09-14: `level-memory` ON, `context-truth` OFF. The first arm to target what the harness
+# THROWS AWAY at a level boundary rather than how much it keeps in the window.
+#
+# `_update_summarized_knowledge_from_step_summary` clears world/goal/action model, findings,
+# questions and plan on every level-up AND every GAME_OVER. The one key it spares,
+# `cross_level_notes`, is filled in 7 of the 214 carried-knowledge blocks in baseline3x_v23's
+# prompt snapshots, against 146 for `World model`. So on each of that run's 136 terminal
+# events (92 level-ups, 44 GAME_OVERs) the model restarted from nothing, and 54% of its actions
+# (4,124 of 7,666) were played after a level-up. GAME_OVER is the starker case: it replays the
+# SAME level, and stock erases what was learned about it at the moment it matters most.
+#
+# `context-truth` goes OFF, on evidence rather than preference: its causal claim was falsified
+# on nvfp4_v6 (net true context went DOWN, 8 -> 7 turns) and it has never run on FP8. With it
+# out the tree is exactly baseline3x_v23's novelty-gate-only config, so this draw is
+# attributable against three measured passes of 33 / 30 / 29 levels.
+#
+# Gate: levels, n=3 passes. Mechanism check FIRST: tools/knowledge_carry.py must show the share
+# of post-terminal prompts carrying a world model rising from the control's value. If it does
+# not, the arm did not fire and the score is not evidence.
+ACTIVE_ARMS: set = {"novelty-gate", "level-memory"}
 
 ALL_PATCHES: list[tuple[str, str, str, str, str]] = [
     # -- history-compaction ------------------------------------------------------
@@ -1834,6 +1854,124 @@ _COMPACTION_KEEP_PREFIXES = (
         "        # max_model_len and leave 1,024 tokens for a reply whose measured MEDIAN is\n"
         "        # 3,092. 4096 leaves 4,608 tokens of generation headroom at 32K.\n"
         "        self._reply_reserve_tokens = max(self._max_output_tokens or 512, 4096)\n",
+    ),
+    # ------------------------------------------------------------------------------------
+    # `level-memory` -- stop erasing what the model learned at every level boundary.
+    #
+    # Measured on baseline3x_v23 (75 game-runs, novelty-gate only, FP8):
+    #
+    #     terminal events            92 level-ups + 44 GAME_OVERs = 136
+    #     actions after a level-up   4,124 of 7,666 (54%)
+    #     carried blocks with...     World model 146 / 214,  Cross-level notes 7 / 214
+    #
+    # Stock clears six of seven keys on every one of those events. The survivor is the one the
+    # model almost never writes, so post-event play starts from an empty world model. GAME_OVER
+    # is worse than a level-up: the runner auto-resets to the SAME level, and stock erases the
+    # knowledge of that level at the moment the agent is about to replay it.
+    #
+    # TWO patches, one intervention. The first decides what survives; the second tags each
+    # survivor in the prompt until the model rewrites it, so a layout change on the new level
+    # reads as "re-verify" rather than as settled fact. Nothing is added to the window beyond
+    # the block the model already wrote, so this does not buy context with prefill -- the trap
+    # `context-window` fell into.
+    #
+    # Mechanism check: `tools/knowledge_carry.py` on the run's transcripts. `[carried across` is
+    # the literal it counts.
+    (
+        "level-memory",
+        "level-memory-keep",
+        TOOL_AGENT,
+        """    def _update_summarized_knowledge_from_step_summary(self) -> None:
+        summary = self._last_step_summary
+        if not summary:
+            return
+        if summary.get("level_transition") or summary.get("run_complete") or summary.get("game_over"):
+            for key in (
+                "world_model",
+                "goal_model",
+                "action_model",
+                "recent_findings",
+                "open_questions",
+                "current_plan",
+            ):
+                self._summarized_knowledge[key] = ""
+""",
+        """    def _update_summarized_knowledge_from_step_summary(self) -> None:
+        summary = self._last_step_summary
+        if not summary:
+            return
+        # Arm `level-memory`. Stock cleared all six keys below on every level-up AND every
+        # GAME_OVER; the one it spared, `cross_level_notes`, was written in 7 of 214 carried
+        # blocks in baseline3x_v23. A level-up keeps the mechanics and drops what belonged to the
+        # old layout. GAME_OVER replays the SAME level, so only the plan that just failed goes.
+        if summary.get("run_complete"):
+            event = ""
+            cleared = ("world_model", "goal_model", "action_model",
+                       "recent_findings", "open_questions", "current_plan")
+        elif summary.get("level_transition"):
+            event = "level-up"
+            cleared = ("recent_findings", "open_questions", "current_plan")
+        elif summary.get("game_over"):
+            event = "GAME_OVER"
+            cleared = ("current_plan",)
+        else:
+            return
+        for key in cleared:
+            self._summarized_knowledge[key] = ""
+        kept = {
+            key: self._summarized_knowledge.get(key, "")
+            for key in ("world_model", "goal_model", "action_model", "recent_findings", "open_questions")
+            if self._summarized_knowledge.get(key, "")
+        }
+        # Lives inside the knowledge dict so `_empty_world_model()` on a new session drops it.
+        self._summarized_knowledge["_level_memory_carried"] = (
+            {"event": event, "values": kept} if event and kept else {}
+        )
+""",
+    ),
+    (
+        "level-memory",
+        "level-memory-tag",
+        TOOL_AGENT,
+        """    def _summarized_knowledge_lines(self) -> list[str]:
+        entries = [
+            ("World model", self._summarized_knowledge.get("world_model", "")),
+            ("Goal model", self._summarized_knowledge.get("goal_model", "")),
+            ("Action model", self._summarized_knowledge.get("action_model", "")),
+            ("Recent findings", self._summarized_knowledge.get("recent_findings", "")),
+            ("Open questions", self._summarized_knowledge.get("open_questions", "")),
+            ("Plan", self._summarized_knowledge.get("current_plan", "")),
+            ("Cross-level notes", self._summarized_knowledge.get("cross_level_notes", "")),
+        ]
+        lines = [f"- {label}: {value}" for label, value in entries if value]
+""",
+        """    def _summarized_knowledge_lines(self) -> list[str]:
+        entries = [
+            ("World model", "world_model"),
+            ("Goal model", "goal_model"),
+            ("Action model", "action_model"),
+            ("Recent findings", "recent_findings"),
+            ("Open questions", "open_questions"),
+            ("Plan", "current_plan"),
+            ("Cross-level notes", "cross_level_notes"),
+        ]
+        # Arm `level-memory`: an item still identical to what survived the last level-up or
+        # GAME_OVER is tagged, so the model knows it predates the current board; the tag drops as
+        # soon as the model rewrites it. `[carried across` is what tools/knowledge_carry.py counts.
+        carried = self._summarized_knowledge.get("_level_memory_carried") or {}
+        carried_values = carried.get("values") or {}
+        lines = []
+        for label, key in entries:
+            value = self._summarized_knowledge.get(key, "")
+            if not value:
+                continue
+            if carried_values.get(key) == value:
+                lines.append(
+                    f"- {label} [carried across {carried.get('event')}; re-verify on the current board]: {value}"
+                )
+            else:
+                lines.append(f"- {label}: {value}")
+""",
     ),
 ]
 

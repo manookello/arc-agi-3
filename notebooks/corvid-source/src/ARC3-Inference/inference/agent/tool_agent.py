@@ -459,32 +459,6 @@ def _format_action_span(start_action_num: int | None, end_action_num: int | None
     return f"{start_action_num}-{end_action_num}"
 
 
-_IMAGE_TOKEN_COST = 320
-
-
-def _cost_images_realistically(value: Any) -> Any:
-    """Replace every image data URL with a stand-in of its true token cost.
-
-    `_estimate_tokens` is chars/3 over the serialised request, so a base64 image is
-    charged kilobytes-worth of tokens for a picture the encoder turns into ~64. That
-    single error makes the whole estimate 1.58-1.63x too high (measured on nvfp4_v4 and
-    _v5), which is why the harness delivers ~62% of the context window it thinks it is
-    filling. 320 is deliberately ~5x the nominal 4x-upscale cost, so this stays an
-    over-estimate at 8x upscale too -- the failure we cannot afford is UNDER-counting.
-    """
-    if isinstance(value, dict):
-        out: dict[str, Any] = {}
-        for key, item in value.items():
-            if key == "url" and isinstance(item, str) and item.startswith("data:image"):
-                out[key] = "i" * (_IMAGE_TOKEN_COST * 3)
-            else:
-                out[key] = _cost_images_realistically(item)
-        return out
-    if isinstance(value, list):
-        return [_cost_images_realistically(item) for item in value]
-    return value
-
-
 def _estimate_tokens(value: Any) -> int:
     try:
         rendered = json.dumps(value, ensure_ascii=True, sort_keys=True, default=str)
@@ -960,12 +934,7 @@ class ToolAgent:
         self._yield_seconds = None if _LOCAL_ANALYZER_YIELD_SECONDS <= 0 else float(_LOCAL_ANALYZER_YIELD_SECONDS)
         configured_max_output = _LOCAL_ANALYZER_MAX_OUTPUT
         self._max_output_tokens = None if configured_max_output <= 0 else max(1, configured_max_output)
-        # Arm `context-truth`: 512 was only survivable because the token estimate ran
-        # 1.58x high and kept the real prompt near 63% of the window. With the estimate
-        # corrected, a 512 reserve would fill the prompt to 31,744 of a 32,768
-        # max_model_len and leave 1,024 tokens for a reply whose measured MEDIAN is
-        # 3,092. 4096 leaves 4,608 tokens of generation headroom at 32K.
-        self._reply_reserve_tokens = max(self._max_output_tokens or 512, 4096)
+        self._reply_reserve_tokens = self._max_output_tokens or 512
         self._tool_output_tokens = max(64, _LOCAL_ANALYZER_TOOL_OUTPUT_TOKENS)
         self._tool_output_chars = max(256, self._tool_output_tokens * 4)
         self._save_request_logs = bool(save_request_logs)
@@ -1145,28 +1114,60 @@ class ToolAgent:
         summary = self._last_step_summary
         if not summary:
             return
-        if summary.get("level_transition") or summary.get("run_complete") or summary.get("game_over"):
-            for key in (
-                "world_model",
-                "goal_model",
-                "action_model",
-                "recent_findings",
-                "open_questions",
-                "current_plan",
-            ):
-                self._summarized_knowledge[key] = ""
+        # Arm `level-memory`. Stock cleared all six keys below on every level-up AND every
+        # GAME_OVER; the one it spared, `cross_level_notes`, was written in 7 of 214 carried
+        # blocks in baseline3x_v23. A level-up keeps the mechanics and drops what belonged to the
+        # old layout. GAME_OVER replays the SAME level, so only the plan that just failed goes.
+        if summary.get("run_complete"):
+            event = ""
+            cleared = ("world_model", "goal_model", "action_model",
+                       "recent_findings", "open_questions", "current_plan")
+        elif summary.get("level_transition"):
+            event = "level-up"
+            cleared = ("recent_findings", "open_questions", "current_plan")
+        elif summary.get("game_over"):
+            event = "GAME_OVER"
+            cleared = ("current_plan",)
+        else:
+            return
+        for key in cleared:
+            self._summarized_knowledge[key] = ""
+        kept = {
+            key: self._summarized_knowledge.get(key, "")
+            for key in ("world_model", "goal_model", "action_model", "recent_findings", "open_questions")
+            if self._summarized_knowledge.get(key, "")
+        }
+        # Lives inside the knowledge dict so `_empty_world_model()` on a new session drops it.
+        self._summarized_knowledge["_level_memory_carried"] = (
+            {"event": event, "values": kept} if event and kept else {}
+        )
 
     def _summarized_knowledge_lines(self) -> list[str]:
         entries = [
-            ("World model", self._summarized_knowledge.get("world_model", "")),
-            ("Goal model", self._summarized_knowledge.get("goal_model", "")),
-            ("Action model", self._summarized_knowledge.get("action_model", "")),
-            ("Recent findings", self._summarized_knowledge.get("recent_findings", "")),
-            ("Open questions", self._summarized_knowledge.get("open_questions", "")),
-            ("Plan", self._summarized_knowledge.get("current_plan", "")),
-            ("Cross-level notes", self._summarized_knowledge.get("cross_level_notes", "")),
+            ("World model", "world_model"),
+            ("Goal model", "goal_model"),
+            ("Action model", "action_model"),
+            ("Recent findings", "recent_findings"),
+            ("Open questions", "open_questions"),
+            ("Plan", "current_plan"),
+            ("Cross-level notes", "cross_level_notes"),
         ]
-        lines = [f"- {label}: {value}" for label, value in entries if value]
+        # Arm `level-memory`: an item still identical to what survived the last level-up or
+        # GAME_OVER is tagged, so the model knows it predates the current board; the tag drops as
+        # soon as the model rewrites it. `[carried across` is what tools/knowledge_carry.py counts.
+        carried = self._summarized_knowledge.get("_level_memory_carried") or {}
+        carried_values = carried.get("values") or {}
+        lines = []
+        for label, key in entries:
+            value = self._summarized_knowledge.get(key, "")
+            if not value:
+                continue
+            if carried_values.get(key) == value:
+                lines.append(
+                    f"- {label} [carried across {carried.get('event')}; re-verify on the current board]: {value}"
+                )
+            else:
+                lines.append(f"- {label}: {value}")
         if not lines:
             return []
         return [
@@ -1634,7 +1635,7 @@ class ToolAgent:
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = _request_tool_choice(tools)
-        return _estimate_tokens(_cost_images_realistically(payload))
+        return _estimate_tokens(payload)
 
     def _drop_oldest_history_block(self, history: list[dict[str, Any]], *, preserve_recent: int) -> bool:
         removable = len(history) - preserve_recent

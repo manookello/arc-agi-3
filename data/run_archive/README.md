@@ -165,6 +165,60 @@ already captures (`tool_agent.py:1333`) and `_accumulate_usage_tokens` already p
 assuming a cause. At the measured 1.489 that converts the 28,160 budget into ~28,160 real
 tokens against today's 18,914 — **+49% history**, with 4,608 tokens of generation headroom.
 
+## `level-memory` — pre-registered 2026-09-14, before any GPU
+
+**What the harness throws away at a level boundary.** `_update_summarized_knowledge_from_step_summary`
+clears world/goal/action model, findings, open questions and plan on every level-up *and* every
+GAME_OVER. The key it spares, `cross_level_notes`, is almost never written. GAME_OVER is the worse
+case: the runner auto-resets to the same level, and stock erases what was learned about that level
+right before the replay.
+
+Measured free on the control, with the new `tools/knowledge_carry.py` (events.jsonl terminal actions
+paired with the `[USER PROMPT]` either side of them in `transcripts/*.txt`):
+
+| run | level-ups | GAME_OVERs | world model in the prompt before | still there after | survival |
+|---|---|---|---|---|---|
+| `baseline3x_v23` | 92 | 44 | 46 | **0** | **0.0%** |
+| `calib_keithtyser_fp8_LB2.18` | 25 | 14 | 14 | 0 | 0.0% |
+| `nvfp4_v4` | 35 | 38 | 29 | 0 | 0.0% |
+| `compaction_v23` | 30 | 17 | 17 | 0 | 0.0% |
+
+Zero survival across all four runs is the defect, measured. Also measured: only **46 of 136** terminal
+events in `baseline3x_v23` had a world model to lose, so the arm acts on about a third of them. 54% of
+that run's actions (4,124 / 7,666) came after a level-up.
+
+**The arm** (`tools/rebrand_corvid.py`, two patches, one intervention). A level-up keeps world/goal/
+action model and clears findings, questions and plan, which belong to the old layout. A GAME_OVER
+clears only the plan. Every kept item is tagged `[carried across level-up; re-verify on the current
+board]` until the model rewrites it. `run_complete` wipes as stock. It adds nothing to the window
+beyond the block the model already wrote, so it does not buy context with prefill, which is how
+`context-window` lost 42% of its actions. `tools/test_level_memory.py` runs the same scenarios against
+the stock and generated trees: stock must wipe and the arm must keep.
+
+**Tree:** `novelty-gate` + `level-memory`. `context-truth` is off (causal claim falsified on
+`nvfp4_v6`, never run on FP8), so the tree is `baseline3x_v23`'s config plus this one arm.
+
+**Precedent, and why this is still untested.** `memory-supervisor`'s `durable-vs-volatile-memory`
+patch touched the same function in August. It kept goal and action model but still cleared
+`world_model` on every level-up and death. It shipped only inside `l5l6_run`, together with a
+stagnation supervisor and batching, and is recorded as confounded. So the lever has never had its own
+draw. The two arms rewrite the same stock span, so they are mutually exclusive, and `_local_validate.py`
+now says so rather than failing on the inactive anchor.
+
+**Pre-registration.**
+
+* **Control:** `baseline3x_v23`, FP8, `n_passes=3`: levels 33 / 30 / 29 (mean 30.7, sd 2.08).
+* **Run:** the same notebook and serving, `n_passes=3`. About 6.6 GPU-h, the same as the control.
+* **Mechanism check, read first:** `knowledge_carry.py` pooled survival **>= 90%** and a non-zero
+  `[carried across` tag count. Otherwise the arm did not fire and the score is not evidence.
+* **Predicted outcome:** levels mean **+15%** (about 35). A 15% difference is ~2.7 SE at n=3 vs n=3
+  given sd 2.08, so it is resolvable. Smaller real effects will read as null.
+* **Kill:** levels mean <= 30.7 with the mechanism confirmed. The arm goes off.
+* **Named risk:** carried mechanics that are wrong on the new level. It would show as fewer levels
+  beyond each game-run's first (control: 92 levels, 52 game-runs with one, so 40 beyond the first).
+  Report that split alongside the total.
+* **Reported, not gated:** dead-action rate (within-config sd 10.6 pp) and mean score.
+
 ## Competitive survey, 2026-09-12 — and the offline-mean doctrine is wrong
 
 **Every public notebook in the 1.2-2.7 band is the same harness.** Sources pulled via the
