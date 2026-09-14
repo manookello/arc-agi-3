@@ -1,0 +1,198 @@
+"""Build `sft-pilot.ipynb`: a one-hour LoRA pilot for Qwen3.8-27B on the SFT corpus.
+
+    python kaggle_sft_pilot/build_notebook.py
+
+Do not hand-edit the .ipynb. `sft_data.py` and `train_pilot.py` are read off disk here and inlined into
+a cell that writes them back out on Kaggle, so the notebook cannot drift from the code that
+`_local_validate.py` checked. `kernel-metadata.json` is hand-maintained and only validated here.
+
+The environment copies the Corvid arm's proven offline install (same wheelhouse, same pip flags, same
+docker image and machine), minus the four serving-only packages, with transformers 5.8.0 +
+huggingface-hub 1.5.0 overlaid from corvid-source and peft / accelerate / flash-linear-attention from
+the arc3-train-wheels dataset. It installs into /tmp so the multi-GB site-packages never lands in the
+notebook's saved output.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+OUT = HERE / "sft-pilot.ipynb"
+METADATA = HERE / "kernel-metadata.json"
+
+# Pilot budget. The notebook as a whole should finish in about an hour of GPU time.
+PILOT_ENV = {
+    "PILOT_MAX_TOKENS": "16384",
+    "PILOT_TRAIN_SAMPLES": "64",
+    "PILOT_EVAL_SAMPLES": "8",
+    "PILOT_MAX_MINUTES": "35",
+    "PILOT_LR": "1e-4",
+    "PILOT_LORA_R": "16",
+    "PILOT_SEED": "7",
+}
+SERVING_ONLY = ("vllm", "flashinfer-cubin", "flashinfer-python", "xgrammar")
+
+REQUIRED_SOURCES = {
+    "driessmit1/arc3-vllm-h100-wheelhouse-v3",
+    "amosokello451/corvid-source",
+    "nancyadhiambo/arc3-sft-bench110-v1",
+    "nancyadhiambo/arc3-train-wheels-v1",
+}
+
+INTRO = """# ARC-AGI-3 SFT pilot -- LoRA on Qwen3.8-27B
+
+Measures, does not ship. One hour answers four questions before a full training run is funded:
+**fit** (peak memory), **speed** (tokens per GPU-hour, hence cost per epoch), **kernels**
+(flash-linear-attention in use or the torch fallback), and **signal** (held-out target-token loss
+before vs after a few dozen steps). Everything lands in `/kaggle/working/pilot_report.json`.
+
+Built by `kaggle_sft_pilot/build_notebook.py` -- do not edit by hand."""
+
+LOCATE = r'''import json, os, shutil, subprocess, sys, time
+from pathlib import Path
+
+INPUT, WORK = Path("/kaggle/input"), Path("/kaggle/working")
+ROOTS = [INPUT / "models", INPUT / "datasets", INPUT]
+
+
+def find(pattern, predicate=lambda p: True):
+    for root in ROOTS:
+        if root.is_dir():
+            for path in root.rglob(pattern):
+                if predicate(path):
+                    return path
+    raise FileNotFoundError(f"no {pattern} under {INPUT}")
+
+
+def is_qwen38(config):
+    try:
+        arch = json.loads(config.read_text()).get("architectures", [])
+    except Exception:
+        return False
+    return "Qwen3_5ForConditionalGeneration" in arch and (config.parent / "model.safetensors.index.json").exists()
+
+
+WHEELHOUSE = find("requirements.lock").parent
+SERVING_WHEELS = find("transformers-5.8.0-py3-none-any.whl").parent
+TRAIN_WHEELS = find("peft-0.20.0-py3-none-any.whl").parent
+CORPUS = find("sft_bench110_v1.jsonl")
+MODEL_DIR = find("config.json", is_qwen38).parent
+for label, path in [("wheelhouse", WHEELHOUSE), ("serving wheels", SERVING_WHEELS), ("train wheels", TRAIN_WHEELS),
+                    ("corpus", CORPUS), ("model", MODEL_DIR)]:
+    print(f"{label:<15} {path}")
+print("model files:", sorted(p.name for p in MODEL_DIR.iterdir() if not p.name.endswith(".safetensors")))
+
+gpu = subprocess.run(["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader"],
+                     capture_output=True, text=True)
+print("GPU:", gpu.stdout.strip() or gpu.stderr.strip())
+assert gpu.returncode == 0 and "RTX PRO 6000" in gpu.stdout.upper(), "expected an RTX Pro 6000"
+print("free disk /tmp GB:", round(shutil.disk_usage("/tmp").free / 2**30, 1))'''
+
+INSTALL = r'''TARGET = Path("/tmp/train-site-packages")
+shutil.rmtree(TARGET, ignore_errors=True)
+TARGET.mkdir(parents=True)
+
+lock = [line.strip() for line in (WHEELHOUSE / "requirements.lock").read_text().splitlines() if line.strip()]
+keep = [line for line in lock if line.split("==")[0].lower().replace("_", "-") not in SERVING_ONLY]
+requirements = Path("/tmp/train-requirements.txt")
+requirements.write_text("\n".join(keep) + "\n")
+print(f"lock: {len(lock)} pins, installing {len(keep)} (dropped {sorted(set(lock) - set(keep))})")
+
+
+def pip(label, *args):
+    started = time.time()
+    result = subprocess.run([sys.executable, "-m", "pip", "install", "--no-index", "--target", str(TARGET),
+                             "--no-compile", "--disable-pip-version-check", "--no-warn-conflicts", *args],
+                            capture_output=True, text=True)
+    print(f"{label}: rc={result.returncode} in {time.time() - started:.0f}s")
+    if result.returncode:
+        print(result.stdout[-4000:])
+        print(result.stderr[-4000:])
+        raise SystemExit(f"pip failed: {label}")
+
+
+# The Corvid arm's own flags for the wheelhouse install.
+pip("wheelhouse", "--find-links", str(WHEELHOUSE), "--requirement", str(requirements),
+    "--upgrade", "--ignore-installed", "--only-binary", ":all:")
+# The Corvid arm's own overlay: Qwen3.8 does not load without transformers 5.8.0.
+pip("serving overlay", "--no-deps", "--upgrade", "--force-reinstall",
+    str(SERVING_WHEELS / "transformers-5.8.0-py3-none-any.whl"),
+    str(SERVING_WHEELS / "huggingface_hub-1.5.0-py3-none-any.whl"))
+pip("training wheels", "--no-deps", "--upgrade", "--force-reinstall", *map(str, sorted(TRAIN_WHEELS.glob("*.whl"))))
+
+ENV = dict(os.environ)
+ENV["PYTHONPATH"] = os.pathsep.join(p for p in (str(TARGET), os.environ.get("PYTHONPATH", "")) if p)
+probe = subprocess.run([sys.executable, "-c",
+                        "import torch, transformers, peft, accelerate, fla; "
+                        "print(torch.__version__, torch.version.cuda, torch.cuda.is_available(), "
+                        "torch.cuda.get_device_name(0), transformers.__version__, peft.__version__, "
+                        "accelerate.__version__, getattr(fla, '__version__', '?'))"],
+                       env=ENV, capture_output=True, text=True)
+print("probe:", probe.stdout.strip())
+if probe.returncode:
+    print(probe.stderr[-4000:])
+    raise SystemExit("training stack does not import")'''
+
+RUN = r'''pilot_env = dict(ENV, SFT_CORPUS=str(CORPUS), SFT_MODEL_DIR=str(MODEL_DIR),
+                 PILOT_OUT=str(WORK / "pilot_report.json"), TOKENIZERS_PARALLELISM="false",
+                 PYTORCH_CUDA_ALLOC_CONF="expandable_segments:True", **PILOT_ENV)
+started = time.time()
+process = subprocess.Popen([sys.executable, str(PILOT_DIR / "train_pilot.py")], env=pilot_env,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+for line in process.stdout:
+    print(line, end="", flush=True)
+code = process.wait()
+print(f"pilot exit code {code} after {(time.time() - started) / 60:.1f} min")
+report_path = WORK / "pilot_report.json"
+report = json.loads(report_path.read_text()) if report_path.exists() else {}
+print(json.dumps({k: v for k, v in report.items() if k not in ("steps", "traceback")}, indent=2))
+if report.get("traceback"):
+    print(report["traceback"])'''
+
+
+def code_cell(source: str) -> dict:
+    return {"cell_type": "code", "metadata": {}, "execution_count": None, "outputs": [],
+            "source": source.splitlines(keepends=True)}
+
+
+def main() -> int:
+    metadata = json.loads(METADATA.read_text(encoding="utf-8"))
+    missing = REQUIRED_SOURCES - set(metadata.get("dataset_sources", []))
+    if missing:
+        raise SystemExit(f"kernel-metadata.json is missing dataset_sources {sorted(missing)}")
+    if metadata.get("enable_internet") or metadata.get("machine_shape") != "NvidiaRtxPro6000":
+        raise SystemExit("kernel-metadata.json must pin machine_shape=NvidiaRtxPro6000 with internet off")
+    if not any("qwen3.8-27b-bf16" in m for m in metadata.get("model_sources", [])):
+        raise SystemExit("kernel-metadata.json must attach the bf16 Qwen3.8-27B weights")
+
+    sources = {name: (HERE / name).read_text(encoding="utf-8") for name in ("sft_data.py", "train_pilot.py")}
+    write_sources = "PILOT_DIR = WORK / 'pilot'\nPILOT_DIR.mkdir(parents=True, exist_ok=True)\n"
+    for name, text in sources.items():
+        write_sources += f"(PILOT_DIR / {name!r}).write_text({text!r}, encoding='utf-8')\n"
+    write_sources += f"PILOT_ENV = {PILOT_ENV!r}\n"
+    write_sources += "print('wrote', sorted(p.name for p in PILOT_DIR.iterdir()), 'budget', PILOT_ENV)"
+    install = f"SERVING_ONLY = {SERVING_ONLY!r}\n" + INSTALL
+
+    cells = [LOCATE, install, write_sources, RUN]
+    for index, source in enumerate(cells):
+        compile(source, f"cell {index}", "exec")
+    for name, text in sources.items():
+        compile(text, name, "exec")
+
+    notebook = {
+        "cells": [{"cell_type": "markdown", "metadata": {}, "source": INTRO.splitlines(keepends=True)},
+                  *map(code_cell, cells)],
+        "metadata": {"kernelspec": {"display_name": "Python 3", "language": "python", "name": "python3"},
+                     "language_info": {"name": "python"}},
+        "nbformat": 4, "nbformat_minor": 5,
+    }
+    OUT.write_text(json.dumps(notebook, indent=1, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+    print(f"wrote {OUT.name}: {len(cells)} code cells, inlined {sorted(sources)}; budget {PILOT_ENV}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
