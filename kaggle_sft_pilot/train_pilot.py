@@ -74,11 +74,53 @@ def stage(name: str) -> None:
     log(f"stage: {name}")
 
 
+PEFT_OPTIONAL_BACKEND_CHECKS = ("is_torchao_available", "is_gptqmodel_available")
+
+
+def neutralize_peft_optional_backends() -> dict:
+    """Stop peft from raising over quantization backends this pilot never uses.
+
+    Pilot run 2 died in the smoke stage inside `get_peft_model`: peft 0.20's LoRA dispatch calls
+    `is_torchao_available()`, which RAISES (rather than returning False) when it finds torchao older
+    than 0.16.0 -- and the Kaggle base image ships torchao 0.10.0 in its own dist-packages, outside the
+    install target, where no overlay can remove it. `is_gptqmodel_available` is the only other peft
+    0.20 check with the same raise-on-old-version shape. Both are replaced with `False` in every
+    loaded peft module that holds a reference, since `peft/tuners/lora/torchao.py` imports the
+    function by name.
+    """
+    import importlib
+    import importlib.metadata as metadata
+
+    import peft  # noqa: F401 -- loads the tuner modules that bind these names
+    importlib.import_module("peft.tuners.lora.torchao")
+
+    def unavailable() -> bool:
+        return False
+
+    patched = []
+    for module_name, module in list(sys.modules.items()):
+        if module is None or not module_name.startswith("peft"):
+            continue
+        for attr in PEFT_OPTIONAL_BACKEND_CHECKS:
+            if callable(getattr(module, attr, None)):
+                setattr(module, attr, unavailable)
+                patched.append(f"{module_name}.{attr}")
+    found = {}
+    for dist in ("torchao", "gptqmodel"):
+        try:
+            found[dist] = metadata.version(dist)
+        except metadata.PackageNotFoundError:
+            found[dist] = None
+    return {"patched": sorted(patched), "installed_versions": found}
+
+
 def main() -> int:
     import torch
     import torch.nn as nn
     import transformers
     import peft
+    report["peft_backend_guard"] = neutralize_peft_optional_backends()
+    log(f"peft backend guard: {report['peft_backend_guard']}")
     from transformers import AutoConfig, AutoModelForImageTextToText, AutoProcessor
     from transformers.utils import import_utils
 
