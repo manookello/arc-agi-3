@@ -165,7 +165,7 @@ already captures (`tool_agent.py:1333`) and `_accumulate_usage_tokens` already p
 assuming a cause. At the measured 1.489 that converts the 28,160 budget into ~28,160 real
 tokens against today's 18,914 — **+49% history**, with 4,608 tokens of generation headroom.
 
-## `level-memory` — pre-registered 2026-09-14, before any GPU
+## `level-memory` — mechanism fired 100%, levels fell 22%. Killed.
 
 **What the harness throws away at a level boundary.** `_update_summarized_knowledge_from_step_summary`
 clears world/goal/action model, findings, open questions and plan on every level-up *and* every
@@ -218,6 +218,42 @@ now says so rather than failing on the inactive anchor.
   beyond each game-run's first (control: 92 levels, 52 game-runs with one, so 40 beyond the first).
   Report that split alongside the total.
 * **Reported, not gated:** dead-action rate (within-config sd 10.6 pp) and mean score.
+
+**Result, 2026-09-14** (`data/run_traces/levelmemory_v24`, 6h37m, 8.32M tokens, run on a teammate's
+account). **The mechanism fired completely, the kill criterion fired, and the arm is off.**
+
+| | `baseline3x_v23` | `levelmemory_v24` |
+|---|---|---|
+| world-model survival across terminal events | 0.0% (0 / 46) | **100.0% (85 / 85)** |
+| `[carried across` tags in prompts | 0 | 1,363 |
+| levels per pass | 33 / 30 / 29 (mean 30.7) | **25 / 25 / 22 (mean 24.0)** |
+| game-runs clearing their first level | 52 | 51 |
+| levels beyond each game-run's first | 40 | **21** |
+| actions | 7,666 | 6,431 |
+| GAME_OVERs | 44 | 49 |
+| tokens / action | 1,069 | 1,293 |
+| dead-action rate (`gate_from_events.py`) | 42.7% | 43.6% |
+| idle-turn rate | 48.9% | 51.1% (longest streak 34 → 77, sc25) |
+| surviving context turns / prefix cache | 5 / 38.9% | 5 / 39.2% |
+
+Levels fell 22%. The difference of pass means is ~4.3 SE (sd 2.08 and 1.73 at n=3), and
+`paired_compare.py` gives P(better) 0.02 (won 2, lost 6, tied 17). Serving was indistinguishable
+(prefix cache, KV use and running requests all match), so the stack is not the cause.
+
+**The loss sits where the named risk said it would.** Games reaching a first level were unchanged
+(52 → 51); levels *beyond* the first nearly halved (40 → 21). Carrying the previous level's world
+model into a new layout misleads the model rather than helping it, so **the stock wipe at a level
+boundary is load-bearing**. Do not reopen "keep the world model across a level-up" without new
+evidence. GAME_OVER-only carry is not separately shown to hurt here, but it also shows no gain:
+first-level clears are flat, and in this run GAME_OVER carry and level-up carry act on the same
+game-runs, so the two cannot be cleanly split.
+
+**What to keep.** `tools/knowledge_carry.py` separated "did the arm fire" from "did it help" in one
+read. Without it, a 22% drop would have looked like a possible bug rather than a clean negative.
+Any future arm that changes what the model is shown gets the same kind of check.
+
+**Operational note.** The `amosokello451/corvid-source` Kaggle dataset still carries this arm until
+the bundle is re-pushed from the reverted tree. Do not submit from that notebook before re-pushing.
 
 ## Competitive survey, 2026-09-12 — and the offline-mean doctrine is wrong
 

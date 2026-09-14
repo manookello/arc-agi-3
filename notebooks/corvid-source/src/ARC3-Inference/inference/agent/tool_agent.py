@@ -1114,60 +1114,28 @@ class ToolAgent:
         summary = self._last_step_summary
         if not summary:
             return
-        # Arm `level-memory`. Stock cleared all six keys below on every level-up AND every
-        # GAME_OVER; the one it spared, `cross_level_notes`, was written in 7 of 214 carried
-        # blocks in baseline3x_v23. A level-up keeps the mechanics and drops what belonged to the
-        # old layout. GAME_OVER replays the SAME level, so only the plan that just failed goes.
-        if summary.get("run_complete"):
-            event = ""
-            cleared = ("world_model", "goal_model", "action_model",
-                       "recent_findings", "open_questions", "current_plan")
-        elif summary.get("level_transition"):
-            event = "level-up"
-            cleared = ("recent_findings", "open_questions", "current_plan")
-        elif summary.get("game_over"):
-            event = "GAME_OVER"
-            cleared = ("current_plan",)
-        else:
-            return
-        for key in cleared:
-            self._summarized_knowledge[key] = ""
-        kept = {
-            key: self._summarized_knowledge.get(key, "")
-            for key in ("world_model", "goal_model", "action_model", "recent_findings", "open_questions")
-            if self._summarized_knowledge.get(key, "")
-        }
-        # Lives inside the knowledge dict so `_empty_world_model()` on a new session drops it.
-        self._summarized_knowledge["_level_memory_carried"] = (
-            {"event": event, "values": kept} if event and kept else {}
-        )
+        if summary.get("level_transition") or summary.get("run_complete") or summary.get("game_over"):
+            for key in (
+                "world_model",
+                "goal_model",
+                "action_model",
+                "recent_findings",
+                "open_questions",
+                "current_plan",
+            ):
+                self._summarized_knowledge[key] = ""
 
     def _summarized_knowledge_lines(self) -> list[str]:
         entries = [
-            ("World model", "world_model"),
-            ("Goal model", "goal_model"),
-            ("Action model", "action_model"),
-            ("Recent findings", "recent_findings"),
-            ("Open questions", "open_questions"),
-            ("Plan", "current_plan"),
-            ("Cross-level notes", "cross_level_notes"),
+            ("World model", self._summarized_knowledge.get("world_model", "")),
+            ("Goal model", self._summarized_knowledge.get("goal_model", "")),
+            ("Action model", self._summarized_knowledge.get("action_model", "")),
+            ("Recent findings", self._summarized_knowledge.get("recent_findings", "")),
+            ("Open questions", self._summarized_knowledge.get("open_questions", "")),
+            ("Plan", self._summarized_knowledge.get("current_plan", "")),
+            ("Cross-level notes", self._summarized_knowledge.get("cross_level_notes", "")),
         ]
-        # Arm `level-memory`: an item still identical to what survived the last level-up or
-        # GAME_OVER is tagged, so the model knows it predates the current board; the tag drops as
-        # soon as the model rewrites it. `[carried across` is what tools/knowledge_carry.py counts.
-        carried = self._summarized_knowledge.get("_level_memory_carried") or {}
-        carried_values = carried.get("values") or {}
-        lines = []
-        for label, key in entries:
-            value = self._summarized_knowledge.get(key, "")
-            if not value:
-                continue
-            if carried_values.get(key) == value:
-                lines.append(
-                    f"- {label} [carried across {carried.get('event')}; re-verify on the current board]: {value}"
-                )
-            else:
-                lines.append(f"- {label}: {value}")
+        lines = [f"- {label}: {value}" for label, value in entries if value]
         if not lines:
             return []
         return [

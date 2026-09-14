@@ -298,7 +298,14 @@ VISION = "src/ARC3-Inference/inference/agent/vision_context.py"
 # Gate: levels, n=3 passes. Mechanism check FIRST: tools/knowledge_carry.py must show the share
 # of post-terminal prompts carrying a world model rising from the control's value. If it does
 # not, the arm did not fire and the score is not evidence.
-ACTIVE_ARMS: set = {"novelty-gate", "level-memory"}
+#
+# 2026-09-14 (later): `level-memory` RAN AND FAILED, and is OFF. Mechanism perfect -- world-model
+# survival 0% -> 100% (85/85), 1,363 carried tags -- and levels fell 30.7 -> 24.0 per pass
+# (25/25/22). First-level clears were flat (52 -> 51) while levels beyond the first halved
+# (40 -> 21): the previous level's world model misleads the model on a new layout, so the stock
+# wipe is load-bearing. Archived as data/run_traces/levelmemory_v24. The tree is back to
+# baseline3x_v23's novelty-gate-only config.
+ACTIVE_ARMS: set = {"novelty-gate"}
 
 ALL_PATCHES: list[tuple[str, str, str, str, str]] = [
     # -- history-compaction ------------------------------------------------------
