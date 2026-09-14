@@ -165,6 +165,61 @@ already captures (`tool_agent.py:1333`) and `_accumulate_usage_tokens` already p
 assuming a cause. At the measured 1.489 that converts the 28,160 budget into ~28,160 real
 tokens against today's 18,914 — **+49% history**, with 4,608 tokens of generation headroom.
 
+## SFT pilot — LoRA on Qwen3.8-27B fits, trains at 3.7M tokens/GPU-hour, and lowers held-out loss. GO.
+
+2026-09-14, `nancyadhiambo/arc3-sft-pilot` v3 (team account), archived as
+`data/run_traces/sftpilot_v3` (report and adapter config; the 445 MB adapter is not kept). Code in
+`kaggle_sft_pilot/`, corpus from `tools/build_sft_dataset.py` (see its commit for the replay proof).
+
+**Setup.** bf16 `helltester2/qwen3.8-27b-bf16`, LoRA r=16 / alpha 32 on every `language_model` Linear
+(q/k/v/o, gate/up/down, Gated DeltaNet `in_proj_qkv/z/b/a` + `out_proj`: 496 layers, 116.7M trainable
+params), vision tower frozen. Gradient checkpointing; loss only at target positions (hidden states ->
+`lm_head`). 64 training samples, one pass, lr 1e-4, batch 1. Corpus `sft_bench110_v1` (community games
+only, public 25 held out), capped at 16,384 tokens by dropping the oldest carried history.
+
+| | measured |
+|---|---|
+| stack | torch 2.10.0+cu128, transformers 5.8.0, peft 0.20.0, **fla 0.5.2 used** (`is_flash_linear_attention_available` true); `causal_conv1d` absent (torch fallback) |
+| corpus under the cap | 1,495 / 1,501 samples, **19,810,612 tokens / 3,108,123 target tokens per epoch**, 0 encode errors |
+| fit | weights 51.0 GB; **peak 74.7 GB allocated / 78.5 GB reserved** of 95 GB at up to 16,297 tokens; 0 OOMs |
+| speed | **1,036 tokens/s = 3.73M tokens/GPU-hour -> 5.3 GPU-hours per epoch**; median step 12.1 s; 8 of 64 steps at 17-27 s (likely first-seen shapes compiling) |
+| overhead per notebook | install 75 s, corpus encode 105 s, smoke 52 s, model load 333 s |
+| **signal** | held-out target-token loss (8 samples from 7 games never trained on) **0.340 -> 0.286 (-16%)** after 64 steps |
+| adapter | 445 MB |
+
+**How to read the signal.** It is imitation loss on winning turns, not play. The corpus is the model's
+own output, so base loss is already low (0.34 nats/token); a drop means the model moved toward the
+turns that led to completed levels, on games it never saw. n=8 eval samples. The per-step training loss
+(first 16 mean 0.301, last 16 mean 0.337) is not a trend: every step is a different sample. Levels are
+still the only gate that matters, and nothing here measures them yet.
+
+**What broke first, all found cheaply.**
+* v1 died after 82 s: `pip install --target` left `huggingface_hub-0.36.2.dist-info` beside the new
+  1.5.0, and transformers 5.8.0 refused to import. The Corvid arm clears replaced packages before its
+  overlay; the pilot copied the flags and not that step. Fixed by `clear_for_overlay()`.
+* Found by reading transformers 5.8.0, before it could cost a model load: Qwen3.5's M-RoPE raises
+  without `mm_token_type_ids` when images are passed. That is why a smoke stage now runs a 4-layer
+  random-init copy of the architecture through the real training code before the checkpoint loads.
+* v2's smoke stage caught the next one 3.5 minutes in: peft 0.20 raises on the base image's torchao 0.10.0
+  (outside the install target). Neutralised; proven locally against a fake torchao first.
+
+**Next, and what is still unproven.**
+1. **Full epoch.** 1,495 samples ~ 5.3 GPU-hours + ~10 minutes overhead, inside one 12-hour session.
+   Use a larger held-out eval set, and save the adapter at checkpoints.
+2. **Serving for evaluation.** vLLM 0.19's `Qwen3_5ForCausalLMBase` declares `SupportsLoRA`, and with LoRA
+   enabled it splits the packed `in_proj_qkvz` / `in_proj_ba` back into the names this adapter targets.
+   So the FP8 serving stack plus `--enable-lora` should work without merging and re-quantizing. That is
+   unverified on the FP8 base and on peft's module naming: smoke it with a few requests before
+   spending a 3-pass evaluation.
+3. **Gate.** Levels at n=3 against `baseline3x_v23` (30.7), with a mechanism check that requests were
+   actually routed to the adapter.
+4. **Rules.** A submission may only use a publicly available model, so the adapter must be published
+   before any draw uses it.
+
+Known builder flaw: sample ids collide when one analyzer step and action number repeat across calls
+(3 duplicates among the 64 pilot steps). This affects labels only, not training content. Fix before
+the next corpus build.
+
 ## `level-memory` — mechanism fired 100%, levels fell 22%. Killed.
 
 **What the harness throws away at a level boundary.** `_update_summarized_knowledge_from_step_summary`
