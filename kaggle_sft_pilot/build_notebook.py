@@ -114,14 +114,44 @@ def pip(label, *args):
         raise SystemExit(f"pip failed: {label}")
 
 
+import zipfile
+
+
+def clear_for_overlay(wheels):
+    """Delete what each overlay wheel is about to replace, as the Corvid arm's overlay does.
+
+    `pip install --target` does not remove the version already in the target: the old
+    `*.dist-info` survives beside the new one, importlib.metadata keeps reporting the old version,
+    and transformers 5.8.0 refuses to import ("huggingface-hub>=1.5.0 ... found 0.36.2"). That is
+    exactly how pilot run 1 died.
+    """
+    for wheel in wheels:
+        with zipfile.ZipFile(wheel) as archive:
+            names = archive.namelist()
+        tops = {n.split("/", 1)[0] for n in names if "/" in n}
+        dist = next(t for t in tops if t.endswith(".dist-info")).split("-")[0]
+        doomed = {t for t in tops if not t.endswith((".dist-info", ".data"))}
+        doomed |= {p.name for p in TARGET.glob(f"{dist}-*.dist-info")}
+        doomed |= {p.name for p in TARGET.glob(f"{dist.replace('_', '-')}-*.dist-info")}
+        for name in sorted(doomed):
+            path = TARGET / name
+            if path.is_dir():
+                shutil.rmtree(path)
+            elif path.exists():
+                path.unlink()
+        print(f"  cleared for {wheel.name}: {sorted(doomed)}")
+
+
 # The Corvid arm's own flags for the wheelhouse install.
 pip("wheelhouse", "--find-links", str(WHEELHOUSE), "--requirement", str(requirements),
     "--upgrade", "--ignore-installed", "--only-binary", ":all:")
 # The Corvid arm's own overlay: Qwen3.8 does not load without transformers 5.8.0.
-pip("serving overlay", "--no-deps", "--upgrade", "--force-reinstall",
-    str(SERVING_WHEELS / "transformers-5.8.0-py3-none-any.whl"),
-    str(SERVING_WHEELS / "huggingface_hub-1.5.0-py3-none-any.whl"))
-pip("training wheels", "--no-deps", "--upgrade", "--force-reinstall", *map(str, sorted(TRAIN_WHEELS.glob("*.whl"))))
+serving = [SERVING_WHEELS / "transformers-5.8.0-py3-none-any.whl", SERVING_WHEELS / "huggingface_hub-1.5.0-py3-none-any.whl"]
+clear_for_overlay(serving)
+pip("serving overlay", "--no-deps", "--upgrade", "--force-reinstall", *map(str, serving))
+training = sorted(TRAIN_WHEELS.glob("*.whl"))
+clear_for_overlay(training)
+pip("training wheels", "--no-deps", "--upgrade", "--force-reinstall", *map(str, training))
 
 ENV = dict(os.environ)
 ENV["PYTHONPATH"] = os.pathsep.join(p for p in (str(TARGET), os.environ.get("PYTHONPATH", "")) if p)
