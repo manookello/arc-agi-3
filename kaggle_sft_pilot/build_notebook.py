@@ -1,16 +1,17 @@
-"""Build `sft-pilot.ipynb`: a one-hour LoRA pilot for Qwen3.8-27B on the SFT corpus.
+"""Build the SFT notebooks: `sft-pilot.ipynb` here, and (via `build()`) the full run in ../kaggle_sft_train.
 
     python kaggle_sft_pilot/build_notebook.py
+    python kaggle_sft_train/build_notebook.py
 
-Do not hand-edit the .ipynb. `sft_data.py` and `train_pilot.py` are read off disk here and inlined into
-a cell that writes them back out on Kaggle, so the notebook cannot drift from the code that
-`_local_validate.py` checked. `kernel-metadata.json` is hand-maintained and only validated here.
+Do not hand-edit an .ipynb. The Python sources are read off disk and inlined into a cell that writes them
+back out on Kaggle, so a notebook cannot drift from the code that was validated. Each directory's
+`kernel-metadata.json` is hand-maintained and only validated here.
 
-The environment copies the Corvid arm's proven offline install (same wheelhouse, same pip flags, same
-docker image and machine), minus the four serving-only packages, with transformers 5.8.0 +
-huggingface-hub 1.5.0 overlaid from corvid-source and peft / accelerate / flash-linear-attention from
-the arc3-train-wheels dataset. It installs into /tmp so the multi-GB site-packages never lands in the
-notebook's saved output.
+The environment copies the Corvid arm's proven offline install (same wheelhouse lock and pip flags, same
+docker image and machine), minus the four serving-only packages. It overlays transformers 5.8.0 +
+huggingface-hub 1.5.0 from corvid-source and peft / accelerate / flash-linear-attention from
+arc3-train-wheels, clearing whatever each overlay replaces first (pilot run 1 died on a stale
+dist-info). It installs into /tmp so site-packages never lands in saved output.
 """
 
 from __future__ import annotations
@@ -20,10 +21,24 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-OUT = HERE / "sft-pilot.ipynb"
-METADATA = HERE / "kernel-metadata.json"
 
-# Pilot budget. The notebook as a whole should finish in about an hour of GPU time.
+SERVING_ONLY = ("vllm", "flashinfer-cubin", "flashinfer-python", "xgrammar")
+REQUIRED_SOURCES = {
+    "driessmit1/arc3-vllm-h100-wheelhouse-v3",
+    "amosokello451/corvid-source",
+    "nancyadhiambo/arc3-sft-bench110-v1",
+    "nancyadhiambo/arc3-train-wheels-v1",
+}
+
+PILOT_INTRO = """# ARC-AGI-3 SFT pilot -- LoRA on Qwen3.8-27B
+
+Measures, does not ship. One hour answers four questions before a full training run is funded:
+**fit** (peak memory), **speed** (tokens per GPU-hour, hence cost per epoch), **kernels**
+(flash-linear-attention in use or the torch fallback), and **signal** (held-out target-token loss
+before vs after a few dozen steps). Everything lands in `/kaggle/working/pilot_report.json`.
+
+Built by `kaggle_sft_pilot/build_notebook.py` -- do not edit by hand."""
+
 PILOT_ENV = {
     "PILOT_MAX_TOKENS": "16384",
     "PILOT_TRAIN_SAMPLES": "64",
@@ -33,23 +48,6 @@ PILOT_ENV = {
     "PILOT_LORA_R": "16",
     "PILOT_SEED": "7",
 }
-SERVING_ONLY = ("vllm", "flashinfer-cubin", "flashinfer-python", "xgrammar")
-
-REQUIRED_SOURCES = {
-    "driessmit1/arc3-vllm-h100-wheelhouse-v3",
-    "amosokello451/corvid-source",
-    "nancyadhiambo/arc3-sft-bench110-v1",
-    "nancyadhiambo/arc3-train-wheels-v1",
-}
-
-INTRO = """# ARC-AGI-3 SFT pilot -- LoRA on Qwen3.8-27B
-
-Measures, does not ship. One hour answers four questions before a full training run is funded:
-**fit** (peak memory), **speed** (tokens per GPU-hour, hence cost per epoch), **kernels**
-(flash-linear-attention in use or the torch fallback), and **signal** (held-out target-token loss
-before vs after a few dozen steps). Everything lands in `/kaggle/working/pilot_report.json`.
-
-Built by `kaggle_sft_pilot/build_notebook.py` -- do not edit by hand."""
 
 LOCATE = r'''import json, os, shutil, subprocess, sys, time
 from pathlib import Path
@@ -166,19 +164,21 @@ if probe.returncode:
     print(probe.stderr[-4000:])
     raise SystemExit("training stack does not import")'''
 
-RUN = r'''pilot_env = dict(ENV, SFT_CORPUS=str(CORPUS), SFT_MODEL_DIR=str(MODEL_DIR),
-                 PILOT_OUT=str(WORK / "pilot_report.json"), TOKENIZERS_PARALLELISM="false",
-                 PYTORCH_CUDA_ALLOC_CONF="expandable_segments:True", **PILOT_ENV)
+RUN = r'''run_env = dict(ENV, SFT_CORPUS=str(CORPUS), SFT_MODEL_DIR=str(MODEL_DIR), TOKENIZERS_PARALLELISM="false",
+               PYTORCH_CUDA_ALLOC_CONF="expandable_segments:True", **RUN_ENV)
+report_path = WORK / "__REPORT_NAME__"
+run_env["__REPORT_ENV__"] = str(report_path)
 started = time.time()
-process = subprocess.Popen([sys.executable, str(PILOT_DIR / "train_pilot.py")], env=pilot_env,
+process = subprocess.Popen([sys.executable, str(CODE_DIR / "__SCRIPT__")], env=run_env,
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
 for line in process.stdout:
     print(line, end="", flush=True)
 code = process.wait()
-print(f"pilot exit code {code} after {(time.time() - started) / 60:.1f} min")
-report_path = WORK / "pilot_report.json"
+print(f"exit code {code} after {(time.time() - started) / 60:.1f} min")
 report = json.loads(report_path.read_text()) if report_path.exists() else {}
-print(json.dumps({k: v for k, v in report.items() if k not in ("steps", "traceback")}, indent=2))
+print(json.dumps({k: v for k, v in report.items() if k not in ("steps", "evals", "traceback")}, indent=2))
+if report.get("evals"):
+    print("evals:", json.dumps(report["evals"], indent=1))
 if report.get("traceback"):
     print(report["traceback"])'''
 
@@ -188,39 +188,52 @@ def code_cell(source: str) -> dict:
             "source": source.splitlines(keepends=True)}
 
 
-def main() -> int:
-    metadata = json.loads(METADATA.read_text(encoding="utf-8"))
+def build(out: Path, metadata_path: Path, *, intro: str, script: str, report_name: str, report_env: str,
+          run_env: dict, sources: tuple[str, ...]) -> None:
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
     missing = REQUIRED_SOURCES - set(metadata.get("dataset_sources", []))
     if missing:
-        raise SystemExit(f"kernel-metadata.json is missing dataset_sources {sorted(missing)}")
+        raise SystemExit(f"{metadata_path} is missing dataset_sources {sorted(missing)}")
     if metadata.get("enable_internet") or metadata.get("machine_shape") != "NvidiaRtxPro6000":
-        raise SystemExit("kernel-metadata.json must pin machine_shape=NvidiaRtxPro6000 with internet off")
+        raise SystemExit(f"{metadata_path} must pin machine_shape=NvidiaRtxPro6000 with internet off")
     if not any("qwen3.8-27b-bf16" in m for m in metadata.get("model_sources", [])):
-        raise SystemExit("kernel-metadata.json must attach the bf16 Qwen3.8-27B weights")
+        raise SystemExit(f"{metadata_path} must attach the bf16 Qwen3.8-27B weights")
+    if metadata.get("code_file") != out.name:
+        raise SystemExit(f"{metadata_path} code_file {metadata.get('code_file')!r} != {out.name!r}")
+    if script not in sources:
+        raise SystemExit(f"{script} is not among the inlined sources {sources}")
 
-    sources = {name: (HERE / name).read_text(encoding="utf-8") for name in ("sft_data.py", "train_pilot.py")}
-    write_sources = "PILOT_DIR = WORK / 'pilot'\nPILOT_DIR.mkdir(parents=True, exist_ok=True)\n"
-    for name, text in sources.items():
-        write_sources += f"(PILOT_DIR / {name!r}).write_text({text!r}, encoding='utf-8')\n"
-    write_sources += f"PILOT_ENV = {PILOT_ENV!r}\n"
-    write_sources += "print('wrote', sorted(p.name for p in PILOT_DIR.iterdir()), 'budget', PILOT_ENV)"
+    texts = {name: (HERE / name).read_text(encoding="utf-8") for name in sources}
+    write_sources = "CODE_DIR = WORK / 'pilot'\nCODE_DIR.mkdir(parents=True, exist_ok=True)\n"
+    for name, text in texts.items():
+        write_sources += f"(CODE_DIR / {name!r}).write_text({text!r}, encoding='utf-8')\n"
+    write_sources += f"RUN_ENV = {run_env!r}\n"
+    write_sources += "print('wrote', sorted(p.name for p in CODE_DIR.iterdir()), 'env', RUN_ENV)"
     install = f"SERVING_ONLY = {SERVING_ONLY!r}\n" + INSTALL
+    run = (RUN.replace("__REPORT_NAME__", report_name).replace("__REPORT_ENV__", report_env)
+           .replace("__SCRIPT__", script))
 
-    cells = [LOCATE, install, write_sources, RUN]
+    cells = [LOCATE, install, write_sources, run]
     for index, source in enumerate(cells):
         compile(source, f"cell {index}", "exec")
-    for name, text in sources.items():
+    for name, text in texts.items():
         compile(text, name, "exec")
 
     notebook = {
-        "cells": [{"cell_type": "markdown", "metadata": {}, "source": INTRO.splitlines(keepends=True)},
+        "cells": [{"cell_type": "markdown", "metadata": {}, "source": intro.splitlines(keepends=True)},
                   *map(code_cell, cells)],
         "metadata": {"kernelspec": {"display_name": "Python 3", "language": "python", "name": "python3"},
                      "language_info": {"name": "python"}},
         "nbformat": 4, "nbformat_minor": 5,
     }
-    OUT.write_text(json.dumps(notebook, indent=1, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
-    print(f"wrote {OUT.name}: {len(cells)} code cells, inlined {sorted(sources)}; budget {PILOT_ENV}")
+    out.write_text(json.dumps(notebook, indent=1, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+    print(f"wrote {out}: {len(cells)} code cells, runs {script}, inlined {sorted(texts)}; env {run_env}")
+
+
+def main() -> int:
+    build(HERE / "sft-pilot.ipynb", HERE / "kernel-metadata.json", intro=PILOT_INTRO, script="train_pilot.py",
+          report_name="pilot_report.json", report_env="PILOT_OUT", run_env=PILOT_ENV,
+          sources=("sft_data.py", "train_pilot.py"))
     return 0
 
 
