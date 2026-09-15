@@ -1,7 +1,8 @@
-"""Build the SFT notebooks: `sft-pilot.ipynb` here, and (via `build()`) the full run in ../kaggle_sft_train.
+"""Build the SFT notebooks: `sft-pilot.ipynb` here, and (via `build()`) the full runs in ../kaggle_sft_train*.
 
     python kaggle_sft_pilot/build_notebook.py
     python kaggle_sft_train/build_notebook.py
+    python kaggle_sft_train_v2/build_notebook.py
 
 Do not hand-edit an .ipynb. The Python sources are read off disk and inlined into a cell that writes them
 back out on Kaggle, so a notebook cannot drift from the code that was validated. Each directory's
@@ -12,6 +13,10 @@ docker image and machine), minus the four serving-only packages. It overlays tra
 huggingface-hub 1.5.0 from corvid-source and peft / accelerate / flash-linear-attention from
 arc3-train-wheels, clearing whatever each overlay replaces first (pilot run 1 died on a stale
 dist-info). It installs into /tmp so site-packages never lands in saved output.
+
+The corpus is found by file name anywhere under /kaggle/input, so it can come from a dataset (v1:
+arc3-sft-bench110-v1) or a kernel's output (v2: arc3-sft-data-v2). An optional held-out corpus is passed
+to the training script as TRAIN_HELDOUT_CORPUS.
 """
 
 from __future__ import annotations
@@ -23,12 +28,12 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 
 SERVING_ONLY = ("vllm", "flashinfer-cubin", "flashinfer-python", "xgrammar")
-REQUIRED_SOURCES = {
+STACK_SOURCES = {
     "driessmit1/arc3-vllm-h100-wheelhouse-v3",
     "amosokello451/corvid-source",
-    "nancyadhiambo/arc3-sft-bench110-v1",
     "nancyadhiambo/arc3-train-wheels-v1",
 }
+REQUIRED_SOURCES = STACK_SOURCES | {"nancyadhiambo/arc3-sft-bench110-v1"}
 
 PILOT_INTRO = """# ARC-AGI-3 SFT pilot -- LoRA on Qwen3.8-27B
 
@@ -76,10 +81,11 @@ def is_qwen38(config):
 WHEELHOUSE = find("requirements.lock").parent
 SERVING_WHEELS = find("transformers-5.8.0-py3-none-any.whl").parent
 TRAIN_WHEELS = find("peft-0.20.0-py3-none-any.whl").parent
-CORPUS = find("sft_bench110_v1.jsonl")
+CORPUS = find(CORPUS_NAME)
+HELDOUT_CORPUS = find(HELDOUT_NAME) if HELDOUT_NAME else None
 MODEL_DIR = find("config.json", is_qwen38).parent
 for label, path in [("wheelhouse", WHEELHOUSE), ("serving wheels", SERVING_WHEELS), ("train wheels", TRAIN_WHEELS),
-                    ("corpus", CORPUS), ("model", MODEL_DIR)]:
+                    ("corpus", CORPUS), ("held-out corpus", HELDOUT_CORPUS), ("model", MODEL_DIR)]:
     print(f"{label:<15} {path}")
 print("model files:", sorted(p.name for p in MODEL_DIR.iterdir() if not p.name.endswith(".safetensors")))
 
@@ -166,6 +172,8 @@ if probe.returncode:
 
 RUN = r'''run_env = dict(ENV, SFT_CORPUS=str(CORPUS), SFT_MODEL_DIR=str(MODEL_DIR), TOKENIZERS_PARALLELISM="false",
                PYTORCH_CUDA_ALLOC_CONF="expandable_segments:True", **RUN_ENV)
+if HELDOUT_CORPUS is not None:
+    run_env["TRAIN_HELDOUT_CORPUS"] = str(HELDOUT_CORPUS)
 report_path = WORK / "__REPORT_NAME__"
 run_env["__REPORT_ENV__"] = str(report_path)
 started = time.time()
@@ -189,11 +197,16 @@ def code_cell(source: str) -> dict:
 
 
 def build(out: Path, metadata_path: Path, *, intro: str, script: str, report_name: str, report_env: str,
-          run_env: dict, sources: tuple[str, ...]) -> None:
+          run_env: dict, sources: tuple[str, ...], corpus_name: str = "sft_bench110_v1.jsonl",
+          heldout_name: str | None = None, required_sources: set[str] = REQUIRED_SOURCES,
+          required_kernels: set[str] = frozenset()) -> None:
     metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
-    missing = REQUIRED_SOURCES - set(metadata.get("dataset_sources", []))
+    missing = required_sources - set(metadata.get("dataset_sources", []))
     if missing:
         raise SystemExit(f"{metadata_path} is missing dataset_sources {sorted(missing)}")
+    missing_kernels = required_kernels - set(metadata.get("kernel_sources", []))
+    if missing_kernels:
+        raise SystemExit(f"{metadata_path} is missing kernel_sources {sorted(missing_kernels)}")
     if metadata.get("enable_internet") or metadata.get("machine_shape") != "NvidiaRtxPro6000":
         raise SystemExit(f"{metadata_path} must pin machine_shape=NvidiaRtxPro6000 with internet off")
     if not any("qwen3.8-27b-bf16" in m for m in metadata.get("model_sources", [])):
@@ -209,11 +222,12 @@ def build(out: Path, metadata_path: Path, *, intro: str, script: str, report_nam
         write_sources += f"(CODE_DIR / {name!r}).write_text({text!r}, encoding='utf-8')\n"
     write_sources += f"RUN_ENV = {run_env!r}\n"
     write_sources += "print('wrote', sorted(p.name for p in CODE_DIR.iterdir()), 'env', RUN_ENV)"
+    locate = f"CORPUS_NAME = {corpus_name!r}\nHELDOUT_NAME = {heldout_name!r}\n" + LOCATE
     install = f"SERVING_ONLY = {SERVING_ONLY!r}\n" + INSTALL
     run = (RUN.replace("__REPORT_NAME__", report_name).replace("__REPORT_ENV__", report_env)
            .replace("__SCRIPT__", script))
 
-    cells = [LOCATE, install, write_sources, run]
+    cells = [locate, install, write_sources, run]
     for index, source in enumerate(cells):
         compile(source, f"cell {index}", "exec")
     for name, text in texts.items():
@@ -226,8 +240,9 @@ def build(out: Path, metadata_path: Path, *, intro: str, script: str, report_nam
                      "language_info": {"name": "python"}},
         "nbformat": 4, "nbformat_minor": 5,
     }
-    out.write_text(json.dumps(notebook, indent=1, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
-    print(f"wrote {out}: {len(cells)} code cells, runs {script}, inlined {sorted(texts)}; env {run_env}")
+    out.write_text(json.dumps(notebook, indent=1, ensure_ascii=True) + "\n", encoding="utf-8", newline="\n")
+    print(f"wrote {out}: {len(cells)} code cells, runs {script}, corpus {corpus_name}, held-out {heldout_name}; "
+          f"inlined {sorted(texts)}; env {run_env}")
 
 
 def main() -> int:

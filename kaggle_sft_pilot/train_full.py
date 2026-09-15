@@ -1,4 +1,4 @@
-"""Full SFT epoch: LoRA on Qwen3.8-27B over the whole community-game corpus, with the pilot's proven pieces.
+"""Full SFT epoch: LoRA on Qwen3.8-27B over a corpus, with the pilot's proven pieces.
 
 What it adds over the pilot, and why each is safe to trust with a 5-6 hour run:
 
@@ -10,12 +10,16 @@ What it adds over the pilot, and why each is safe to trust with a 5-6 hour run:
     than the pilot's 3.73M tokens/GPU-hour ends with an adapter instead of being killed at the session
     limit.
 
-Held-out games are chosen by the same seeded split as the pilot, so `eval_loss_first8` is directly
-comparable with the pilot's 0.340 -> 0.286.
+Held-out data, two ways:
+  * v1 (no TRAIN_HELDOUT_CORPUS): games held out by the pilot's seeded split of the one corpus, so
+    `eval_loss_first8` compares directly with the pilot's 0.340 -> 0.286.
+  * v2 (TRAIN_HELDOUT_CORPUS set): the corpora were already split BY GAME when they were built
+    (kaggle_sft_data/public25_split.json). Every training-corpus sample trains, and the held-out corpus
+    -- entirely different games -- is only ever evaluated. A game in both stops the run.
 
-Environment (the notebook sets it): SFT_CORPUS, SFT_MODEL_DIR, TRAIN_REPORT, TRAIN_MAX_TOKENS,
-TRAIN_EVAL_SAMPLES, TRAIN_LR, TRAIN_LORA_R, TRAIN_SEED, TRAIN_GRAD_ACCUM, TRAIN_WARMUP_UPDATES,
-TRAIN_EVALS, TRAIN_MAX_HOURS, TRAIN_LIMIT_SAMPLES (0 = all).
+Environment (the notebook sets it): SFT_CORPUS, SFT_MODEL_DIR, TRAIN_REPORT, TRAIN_HELDOUT_CORPUS (optional),
+TRAIN_MAX_TOKENS, TRAIN_EVAL_SAMPLES, TRAIN_LR, TRAIN_LORA_R, TRAIN_SEED, TRAIN_GRAD_ACCUM,
+TRAIN_WARMUP_UPDATES, TRAIN_EVALS, TRAIN_MAX_HOURS, TRAIN_LIMIT_SAMPLES (0 = all).
 Writes TRAIN_REPORT, `checkpoints/update_*`, and the final adapter to `sft_adapter/` beside the report.
 """
 
@@ -23,6 +27,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import statistics
 import sys
 import time
@@ -35,6 +40,7 @@ import sft_train_lib as lib  # noqa: E402
 
 STARTED = time.time()
 CORPUS = Path(os.environ.get("SFT_CORPUS", "sft_bench110_v1.jsonl"))
+HELDOUT = Path(os.environ["TRAIN_HELDOUT_CORPUS"]) if os.environ.get("TRAIN_HELDOUT_CORPUS") else None
 MODEL_DIR = Path(os.environ.get("SFT_MODEL_DIR", "."))
 REPORT = Path(os.environ.get("TRAIN_REPORT", "/kaggle/working/train_report.json"))
 OUT_DIR = REPORT.parent
@@ -49,7 +55,8 @@ EVALS = int(os.environ.get("TRAIN_EVALS", "4"))
 MAX_HOURS = float(os.environ.get("TRAIN_MAX_HOURS", "10.0"))
 LIMIT = int(os.environ.get("TRAIN_LIMIT_SAMPLES", "0"))
 
-report: dict = {"config": {"corpus": str(CORPUS), "model_dir": str(MODEL_DIR), "max_tokens": MAX_TOKENS,
+report: dict = {"config": {"corpus": str(CORPUS), "heldout_corpus": str(HELDOUT) if HELDOUT else None,
+                           "model_dir": str(MODEL_DIR), "max_tokens": MAX_TOKENS,
                            "eval_samples": EVAL_N, "lr": LR, "lora_r": RANK, "seed": SEED,
                            "grad_accum": GRAD_ACCUM, "warmup_updates": WARMUP_UPDATES, "evals": EVALS,
                            "max_hours": MAX_HOURS, "limit_samples": LIMIT},
@@ -89,12 +96,25 @@ def main() -> int:
 
     stage("corpus")
     samples = [json.loads(line) for line in CORPUS.open(encoding="utf-8")]
-    eval_games, pool_train, pool_held = lib.split_by_game(samples, SEED)
+    if HELDOUT is not None:
+        rng = random.Random(SEED)
+        pool_train = samples
+        rng.shuffle(pool_train)
+        pool_held = [json.loads(line) for line in HELDOUT.open(encoding="utf-8")]
+        rng.shuffle(pool_held)
+        eval_games = sorted({s["game"] for s in pool_held})
+        overlap = set(eval_games) & {s["game"] for s in pool_train}
+        if overlap:
+            raise RuntimeError(f"held-out games also appear in the training corpus: {sorted(overlap)}")
+    else:
+        eval_games, pool_train, pool_held = lib.split_by_game(samples, SEED)
     del samples
     if LIMIT:
         pool_train = pool_train[:LIMIT]
     eval_set = lib.take_encoded(pool_held, EVAL_N, encode)
-    report["split"] = {"eval_games": eval_games, "train_samples": len(pool_train), "eval_samples": len(eval_set),
+    report["split"] = {"mode": "pre-split corpora" if HELDOUT else "seeded game split",
+                       "eval_games": eval_games, "train_samples": len(pool_train), "eval_samples": len(eval_set),
+                       "train_games": len({s["game"] for s in pool_train}),
                        "eval_mean_tokens": int(statistics.mean(e["n_tokens"] for e in eval_set))}
     log(f"split: {report['split']}")
 
