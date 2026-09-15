@@ -188,7 +188,10 @@ def main() -> int:
     if not meta.get("id", "").startswith("nancyadhiambo/"):
         raise SystemExit("the evaluation runs on the teammate account's quota")
 
-    OUT.write_text(json.dumps(notebook, indent=1, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+    # ASCII-escaped: the Kaggle CLI on Windows reads the notebook with the locale codec (cp1252), and a
+    # raw non-ASCII character from the base notebook made the first push fail with "'charmap' codec
+    # can't decode byte 0x9d". The Corvid notebook stays pushable the same way.
+    OUT.write_text(json.dumps(notebook, indent=1, ensure_ascii=True) + "\n", encoding="utf-8", newline="\n")
     print(f"wrote {OUT.name}: {len(cells)} cells; setup patches {[p[0] for p in PATCHES]} verified against "
           f"the bundle and compiled; kernel source {TRAIN_KERNEL}")
     return 0

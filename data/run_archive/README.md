@@ -165,6 +165,26 @@ already captures (`tool_agent.py:1333`) and `_accumulate_usage_tokens` already p
 assuming a cause. At the measured 1.489 that converts the 28,160 budget into ~28,160 real
 tokens against today's 18,914 — **+49% history**, with 4,608 tokens of generation headroom.
 
+## SFT full epoch — held-out loss −14.8%, most of it in the first quarter
+
+2026-09-15, `nancyadhiambo/arc3-sft-train-v1`, archived as `data/run_traces/sfttrain_v1` (report and
+adapter configs; the 445 MB adapter stays on Kaggle as that kernel's output). LoRA r=16, lr 2e-4, gradient
+accumulation 4, warmup 10 updates and cosine decay to 10%, cap 16,384 tokens, held-out games drawn with the
+pilot's seed.
+
+| | measured |
+|---|---|
+| rehearsal on the 4-layer random model | passed: 2 updates, 2 evals, a real checkpoint written |
+| trained | 1,301 samples (6 skipped as too long, 1 OOM), 325 updates, 17.2M tokens / 2.7M target, **4.34 h** |
+| speed / memory | 1,111 tokens/s; **peak 93.0 GB of 95** (the pilot's 74.7 GB was on 64 samples) |
+| held-out loss, 48 samples from 7 unseen games | **0.3816** -> 0.3346 -> 0.3307 -> 0.3271 -> **0.3253** at 1/4, 2/4, 3/4, end |
+| the pilot's 8 samples | 0.340 -> **0.2795** (the pilot reached 0.286 on 64 samples) |
+
+Two readings worth keeping. The gain is monotone but front-loaded: 85% of the drop arrives by the first
+quarter, so a second epoch on this corpus is a weak lever. Memory headroom is gone: at 93 GB peak, a
+longer token cap would need a smaller rank or activation offload. As with the pilot, this is imitation
+loss on winning turns, not play. The 3-pass evaluation (`kaggle_sft_eval/`) is the gate.
+
 ## SFT pilot — LoRA on Qwen3.8-27B fits, trains at 3.7M tokens/GPU-hour, and lowers held-out loss. GO.
 
 2026-09-14, `nancyadhiambo/arc3-sft-pilot` v3 (team account), archived as
