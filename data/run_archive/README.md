@@ -165,6 +165,58 @@ already captures (`tool_agent.py:1333`) and `_accumulate_usage_tokens` already p
 assuming a cause. At the measured 1.489 that converts the 28,160 budget into ~28,160 real
 tokens against today's 18,914 — **+49% history**, with 4,608 tokens of generation headroom.
 
+## SFT adapter evaluation — served correctly, levels −40%. Killed.
+
+2026-09-15, `nancyadhiambo/arc3-sft-eval-v1` (`kaggle_sft_eval/`), archived as `data/run_traces/sfteval_v1`.
+The Corvid harness exactly as `baseline3x_v23` (novelty-gate tree, FP8 Qwen3.8-27B, 3 passes, full budget),
+with every analyzer request routed through the full-epoch LoRA adapter as `corvid-sft`.
+
+**Mechanism, read first: fired.** vLLM logged `Loaded new LoRA adapter: name 'corvid-sft'` and listed it at
+`/v1/models`, the in-setup smoke request answered through it, and **75 of 75** prompt snapshots read
+`model: corvid-sft` (control: 75 of 75 `Qwen/Qwen3.8-27B-FP8`).
+
+| | `baseline3x_v23` | `sfteval_v1` |
+|---|---|---|
+| levels per pass | 33 / 30 / 29 (mean 30.7, sd 2.08) | **16 / 22 / 17 (mean 18.3, sd 3.21)** |
+| levels beyond each game-run's first | 40 | **12** |
+| game-runs clearing a first level | 52 | 43 |
+| `paired_compare` levels | | delta -0.48/game, 90% CI [-0.76, -0.24], won 0 / lost 8 / tied 17 |
+| dead-action rate (`gate_from_events`) | 42.7% | **52.1%** |
+| level-ups per 100 actions | 1.20 | **0.80** |
+| idle-turn rate | 48.9% | 41.6% |
+| analyzer calls that captured an action | 50.3% | 59.1% |
+| python tool calls containing `action(` | 43.6% | **51.8%** (training targets: 57%) |
+| tool-call format / markup as text | 98.2% / 0% | 96.6% / 0% |
+| median reasoning chars per response | 3,876 | 3,802 |
+| decode tok/s / prefill tok/s / prefix cache | 419.5 / 2,447 / 38.9% | 414.0 / 1,805 / 44.7% |
+| actions / tokens | 7,666 / 8.19M | 6,836 / 6.45M |
+
+Levels fell 12.4 per pass, about 5.6 SE on the difference of pass means. The kill criterion (no gain at
+n=3) fired decisively.
+
+**What it was not.** Not serving: decode throughput is unchanged (the summary's lower job-level
+tokens/sec reflects fewer tokens, not a slower server; LoRA did cost ~26% of prefill throughput).
+Not formatting: tool calls stay intact, no markup leaks into text, and reasoning length is unchanged.
+
+**What it was: the adapter learned to act sooner.** The share of tool calls that execute actions rose
+43.6% -> 51.8%, idle turns fell, and those extra actions were worse: dead actions +9.4 pp, level-ups per
+100 actions -33%, and levels beyond the first down 70%. That matches the corpus. 57% of the targets
+called `action()`, and they were drawn from *winning* segments of *easier* community games (16x16,
+3-7 levels), where acting quickly works. On the public 25, inspection is what finds the rule.
+
+**The lesson worth more than the arm.** Held-out imitation loss fell 14.8% while levels fell 40%.
+Imitation loss on self-generated winning turns did not predict play, and on this corpus it pointed the
+wrong way. Never fund an SFT variant on loss alone.
+
+**Unresolved, and untested here.** The adapter was trained on bf16 weights and served on the FP8 repack.
+The corpus came from a `history-compaction`-on run, with tool messages rebuilt from transcripts. Either
+could contribute, but neither explains the direction of the behavioural shift.
+
+**Do not publish or submit this adapter.** Any further SFT must change the *data* (e.g. match the
+target set's difficulty, keep inspection turns, weight by efficiency), not the optimiser, and should be
+gated first on a cheap behavioural proxy (act/inspect share on replayed prompts) before another
+6.6-hour evaluation.
+
 ## SFT full epoch — held-out loss −14.8%, most of it in the first quarter
 
 2026-09-15, `nancyadhiambo/arc3-sft-train-v1`, archived as `data/run_traces/sfttrain_v1` (report and
