@@ -29,9 +29,15 @@ def main() -> int:
     parser.add_argument("corpus", type=Path)
     parser.add_argument("--holdout", nargs="*", type=Path, default=[REPO / "data" / "run_traces" / "baseline3x_v23"])
     parser.add_argument("--embedded-images", action="store_true", help="corpus was built with --embed-images")
+    parser.add_argument("--split", type=Path, help="v2: JSON of game lists; games under --forbid must not appear")
+    parser.add_argument("--forbid", help="which list in --split is forbidden in this corpus (e.g. heldout)")
     args = parser.parse_args()
     holdout = {p.name.removesuffix("_events.jsonl").rpartition("_p")[0]
                for run in args.holdout for p in run.rglob("*_events.jsonl")}
+    if args.split or args.forbid:
+        if not (args.split and args.forbid):
+            raise SystemExit("--split and --forbid go together")
+        holdout |= set(json.loads(args.split.read_text(encoding="utf-8"))[args.forbid])
 
     problems: Counter = Counter()
     examples: dict[str, str] = {}

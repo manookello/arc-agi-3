@@ -1,8 +1,11 @@
 """Build a rejection-sampled SFT corpus from Corvid/Duck run transcripts. No GPU, nothing uploaded.
 
 Usage:
+    # v1: community games, public 25 held out
     python tools/build_sft_dataset.py data/run_traces/bench110_v2 --out data/sft_bench110_v1.jsonl
-    python tools/build_sft_dataset.py RUN [RUN ...] --holdout data/run_traces/baseline3x_v23 --stats-only
+    # v2: public-25 train half only, action-calling targets rebalanced to the base rate
+    python tools/build_sft_dataset.py RUN [RUN ...] --split kaggle_sft_data/public25_split.json --games train \
+        --holdout --action-share 0.436 --out sft_public25_v2_train.jsonl --stats-out stats.json
 
 What a sample is. Every analyzer call in a published run is logged in `transcripts/<game>_p<k>.txt`:
 the system prompt, the user prompt, and for each model response its reasoning, any assistant
@@ -15,13 +18,19 @@ how many history messages the harness carried forward. One call becomes one samp
 with the loss on this call's assistant messages that made a tool call. History is replayed call by
 call with the harness's OWN trimming code, lifted out of the generated tool_agent.py by AST (the
 same approach as tools/test_level_memory.py), so the reconstruction cannot drift from the harness.
+tools/test_sft_replay.py proves it against the runs' own prompt snapshots.
 
 What is kept (the rejection sampling). Only calls inside a level segment that ENDED in a completed
-level: the call's next action M satisfies previous_completion < M <= completion. Play after a
-game-run's last completion never produced a level and is dropped.
+level: the call's next action M satisfies previous_completion < M <= completion.
 
-What is held out. Every game id that appears in a --holdout run is excluded (default: the public 25
-via baseline3x_v23), so the offline benchmark stays a clean test.
+Which games. Either every game except those in --holdout runs (v1: the public 25 via baseline3x_v23),
+or exactly the games a --split file lists under --games (v2: one half of the public 25).
+
+--action-share (v2). The v1 adapter learned to act sooner: 57% of its targets called `action()`
+against 43.6% of the base model's tool calls, and its play shifted the same way and lost 40% of its
+levels. With --action-share X, a seeded random subset of action-calling targets is demoted to plain
+context (kept in the window, dropped from the loss) until they make up X of all targets. A sample left
+with no targets is dropped.
 
 Known approximations, recorded per sample and in the stats:
   * tool messages reached the model as JSON (`_render_tool_payload`); transcripts log a readable
@@ -29,8 +38,11 @@ Known approximations, recorded per sample and in the stats:
     `error` payload. They are context only -- never a loss target.
   * the board image is stored as a 64x64 hex grid (`image_board`), rendered at train time with the
     harness's ARC_COLOR_MAP at MULTIMODAL_UPSCALE=4. Pass --embed-images to store PNG data URLs.
-  * runs made with `history-compaction` on (bench110_v2 is one) saw a pinned digest after the
-    system prompt; samples are rebuilt in the current, compaction-off format.
+  * runs made with `history-compaction` on saw a pinned digest after the system prompt; samples are
+    rebuilt in the current, compaction-off format.
+
+SFT_HARNESS_DIR overrides where tool_agent.py and vision_context.py are read from (on Kaggle, the
+mounted corvid-source bundle).
 """
 
 from __future__ import annotations
@@ -40,6 +52,9 @@ import ast
 import base64
 import io
 import json
+import math
+import os
+import random
 import re
 import sys
 from collections import Counter
@@ -47,7 +62,8 @@ from pathlib import Path
 from typing import Any
 
 REPO = Path(__file__).resolve().parent.parent
-AGENT = REPO / "notebooks" / "corvid-source" / "src" / "ARC3-Inference" / "inference" / "agent"
+AGENT = Path(os.environ.get("SFT_HARNESS_DIR") or
+             REPO / "notebooks" / "corvid-source" / "src" / "ARC3-Inference" / "inference" / "agent")
 TOOL_AGENT = AGENT / "tool_agent.py"
 VISION = AGENT / "vision_context.py"
 
@@ -84,8 +100,10 @@ def load_harness() -> tuple[type, dict]:
             methods.extend(n for n in node.body if isinstance(n, ast.FunctionDef) and n.name in want_methods)
     missing = want_methods - {m.name for m in methods}
     if missing:
-        raise SystemExit(f"tool_agent.py is missing {sorted(missing)}; regenerate corvid-source")
-    stub = ast.ClassDef(name="Trimmer", bases=[], keywords=[], body=methods, decorator_list=[], type_params=[])
+        raise SystemExit(f"{TOOL_AGENT} is missing {sorted(missing)}; regenerate corvid-source")
+    # `type_params` exists on ast.ClassDef only from Python 3.12; Kaggle's CPU image may be older.
+    extra = {"type_params": []} if "type_params" in ast.ClassDef._fields else {}
+    stub = ast.ClassDef(name="Trimmer", bases=[], keywords=[], body=methods, decorator_list=[], **extra)
     module = ast.Module(body=[*module_body, stub], type_ignores=[])
     ast.fix_missing_locations(module)
     ns: dict = {"json": json, "Any": Any}
@@ -99,7 +117,7 @@ def load_color_map() -> dict[int, tuple[int, int, int]]:
         target = getattr(node, "target", None) or (node.targets[0] if isinstance(node, ast.Assign) else None)
         if isinstance(target, ast.Name) and target.id == "ARC_COLOR_MAP":
             return ast.literal_eval(node.value)
-    raise SystemExit("ARC_COLOR_MAP not found in vision_context.py")
+    raise SystemExit(f"ARC_COLOR_MAP not found in {VISION}")
 
 
 def board_hex(board: list[list[int]]) -> list[str]:
@@ -132,7 +150,7 @@ def parse_calls(text: str) -> list[dict]:
         marks = list(SECTION.finditer(body))
         sections = [(m.group(1), body[m.end(): marks[j + 1].start() if j + 1 < len(marks) else len(body)].strip("\n"))
                     for j, m in enumerate(marks)]
-        calls.append({"step": int(head.group(1)), "action": int(head.group(2)), "sections": sections})
+        calls.append({"index": i, "step": int(head.group(1)), "action": int(head.group(2)), "sections": sections})
     return calls
 
 
@@ -315,93 +333,142 @@ def replay(transcript_text: str, boards: dict[int, list[str]], completions: list
             history = trimmer._drop_until_first_user_message(call_list[-n:] if n else [])
 
 
-def build(runs: list[Path], holdout: set[str], out: Path | None, embed: bool, stats_only: bool) -> None:
+def calls_action(message: dict) -> bool:
+    for tool_call in message.get("tool_calls") or []:
+        try:
+            if "action(" in json.loads(tool_call["function"]["arguments"]).get("code", ""):
+                return True
+        except (json.JSONDecodeError, AttributeError):
+            continue
+    return False
+
+
+def rebalance(samples: list[dict], share: float, seed: int, stats: Counter) -> list[dict]:
+    """Demote a seeded random subset of action-calling targets until they are `share` of all targets."""
+    action_targets = [(s["id"], i) for s in samples for i in s["loss_message_indices"] if calls_action(s["messages"][i])]
+    other = sum(len(s["loss_message_indices"]) for s in samples) - len(action_targets)
+    stats["targets before rebalance"] = len(action_targets) + other
+    stats["action-calling targets before rebalance"] = len(action_targets)
+    keep = len(action_targets) if share >= 1 else min(len(action_targets), math.floor(share * other / (1 - share)))
+    rng = random.Random(seed)
+    demote = set(rng.sample(sorted(action_targets), len(action_targets) - keep))
+    out = []
+    for sample in samples:
+        kept_indices = [i for i in sample["loss_message_indices"] if (sample["id"], i) not in demote]
+        if not kept_indices:
+            stats["samples dropped (no targets left)"] += 1
+            continue
+        sample["loss_message_indices"] = kept_indices
+        out.append(sample)
+    stats["action-calling targets demoted to context"] = len(demote)
+    return out
+
+
+def build(runs: list[Path], games: set[str] | None, holdout: set[str], out: Path | None, embed: bool,
+          stats_only: bool, action_share: float | None, seed: int, stats_out: Path | None) -> None:
     ctx = harness_context()
     colors, tools, exact_images = ctx["colors"], ctx["tools"], ctx["exact_images"]
 
     stats: Counter = Counter()
     games_used: Counter = Counter()
+    samples: list[dict] = []
+    for run in runs:
+        events_by_stem = {p.name.removesuffix("_events.jsonl"): p for p in run.rglob("*_events.jsonl")}
+        for transcript in sorted(run.rglob("transcripts/*.txt")):
+            stem = transcript.stem
+            game, _, pass_tag = stem.rpartition("_p")
+            if game in holdout:
+                stats["game-runs excluded (holdout)"] += 1
+                continue
+            if games is not None and game not in games:
+                stats["game-runs excluded (not in --games)"] += 1
+                continue
+            events = events_by_stem.get(stem)
+            if events is None:
+                stats["game-runs without events"] += 1
+                continue
+            boards, completions = read_events(events)
+            stats["game-runs"] += 1
+            stats["levels completed"] += len(completions)
+            for item in replay(transcript.read_text(encoding="utf-8", errors="replace"),
+                               boards, completions, ctx, stats):
+                call, parsed, hex_rows, segment = item["call"], item["parsed"], item["hex_rows"], item["segment"]
+                system_msg, carried = item["system_msg"], item["carried"]
+                targets = [i for i, m in enumerate(parsed["messages"]) if m["role"] == "assistant" and m.get("tool_calls")]
+                if parsed["error"] or segment is None or not targets or hex_rows is None:
+                    stats["calls rejected"] += 1
+                    continue
+
+                def stored(message: dict, board: list[str] | None) -> dict:
+                    """Every image turn in one form: a hex board, or a PNG data URL with --embed-images."""
+                    if message["role"] != "user" or not isinstance(message["content"], list):
+                        return message
+                    parts = [p for p in message["content"] if p.get("type") == "text"]
+                    if board is None:
+                        stats["carried image turns without a board"] += 1
+                    elif embed:
+                        parts.append({"type": "image_url", "image_url": {"url": png_data_url(board, colors)}})
+                    else:
+                        parts.append({"type": "image_board", "image_board": board, "upscale": UPSCALE})
+                    return {"role": "user", "content": parts}
+
+                boards = item["boards"]
+                carried_out = [stored(m, boards.get(id(m))) for m in carried]
+                messages = [system_msg, *carried_out, stored(item["user_for_trim"], hex_rows), *parsed["messages"]]
+                offset = 2 + len(carried)
+                samples.append({
+                    "id": f"{run.name}/{stem}/c{call['index']}_s{call['step']}_a{call['action']}",
+                    "run": run.name, "game": game, "pass": int(pass_tag or 0),
+                    "level": segment[0], "segment_actions": segment[1],
+                    "analysis_step": call["step"], "action": call["action"],
+                    "messages": messages, "loss_message_indices": [offset + i for i in targets], "tools": tools,
+                    "notes": {"tool_messages": "rebuilt from transcript rendering",
+                              "image_costing": "exact" if exact_images else "stand-in"},
+                })
+                games_used[game] += 1
+
+    if action_share is not None:
+        samples = rebalance(samples, action_share, seed, stats)
+
     handle = None if stats_only or out is None else out.open("w", encoding="utf-8", newline="\n")
     try:
-        for run in runs:
-            events_by_stem = {p.name.removesuffix("_events.jsonl"): p for p in run.rglob("*_events.jsonl")}
-            for transcript in sorted(run.rglob("transcripts/*.txt")):
-                stem = transcript.stem
-                game, _, pass_tag = stem.rpartition("_p")
-                if game in holdout:
-                    stats["game-runs excluded (holdout)"] += 1
-                    continue
-                events = events_by_stem.get(stem)
-                if events is None:
-                    stats["game-runs without events"] += 1
-                    continue
-                boards, completions = read_events(events)
-                stats["game-runs"] += 1
-                stats["levels completed"] += len(completions)
-                for item in replay(transcript.read_text(encoding="utf-8", errors="replace"),
-                                   boards, completions, ctx, stats):
-                    call, parsed, hex_rows, segment = item["call"], item["parsed"], item["hex_rows"], item["segment"]
-                    system_msg, carried = item["system_msg"], item["carried"]
-                    targets = [i for i, m in enumerate(parsed["messages"]) if m["role"] == "assistant" and m.get("tool_calls")]
-                    if parsed["error"] or segment is None or not targets or hex_rows is None:
-                        stats["calls rejected"] += 1
-                        continue
-
-                    def stored(message: dict, board: list[str] | None) -> dict:
-                        """Every image turn in one form: a hex board, or a PNG data URL with --embed-images."""
-                        if message["role"] != "user" or not isinstance(message["content"], list):
-                            return message
-                        parts = [p for p in message["content"] if p.get("type") == "text"]
-                        if board is None:
-                            stats["carried image turns without a board"] += 1
-                        elif embed:
-                            parts.append({"type": "image_url", "image_url": {"url": png_data_url(board, colors)}})
-                        else:
-                            parts.append({"type": "image_board", "image_board": board, "upscale": UPSCALE})
-                        return {"role": "user", "content": parts}
-
-                    boards = item["boards"]
-                    carried_out = [stored(m, boards.get(id(m))) for m in carried]
-                    messages = [system_msg, *carried_out, stored(item["user_for_trim"], hex_rows), *parsed["messages"]]
-                    offset = 2 + len(carried)
-                    loss = [offset + i for i in targets]
-                    target_chars = sum(len(messages[i].get("reasoning_content") or "") + len(messages[i].get("content") or "")
-                                       + sum(len(t["function"]["arguments"]) for t in messages[i]["tool_calls"])
-                                       for i in loss)
-                    # Images cost the model ~64 tokens each (256x256 px, patch 16, 2x2 merge), not their
-                    # storage size, so count text by characters and images by that constant.
-                    images = sum(1 for m in messages if m["role"] == "user" and isinstance(m["content"], list))
-                    text_only = [{**m, "content": [p for p in m["content"] if p.get("type") == "text"]}
-                                 if m["role"] == "user" and isinstance(m["content"], list) else m for m in messages]
-                    prompt_chars = len(json.dumps(text_only, ensure_ascii=False)) - target_chars
-                    stats["samples"] += 1
-                    stats["loss targets"] += len(loss)
-                    stats["image turns"] += images
-                    stats["approx target tokens"] += target_chars // 4
-                    stats["approx context tokens"] += prompt_chars // 4 + 64 * images
-                    games_used[game] += 1
-                    if handle:
-                        handle.write(json.dumps({
-                            "id": f"{run.name}/{stem}/s{call['step']}_a{call['action']}",
-                            "run": run.name, "game": game, "pass": int(pass_tag or 0),
-                            "level": segment[0], "segment_actions": segment[1],
-                            "analysis_step": call["step"], "action": call["action"],
-                            "messages": messages, "loss_message_indices": loss, "tools": tools,
-                            "notes": {"tool_messages": "rebuilt from transcript rendering",
-                                      "image_costing": "exact" if exact_images else "stand-in"},
-                        }, ensure_ascii=False) + "\n")
+        for sample in samples:
+            loss = sample["loss_message_indices"]
+            messages = sample["messages"]
+            target_chars = sum(len(messages[i].get("reasoning_content") or "") + len(messages[i].get("content") or "")
+                               + sum(len(t["function"]["arguments"]) for t in messages[i]["tool_calls"])
+                               for i in loss)
+            # Images cost the model ~64 tokens each (256x256 px, patch 16, 2x2 merge), not their storage
+            # size, so count text by characters and images by that constant.
+            images = sum(1 for m in messages if m["role"] == "user" and isinstance(m["content"], list))
+            text_only = [{**m, "content": [p for p in m["content"] if p.get("type") == "text"]}
+                         if m["role"] == "user" and isinstance(m["content"], list) else m for m in messages]
+            prompt_chars = len(json.dumps(text_only, ensure_ascii=False)) - target_chars
+            stats["samples"] += 1
+            stats["loss targets"] += len(loss)
+            stats["action-calling targets"] += sum(1 for i in loss if calls_action(messages[i]))
+            stats["image turns"] += images
+            stats["approx target tokens"] += target_chars // 4
+            stats["approx context tokens"] += prompt_chars // 4 + 64 * images
+            if handle:
+                handle.write(json.dumps(sample, ensure_ascii=False) + "\n")
     finally:
         if handle:
             handle.close()
 
     print(f"=== SFT corpus from {', '.join(r.name for r in runs)}")
-    for key in ("game-runs", "game-runs excluded (holdout)", "game-runs without events", "levels completed",
-                "calls parsed", "calls rejected", "calls ending in an error (history kept)",
-                "calls without a board", "calls missing system or user prompt", "tool calls without parsable code",
-                "carried image turns without a board", "samples", "loss targets", "image turns",
-                "approx context tokens", "approx target tokens"):
+    for key in ("game-runs", "game-runs excluded (holdout)", "game-runs excluded (not in --games)",
+                "game-runs without events", "levels completed", "calls parsed", "calls rejected",
+                "calls ending in an error (history kept)", "calls without a board",
+                "calls missing system or user prompt", "tool calls without parsable code",
+                "carried image turns without a board", "targets before rebalance",
+                "action-calling targets before rebalance", "action-calling targets demoted to context",
+                "samples dropped (no targets left)", "samples", "loss targets", "action-calling targets",
+                "image turns", "approx context tokens", "approx target tokens"):
         if stats[key] or key in ("samples", "loss targets"):
             print(f"  {key:<42} {stats[key]:>12,}")
+    if stats["loss targets"]:
+        print(f"  {'action-calling share of targets':<42} {stats['action-calling targets'] / stats['loss targets']:>12.1%}")
     print("  (token counts: text chars/4 + 64 per image -- an estimate until the Qwen tokenizer counts them)")
     if stats["samples"]:
         print(f"  {'mean context tokens / sample':<42} {stats['approx context tokens'] // stats['samples']:>12,}")
@@ -410,22 +477,40 @@ def build(runs: list[Path], holdout: set[str], out: Path | None, embed: bool, st
     print(f"  image costing in trim replay               {'exact PNG' if exact_images else 'stand-in (PIL missing)'}")
     if handle:
         print(f"  wrote {out}")
+    if stats_out is not None:
+        stats_out.write_text(json.dumps({"stats": dict(stats), "games": dict(games_used),
+                                         "action_share_target": action_share, "seed": seed}, indent=2),
+                             encoding="utf-8")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("runs", nargs="+", type=Path)
     parser.add_argument("--holdout", nargs="*", type=Path, default=[REPO / "data" / "run_traces" / "baseline3x_v23"])
+    parser.add_argument("--split", type=Path, help="JSON with game-id lists, e.g. kaggle_sft_data/public25_split.json")
+    parser.add_argument("--games", help="which list in --split to build from (e.g. train or heldout)")
+    parser.add_argument("--action-share", type=float, help="rebalance action-calling targets to this share")
+    parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--out", type=Path, default=None)
+    parser.add_argument("--stats-out", type=Path, default=None)
     parser.add_argument("--embed-images", action="store_true")
     parser.add_argument("--stats-only", action="store_true")
     args = parser.parse_args()
+    games = None
+    if args.split or args.games:
+        if not (args.split and args.games):
+            raise SystemExit("--split and --games go together")
+        games = set(json.loads(args.split.read_text(encoding="utf-8"))[args.games])
+        print(f"games: {len(games)} from {args.split.name}[{args.games!r}]")
     holdout = {p.name.removesuffix("_events.jsonl").rpartition("_p")[0]
                for run in args.holdout for p in run.rglob("*_events.jsonl")}
-    if args.holdout and not holdout:
+    if games is None and args.holdout and not holdout:
         raise SystemExit(f"holdout runs {args.holdout} contain no events -- refusing to build without a holdout")
+    if games is not None and holdout & games:
+        raise SystemExit(f"--games overlaps --holdout: {sorted(holdout & games)}; pass --holdout with no runs")
     print(f"holdout: {len(holdout)} game ids from {[p.name for p in args.holdout]}")
-    build(args.runs, holdout, args.out, args.embed_images, args.stats_only)
+    build(args.runs, games, holdout, args.out, args.embed_images, args.stats_only, args.action_share, args.seed,
+          args.stats_out)
     return 0
 
 
