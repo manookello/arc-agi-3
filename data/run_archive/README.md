@@ -165,6 +165,44 @@ already captures (`tool_agent.py:1333`) and `_accumulate_usage_tokens` already p
 assuming a cause. At the measured 1.489 that converts the 28,160 budget into ~28,160 real
 tokens against today's 18,914 — **+49% history**, with 4,608 tokens of generation headroom.
 
+## SFT v2 — pre-registered 2026-09-16, before its gate or evaluation ran
+
+v1 failed on its **data**: its targets were 57% action calls, taken from winning turns on easier community
+games, and it learned to act sooner. v2 keeps v1's stack and hyperparameters and changes only the data.
+
+* **Sources:** Qwen3.8-27B-FP8's own play on the public 25 (`baseline3x_v23`,
+  `calib_keithtyser_fp8_LB2.18`, `compaction_v23`; 125 game-runs, 147 levels), uploaded as
+  `nancyadhiambo/arc3-public25-traces-v1`. Excluded: the Flash-Next NVFP4 runs (a different model),
+  `levelmemory_v24` (the killed arm's prompt tags), and `sfteval_v1` (the adapter's own play).
+* **Split by game** (`kaggle_sft_data/public25_split.json`: pairs ranked by completed levels, one game of
+  each pair to each side by a seeded coin): train 13 games / 72 levels, held-out 12 games / 75 levels.
+* **Rebalanced:** action-calling targets were 56.1% before rebalancing, the same bias again. Demoted to
+  43.6%, the base model's share: 987 samples, 1,202 targets. Held-out corpus 857 samples, untouched.
+  Built on Kaggle CPU (`nancyadhiambo/arc3-sft-data-v2`), with replay fidelity 98.7 / 98.0 / 98.7% and
+  both leak checks passing.
+* **Training:** `nancyadhiambo/arc3-sft-train-v2`, same LoRA r=16, lr 2e-4, accumulation 4, cap 16,384.
+
+**Gate 1, behavioural** (`kaggle_sft_proxy/`, ~45 min). 150 held-out public-game first requests go to the
+base model and the adapter, same seed. PASS if the adapter's act share is at most +3 pp above the base
+model's (paired, bootstrap CI reported) and its tool-call share at most 2 pp below. **Calibration first:**
+`arc3-sft-proxy-v1calib` must FAIL the known-bad v1 adapter (+8.2 pp in live play). If it passes v1, the
+gate is not trusted with v2 and v2 goes straight to Gate 2 or is dropped.
+
+**Gate 2, levels on the held-out 12 games only** (`kaggle_sft_eval/v2/`, 3 passes, ~4.4 h). The
+evaluation plays exactly the 12 held-out games, so every level is on a game v2 never trained on. Measured
+with `tools/heldout_levels.py` against the control on the same 12 games:
+
+| held-out 12 | levels per pass | mean | beyond first |
+|---|---|---|---|
+| `baseline3x_v23` (control) | 16 / 17 / 13 | **15.3** (sd 2.08) | 21 |
+| `sfteval_v1` (v1 adapter) | 9 / 12 / 9 | 10.0 | 9 |
+
+* **Mechanism:** 36/36 prompt snapshots read `model: corvid-sft`.
+* **Predicted:** at least parity. The honest prior after v1 is "no gain". A result counts only if the
+  per-pass mean clears 15.3 by more than noise (sd ~2 per pass, so about +3.5 levels per pass).
+* **Kill:** per-pass mean <= 15.3. Then post-training on self-generated trajectories stops here.
+* **Reported, not gated:** act share of tool calls, dead-action rate, levels beyond the first.
+
 ## SFT adapter evaluation — served correctly, levels −40%. Killed.
 
 2026-09-15, `nancyadhiambo/arc3-sft-eval-v1` (`kaggle_sft_eval/`), archived as `data/run_traces/sfteval_v1`.
