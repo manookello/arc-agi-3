@@ -165,6 +165,29 @@ already captures (`tool_agent.py:1333`) and `_accumulate_usage_tokens` already p
 assuming a cause. At the measured 1.489 that converts the 28,160 budget into ~28,160 real
 tokens against today's 18,914 — **+49% history**, with 4,608 tokens of generation headroom.
 
+## SFT v2 trained; the behavioural gate as first specified cannot resolve its own calibration
+
+2026-09-16. Both runs completed on the teammate account.
+
+**Training** (`nancyadhiambo/arc3-sft-train-v2`, archived `data/run_traces/sfttrain_v2`): 982 samples,
+245 updates, 3.45 h at 1,097 tokens/s, peak 90.1 GB, 1 OOM, 4 samples too long. Held-out loss (48 samples
+from the 12 games it never trained on) **0.3573 -> 0.3046, -14.8%** -- the same drop v1 posted before
+losing 40% of its levels, which is exactly why loss is not the gate.
+
+**Calibration** (`arc3-sft-proxy-v1calib`, 150 prompts at the harness's temperature 0.6): the known-bad v1
+adapter measured **+3.3 pp act share** (base 44.7% -> 48.0%), 90% CI **[-2.7, +9.3] pp**, tool-call share
+unchanged. It "failed" the +3 pp threshold by 0.3 pp on an interval that contains zero, while its shift in
+live play was +8.2 pp. **Sampling noise dominates at this size**: a v2 result of +2.9 pp would have
+"passed" while being statistically indistinguishable from the adapter we killed. The gate as written is
+not evidence either way, and was not trusted.
+
+**Fix, before v2 is measured.** `kaggle_sft_proxy/` now serves the base model and every adapter from one
+vLLM instance and decodes **greedily** (temperature 0), so each prompt yields one deterministic answer per
+model and a difference between models is a policy difference rather than sampling luck. v1 and v2 are
+measured in the same run on the same prompts: v1 calibrates the instrument, and if v1 shows no clear
+positive shift there, the gate is discarded and the 12-game evaluation decides alone. Cost ~45 min: the
+calibration run's median response was 95-107 s at concurrency 24.
+
 ## SFT v2 — pre-registered 2026-09-16, before its gate or evaluation ran
 
 v1 failed on its **data**: its targets were 57% action calls, taken from winning turns on easier community
