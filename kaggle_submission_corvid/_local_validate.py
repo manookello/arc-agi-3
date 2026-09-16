@@ -470,7 +470,8 @@ def main() -> int:
         check("motion: the prompt tells the model the field exists",
               "moved']" in prompts_src or '`moved`' in prompts_src)
 
-    RUNTIME_MARKERS = {"serving-v31": "--no-enable-chunked-prefill"}
+    RUNTIME_MARKERS = {"serving-v31": "--no-enable-chunked-prefill",
+                       "analyzer-temp-03": "'LOCAL_ANALYZER_TEMPERATURE': '0.3'"}
     for arm, marker in RUNTIME_MARKERS.items():
         present = marker in setup_src
         check(f"arm `{arm}` reaches setup_commands.json (the file Kaggle runs)",

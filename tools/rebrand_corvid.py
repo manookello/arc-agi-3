@@ -305,7 +305,25 @@ VISION = "src/ARC3-Inference/inference/agent/vision_context.py"
 # (40 -> 21): the previous level's world model misleads the model on a new layout, so the stock
 # wipe is load-bearing. Archived as data/run_traces/levelmemory_v24. The tree is back to
 # baseline3x_v23's novelty-gate-only config.
-ACTIVE_ARMS: set = {"novelty-gate"}
+#
+# 2026-09-16: `analyzer-temp-03` goes ON -- the Phase 3 sampling arm. Analyzer temperature
+# 0.6 -> 0.3; top_p, top_k, max_output and the context window do not move. `novelty-gate` stays
+# because the control ran with it: baseline3x_v23's own corvid_setup_env.json records
+# LOCAL_ANALYZER_TEMPERATURE 0.6, and its artifacts carry 32 `revisited_state` halts. So this is
+# one variable against three measured passes of 33 / 30 / 29 levels.
+#
+# The rest of Phase 3 stays OUT on evidence, not preference. `max_output` is 0 today, so a
+# 2048-4096 cap is a NEW ceiling, and tool_agent's `_reply_reserve_tokens = self._max_output_tokens
+# or 512` would cut the history budget 31,744 -> 28,160 in the same move. That is two variables,
+# and both halves already ran: `output-cap` was null (a turn is a retry loop, so capping a
+# completion bought more calls per action), and `context-truth` was falsified on exactly that
+# paired reply-reserve shrink.
+#
+# Gate: levels, n=3 passes. Mechanism check FIRST: the run's corvid_setup_env.json must read
+# LOCAL_ANALYZER_TEMPERATURE '0.3', and tools/response_format_stats.py must not show a worse
+# markup-as-text or no-tool-call rate. Predicted +15% (~35.3 levels, ~2.7 SE at sd 2.08);
+# kill at <= 30.7.
+ACTIVE_ARMS: set = {"novelty-gate", "analyzer-temp-03"}
 
 ALL_PATCHES: list[tuple[str, str, str, str, str]] = [
     # -- history-compaction ------------------------------------------------------
@@ -1979,6 +1997,28 @@ _COMPACTION_KEEP_PREFIXES = (
             else:
                 lines.append(f"- {label}: {value}")
 """,
+    ),
+    # -- analyzer-temp-03 --------------------------------------------------------
+    # 2026-09-16. The Phase 3 sampling arm, and the only knob in that phase that moves one thing.
+    # Stock samples the analyzer at temperature 0.6 / top_p 0.95 / top_k 20. This drops the
+    # temperature to 0.3 and touches nothing else.
+    #
+    # TARGET: setup_commands.json, NOT configs/inference.json -- the config file is not what Kaggle
+    # reads. tool_agent.py reads LOCAL_ANALYZER_TEMPERATURE at MODULE level (:145, consumed at
+    # :1294), so the value must already be in the environment when the analyzer imports, which is
+    # what the setup script's `setup_env` dict does. Patching kaggle.py instead would be inert, the
+    # way `serving-v31` was before it was moved here.
+    #
+    # Mechanism check: the run's own corvid_setup_env.json records the effective env and must read
+    # '0.3'; then tools/response_format_stats.py for the response shape. The named risk is that a
+    # low temperature makes a thinking model loop -- watch turn_economics.py token percentiles and
+    # zero-action turns, and idle_turn_rate.py against the control's 48.9%.
+    (
+        "analyzer-temp-03",
+        "temp-03",
+        SETUP,
+        "'LOCAL_ANALYZER_TEMPERATURE': '0.6',",
+        "'LOCAL_ANALYZER_TEMPERATURE': '0.3',",
     ),
 ]
 

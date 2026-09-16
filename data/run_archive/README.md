@@ -165,6 +165,42 @@ already captures (`tool_agent.py:1333`) and `_accumulate_usage_tokens` already p
 assuming a cause. At the measured 1.489 that converts the 28,160 budget into ~28,160 real
 tokens against today's 18,914 — **+49% history**, with 4,608 tokens of generation headroom.
 
+## `analyzer-temp-03` — pre-registered 2026-09-16, before the run
+
+**The arm.** Analyzer sampling temperature **0.6 → 0.3**, set in `setup_commands.json`'s `setup_env`
+dict — the frozen copy Kaggle actually executes. `top_p` 0.95, `top_k` 20, `max_output` 0 and the
+32,768 context window do not move. Defined as `analyzer-temp-03` in `tools/rebrand_corvid.py`.
+
+**Tree:** `novelty-gate` + `analyzer-temp-03`. The control ran with `novelty-gate` too —
+`baseline3x_v23/corvid_setup_env.json` records `LOCAL_ANALYZER_TEMPERATURE: "0.6"` with every other
+analyzer key identical to stock, and its artifacts carry 32 `revisited_state` halts — so this draw
+moves exactly one variable against three measured passes.
+
+**Why the rest of Phase 3 stays out.** A 2048–4096 `max_tokens` cap is not a tweak here: `max_output`
+is 0 today, so nothing is sent, and `tool_agent.py:937` (`_reply_reserve_tokens = self._max_output_tokens
+or 512`) means imposing a cap *also* cuts the history budget 31,744 → 28,160. Two variables, and both
+halves already ran — `output-cap` was null because a turn is a retry loop (analyzer calls per action
+2.10 → 2.24, no-tool-call responses 46 → 95), and `context-truth` lost on precisely that paired
+reply-reserve shrink. Temperature is the one knob in this phase that moves one thing.
+
+**Pre-registration.**
+
+* **Control:** `baseline3x_v23`, FP8, `n_passes=3`: levels 33 / 30 / 29 (mean 30.7, sd 2.08).
+* **Run:** the same notebook and serving, `n_passes=3`. About 6.6 GPU-h, the same as the control.
+* **Mechanism check, read first:** the run's own `corvid_setup_env.json` must read
+  `"LOCAL_ANALYZER_TEMPERATURE": "0.3"` with every other key matching the control, **and**
+  `response_format_stats.py` must not show a worse markup-as-text or no-tool-call rate. Otherwise the
+  arm did not fire cleanly and the score is not evidence.
+* **Predicted outcome:** levels mean **+15%** (about 35.3). At sd 2.08 and n=3 per cell the SE of the
+  difference is 2.08·√(2/3) ≈ 1.70, so +4.6 levels is ~2.7 SE and resolvable. Smaller real effects
+  read as null — **+2 levels is 1.2 SE and is not a win.**
+* **Kill:** levels mean <= 30.7 with the mechanism confirmed. The arm goes off.
+* **Named risk:** a low temperature makes a thinking model loop — longer completions that never emit
+  a tool call. It would show as heavier turn-token percentiles and more zero-action turns
+  (`turn_economics.py`) and a rising idle-turn rate (`idle_turn_rate.py`; control 48.9%). Report that
+  split alongside the total.
+* **Reported, not gated:** dead-action rate (within-config sd 10.6 pp) and mean score.
+
 ## SFT v2 — the gate calibrated, v2 failed it, and the post-training line stops here
 
 2026-09-16, `nancyadhiambo/arc3-sft-proxy-v1v2`, archived `data/run_traces/sftproxy_v1v2`. Base model, v1
