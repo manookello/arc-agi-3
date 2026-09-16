@@ -108,6 +108,11 @@ def check_schedule(joined: str) -> list[tuple[str, bool, str]]:
         ("110-game rerun queue is clamped to fit 4 waves", True, 110, 1, 4, True),
         ("3-pass interactive queue counts 75 runs, not 25", False, 25, 3, 3, cap > 0),
         ("4-pass interactive queue counts 100 runs and clamps", False, 25, 4, 4, True),
+        # Phase 0's real shape: 13 games x 5 passes = 65 runs / 28 slots = 3 waves, the SAME
+        # wave count as the 25x3 control, so each game gets the same per-game budget the control
+        # ran at. That comparability is the point of the shape -- per-game budget drives actions
+        # per game, and actions per game drives every downstream metric.
+        ("phase 0: 13 games x 5 passes fits in 3 waves", False, 13, 5, 3, cap > 0),
     ]:
         solver = _types.SimpleNamespace(concurrency=28, max_runtime_s_per_game=7920.0)
         bm = _types.SimpleNamespace(solver=solver, games=[None] * games, n_passes=passes)
@@ -539,6 +544,7 @@ def main() -> int:
               f"notebook {built}, builder {N_PASSES}")
         for label, games, passes, budget in [
             ("interactive 25-game queue fits", 25, built, 32400.0),
+            ("phase 0 13-game queue fits at the control's per-game budget", 13, built, 32400.0),
             ("scored 110-game rerun still gets a full-length per-game budget", 110, 1, 32400.0),
         ]:
             waves = -(-(games * passes) // 28)

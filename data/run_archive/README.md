@@ -165,6 +165,49 @@ already captures (`tool_agent.py:1333`) and `_accumulate_usage_tokens` already p
 assuming a cause. At the measured 1.489 that converts the 28,160 budget into ~28,160 real
 tokens against today's 18,914 — **+49% history**, with 4,608 tokens of generation headroom.
 
+## Phase 0 — a rigorous baseline on a fixed 13-game set, pre-registered 2026-09-16
+
+**Why a new baseline.** `baseline3x_v23` is the control every arm has been judged against, but it is
+25 games × 3 passes and its within-config spread is the thing that has blocked every verdict: levels
+sd 2.08 per pass, dead-action sd 10.60 pp, per-game score sd 2.72. This run trades breadth for
+repetition — fewer games, more passes — to shrink the per-game error bar rather than the run count.
+
+**Shape: 13 games × 5 passes = 65 runs → 3 waves × 10,600 s per game.** The wave count is the point.
+`baseline3x_v23` ran 25 × 3 = 75 runs = 3 waves at the *same* 10,600 s per game, so per-game figures
+are directly comparable to the control. A 10-game set would have given each game 15,900 s (2 waves)
+and broken that comparability, because per-game budget drives actions/game and actions/game drives
+every downstream metric — the `noveltygate_probe_v11` lesson (7.8 actions/game against 90.8).
+
+**The set**, and the rule that chose it. Seven tier-A stable games (`lp85 r11l re86 sb26 su15 tu93
+vc33`) plus six tier-B (`ar25 cn04 ka59 lf52 tn36 wa30`). The tier-B six are the games whose scoring
+*flips* between passes in the control — `cn04` and `tn36` scored in 1/3 passes, `ka59`/`lf52`/`wa30`
+in 2/3 — plus `ar25` as a high-level anchor at 10 levels. Extra passes buy resolution exactly where a
+game is unstable, so the flip-prone games are what earns 5 passes. Tier C is excluded: `g50t`,
+`m0r0`, `sk48` and `tr87` scored zero in all three control passes.
+
+**A stale label, corrected.** `score_run.py:25-31` says tier B "only becomes usable at n_passes>=4".
+The control's own per-game data says otherwise: 7 of 12 tier-B games scored in all three passes,
+while tier-A `r11l` scored in only 2/3. The tiering came from a Qwen3.6-vs-3.8 comparison and has
+drifted; the selection above uses the measured flip rate, not the label.
+
+**Mechanism, and how it is proven before any number is read.** The filter keys on `env_name`, not
+`game_id` — `game_id` is `''` on every element of `benchmark_initial.pkl` because `game_api.py:228`
+assigns it inside `start_game()` from the engine's `environment_info`, while `env_name` is populated
+up front as 25 distinct `xxxx-<hash>` strings. The notebook asserts exactly 13 survived and aborts
+otherwise, and the filter was dry-run against the real pickle before the push: 13 of 13 matched,
+12 dropped, 0 missing.
+
+**Tree:** `novelty-gate` only — the control config. `analyzer-temp-03` is OFF and **unrun**: its
+pushed run was cancelled before producing anything, so it is not killed, just not yet measured.
+
+**What this run produces** (no gate, no kill — it is the reference, not an arm): levels per pass and
+per game, actions per level, tokens per action, mean and median score with their within-config sd,
+and full transcripts. Those become the control for Phases 1–5.
+
+**Expected, not gated.** The control scored 30.7 levels/pass over 25 games; these 13 games carry
+~2/3 of that, so this set should land near 20/pass. That number is *not* comparable to 30.7 — a
+different game set is a different denominator. Per-game means are the comparable quantity.
+
 ## `analyzer-temp-03` — pre-registered 2026-09-16, before the run
 
 **The arm.** Analyzer sampling temperature **0.6 → 0.3**, set in `setup_commands.json`'s `setup_env`

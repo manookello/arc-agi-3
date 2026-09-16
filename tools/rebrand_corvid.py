@@ -323,7 +323,11 @@ VISION = "src/ARC3-Inference/inference/agent/vision_context.py"
 # LOCAL_ANALYZER_TEMPERATURE '0.3', and tools/response_format_stats.py must not show a worse
 # markup-as-text or no-tool-call rate. Predicted +15% (~35.3 levels, ~2.7 SE at sd 2.08);
 # kill at <= 30.7.
-ACTIVE_ARMS: set = {"novelty-gate", "analyzer-temp-03"}
+# 2026-09-16 (later): `analyzer-temp-03` goes OFF, unrun. The pushed run was cancelled before it
+# produced anything, so the arm has no result -- it is not killed, just not yet measured. Phase 0
+# comes first: a rigorous multi-pass baseline on a fixed game subset, which needs the tree at the
+# control config (novelty-gate only) or it measures the arm instead of the control.
+ACTIVE_ARMS: set = {"novelty-gate"}
 
 ALL_PATCHES: list[tuple[str, str, str, str, str]] = [
     # -- history-compaction ------------------------------------------------------
