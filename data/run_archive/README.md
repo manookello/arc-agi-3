@@ -165,6 +165,48 @@ already captures (`tool_agent.py:1333`) and `_accumulate_usage_tokens` already p
 assuming a cause. At the measured 1.489 that converts the 28,160 budget into ~28,160 real
 tokens against today's 18,914 — **+49% history**, with 4,608 tokens of generation headroom.
 
+## SFT v2 — the gate calibrated, v2 failed it, and the post-training line stops here
+
+2026-09-16, `nancyadhiambo/arc3-sft-proxy-v1v2`, archived `data/run_traces/sftproxy_v1v2`. Base model, v1
+and v2 served from one vLLM instance, the same 150 held-out public-game first requests each, greedy
+decoding, 0 errors, 2-4 responses of 150 truncated per model.
+
+| greedy, 150 paired prompts | act share | delta vs base | 90% CI | flips to acting / to inspecting | tool-call share |
+|---|---|---|---|---|---|
+| base `Qwen3.8-27B-FP8` | 42.0% | — | — | — | 98.0% |
+| `sft-v1` (known bad) | 50.0% | **+8.0 pp** | **[+2.0, +14.0]** | 21 / 9 | 96.7% |
+| `sft-v2` | 46.7% | **+4.67 pp** | [-1.3, +10.7] | 18 / 11 | 98.7% |
+
+**The instrument is calibrated.** v1's greedy shift of +8.0 pp, on an interval excluding zero, reproduces
+the +8.2 pp it showed in live play (43.6% -> 51.8% of tool calls containing `action(`; different
+denominator, same direction and size). The temperature-0.6 version could not do this: it put v1 at
++3.3 pp on [-2.7, +9.3]. Greedy decoding is what made the measurement sharp enough to use.
+
+**v2 fails the gate.** +4.67 pp is above the +3 pp bar, and its interval reaches +10.7. Rebalancing the
+targets from 56.1% to 43.6% action calls roughly halved the drift but did not remove it: v2 still carries
+~58% of v1's shift.
+
+**Why rebalancing was not enough, and it is the interesting part.** The bias does not live only in the
+action/inspection ratio of the targets; it lives in *which calls are kept*. Rejection sampling keeps only
+calls inside segments that ENDED in a completed level, and those segments are short and action-dense by
+construction -- on any game, easy or hard. Matching the target mix cannot undo a selection effect that
+also shapes the reasoning inside each kept turn.
+
+**Decision: the 12-game evaluation was not run, and the post-training line stops.** v1 carried +8.0 pp and
+lost 40% of its levels (15.3 -> 10.0 per pass on these same 12 games). v2 carries +4.67 pp, so the expected
+evaluation result is a loss; the pre-registered kill rule fires without spending 4.4 GPU-h to confirm a
+predicted regression. Neither adapter is published or submitted.
+
+**What a v3 would have to change** (not funded on current evidence): the *selection*, not the mix -- e.g.
+keep whole level segments including the failed probes that preceded a completion, or weight turns by how
+much they reduced uncertainty rather than by whether their segment happened to win. Any v3 runs this gate
+before anything else, and the gate costs ~45 min.
+
+**Kept from this arm regardless of the verdict.** The corpus builder and its replay proof, the CPU
+corpus-build notebook, the LoRA-serving path (FP8 base + adapter in vLLM 0.19, verified end to end), the
+game-level split, `tools/heldout_levels.py`, and a behavioural gate that now demonstrably detects the
+failure mode for ~45 min instead of 6.6 h.
+
 ## SFT v2 trained; the behavioural gate as first specified cannot resolve its own calibration
 
 2026-09-16. Both runs completed on the teammate account.
