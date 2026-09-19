@@ -90,25 +90,6 @@ def artifact_stem(value: str) -> str:
     return re.sub(r"[^A-Za-z0-9_.-]+", "_", value)
 
 
-_NOVELTY_BORDER = 3
-
-# Consecutive dead actions tolerated before a batch is cut short. From the sweep in
-# tools/calibrate_prediction_gate.py: the counter resets after firing, so low values
-# trip repeatedly inside one long dead run -- at 3 that is 148 interruptions on the
-# control, which costs more turns than the actions it saves. 8 stays net-positive even
-# if every halt ends its turn.
-_NOVELTY_PATIENCE = 8
-
-
-def _interior_state_key(grid: tuple[tuple[int, ...], ...]) -> tuple:
-    """The board minus its HUD band. Two boards with the same key are the same
-    game position, however much the timer has moved on."""
-    b = _NOVELTY_BORDER
-    if len(grid) > 2 * b and grid and len(grid[0]) > 2 * b:
-        return tuple(row[b:-b] for row in grid[b:-b])
-    return grid
-
-
 def _grid_from_state(state: corvid.game.GameState | None) -> tuple[tuple[int, ...], ...]:
     if state is None:
         return ()
@@ -646,23 +627,6 @@ class _HarnessGameSession:
             executed_payloads.append(payload)
             total_reward += float(payload.get("reward", 0.0) or 0.0)
 
-            # Arm `novelty-gate`. State is kept per level and lazily, so this needs no
-            # __init__ anchor and a level restart cannot inherit the previous level's set.
-            seen_by_level = getattr(self, "_novelty_seen", None)
-            if seen_by_level is None:
-                seen_by_level = self._novelty_seen = {}
-            seen = seen_by_level.setdefault(int(payload.get("level") or 0), set())
-            key = _interior_state_key(_grid_from_state(self.game.current_state))
-            if key in seen:
-                self._novelty_dead_streak = getattr(self, "_novelty_dead_streak", 0) + 1
-            else:
-                self._novelty_dead_streak = 0
-            seen.add(key)
-            if self._novelty_dead_streak > _NOVELTY_PATIENCE:
-                self._novelty_dead_streak = 0
-                stop_reason = "revisited_state"
-                break
-
             if payload.get("run_complete"):
                 stop_reason = "run_complete"
                 break
@@ -693,14 +657,6 @@ class _HarnessGameSession:
         final_payload["stopped_early"] = len(executed_payloads) < batch_size
         if stop_reason is not None:
             final_payload["stop_reason"] = stop_reason
-            if stop_reason == "revisited_state":
-                final_payload["stop_detail"] = (
-                    "The remaining actions were not executed: the last "
-                    f"{_NOVELTY_PATIENCE + 1} actions each returned the board to a "
-                    "position this level has already been in, ignoring HUD cells. "
-                    "That plan is going in circles. Re-read the board and try a "
-                    "different approach rather than re-issuing the same sequence."
-                )
         self.write_viewer_payload()
         return final_payload
 

@@ -112,7 +112,10 @@ METADATA = HERE / "kernel-metadata.json"
 BUNDLE = REPO_ROOT / "notebooks" / "corvid-nvfp4-source"
 
 THEIR_BUNDLE = "keithtyser/duck-qwen38-nvfp4-mtp-vllm-smoke-v1"
-OUR_BUNDLE = "amosokello451/corvid-nvfp4-source"
+# Must equal tools/build_nvfp4_bundle.py's OUR_DATASET -- it is patched into serving_setup.py as
+# SOURCE_DATASET and asserted by _local_validate.py, so the two cannot drift. Teammate-owned; see
+# the note on that constant for why it is not under amosokello451.
+OUR_BUNDLE = "nancyadhiambo/corvid-nvfp4-source"
 # His, and attached as his: 7.9 GB of container layers and a 135 GB checkpoint. We do not
 # republish either, so rebrand_text's FOREIGN_REF masking keeps both refs intact on purpose.
 RUNTIME_DATASET = "keithtyser/qwen38-flash-next-vllm-nvfp4-runtime-v1"
@@ -333,23 +336,26 @@ PATCHES: list[tuple[str, str, str]] = [
         "else:\n"
         "    print(\"No diagnostics.html -- minimal diagnostics (real submission) suppresses it.\")",
     ),
-    (
-        # Prefix caching was off in his profile and v4's server log confirms the cost:
-        # `Prefix cache hit rate: 0.0%` for the entire run, against 37.2% on the FP8 stack.
-        # It is the wrong setting for this harness. A game's prompt prefix -- the ~3-4 KB system
-        # block plus its own history -- is stable from turn to turn, and prefill is the dominant
-        # token cost, so with no cache every turn re-prefills the whole context from scratch.
-        # His profile was tuned on a smoke test where nothing repeats; ours replays 25 games
-        # for 2h12m, where almost everything does.
-        #
-        # Deliberately NOT touching CORVID_VLLM_KV_CACHE_MEMORY_BYTES. v4 logged
-        # `OOM ... free: 42336256` during MoE autotuning -- 42 MB spare on a 102 GB card, with
-        # 81.8 GiB of weights resident. There is no headroom to buy, which is exactly why the
-        # concurrency fix goes through context length and lane count instead.
-        "prefix-cache-on",
-        '    "CORVID_VLLM_ENABLE_PREFIX_CACHING": "0",\n',
-        '    "CORVID_VLLM_ENABLE_PREFIX_CACHING": "1",\n',
-    ),
+    # REMOVED 2026-09-19: `prefix-cache-on` (CORVID_VLLM_ENABLE_PREFIX_CACHING 0 -> 1).
+    #
+    # The argument for it was good and it is worth keeping on the record: a game's prompt prefix
+    # is stable from turn to turn, prefill is the dominant token cost, and keithtyser tuned his
+    # profile on a smoke test where nothing repeats while we replay 25 games for 2h12m, where
+    # almost everything does. It predicted the cache would approach the FP8 stack's ~37%.
+    #
+    # It was then tested in nvfp4_v6 and the prediction failed. The cache did engage -- 0.0% ->
+    # 10.3% -- and bought nothing: generation throughput flat at 246.6 -> 248.2 tok/s, running and
+    # waiting requests unmoved at 3.1 / 21.5. The reason is arithmetic, not tuning: 81.8 GiB of
+    # resident weights leave 105,202 tokens of KV cache, the cache competes for that same budget,
+    # and 22 requests are already queued. "On this stack prefix caching is not a lever; there is
+    # no room to cache into." (data/run_archive/README.md, nvfp4_v6.)
+    #
+    # So the patch goes, and the profile keeps his "0". That also makes the bundle match the fork
+    # description it ships under, which lists prefix caching as disabled.
+    #
+    # CORVID_VLLM_KV_CACHE_MEMORY_BYTES stays pinned for the same arithmetic: v4 logged
+    # `OOM ... free: 42336256` during MoE autotuning -- 42 MB spare on a 102 GB card. There is no
+    # headroom to buy.
     (
         # Upstream derives soft_end straight from the deploy target, so an interactive run
         # always costs the full ~2.2 h. Corvid solved this at build_notebook.py:253-284; this

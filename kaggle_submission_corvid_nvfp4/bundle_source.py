@@ -58,7 +58,10 @@ REQUIRED = [
 
 def dataset_slug() -> str:
     metadata = json.loads(KERNEL_METADATA.read_text(encoding="utf-8"))
-    candidates = [s for s in metadata.get("dataset_sources", []) if s.startswith("amosokello451/")]
+    # Both team accounts count as "ours". It was a single hardcoded owner, which broke the moment
+    # the bundle had to move to the account that can actually create it.
+    ours = ("amosokello451/", "nancyadhiambo/")
+    candidates = [s for s in metadata.get("dataset_sources", []) if s.startswith(ours)]
     if len(candidates) != 1:
         raise SystemExit(f"expected exactly one of our datasets in kernel-metadata, got {candidates}")
     return candidates[0]

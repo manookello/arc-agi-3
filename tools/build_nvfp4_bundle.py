@@ -48,7 +48,12 @@ STOCK = REPO_ROOT / "notebooks" / "nvfp4-serving-stock"
 POLICY = REPO_ROOT / "notebooks" / "corvid-source"
 OUT = REPO_ROOT / "notebooks" / "corvid-nvfp4-source"
 
-OUR_DATASET = "amosokello451/corvid-nvfp4-source"
+# Owned by the teammate account, not amosokello451, because that is the credential this repo can
+# actually push with: a collaborator may version a dataset in someone else's namespace but cannot
+# CREATE one there (`kaggle datasets create` returns "dataset slugs and hashlink are all null",
+# and `datasets status amosokello451/corvid-nvfp4-source` 403s). Both accounts are on the same
+# Kaggle team, so the submission counts either way.
+OUR_DATASET = "nancyadhiambo/corvid-nvfp4-source"
 
 SKIP_DIRS = {"__pycache__", ".git", ".pytest_cache", ".ruff_cache", ".venv"}
 SKIP_SUFFIXES = {".pyc", ".pyo"}

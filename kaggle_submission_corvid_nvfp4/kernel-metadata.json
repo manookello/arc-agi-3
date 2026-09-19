@@ -1,5 +1,5 @@
 {
-  "id": "amosokello451/corvid-nvfp4-arc3-solver",
+  "id": "nancyadhiambo/corvid-nvfp4-arc3-solver",
   "title": "Corvid NVFP4 ARC3 Solver",
   "code_file": "corvid-nvfp4-arc3-solver.ipynb",
   "language": "python",
@@ -10,7 +10,7 @@
   "enable_internet": false,
   "keywords": ["gpu"],
   "dataset_sources": [
-    "amosokello451/corvid-nvfp4-source",
+    "nancyadhiambo/corvid-nvfp4-source",
     "keithtyser/qwen38-flash-next-vllm-nvfp4-runtime-v1"
   ],
   "kernel_sources": [],

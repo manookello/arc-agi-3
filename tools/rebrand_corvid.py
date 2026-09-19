@@ -327,7 +327,26 @@ VISION = "src/ARC3-Inference/inference/agent/vision_context.py"
 # produced anything, so the arm has no result -- it is not killed, just not yet measured. Phase 0
 # comes first: a rigorous multi-pass baseline on a fixed game subset, which needs the tree at the
 # control config (novelty-gate only) or it measures the arm instead of the control.
-ACTIVE_ARMS: set = {"novelty-gate"}
+#
+# 2026-09-19: EVERY arm goes off. This is not a verdict on novelty-gate -- it is a return to the
+# only configuration that has ever been our best leaderboard draw.
+#
+# lb_submissions.csv:23, the best attributed score this project owns: "2026-08-18, stock,
+# keithtyser-fork, 2.18, BEST EVER ... STOCK config (no ARM, no LOCAL_ANALYZER_* overrides) ...
+# Same model as our q38 (1.18): the 1.0 gap is OUR config, not the model." Same weights, same
+# hardware, a full LB point between his configuration and ours. Twelve arms have been built and
+# measured since; one passed, and its effect was inside the noise.
+#
+# What turning novelty-gate off costs, measured: levels 27 -> 26 and dead-action rate
+# 33.7% -> 40.7% (noveltygate_v1 vs corvid_rebrand_control). Both sit inside this config's own
+# spread -- levels sd 2.08, dead-action sd 10.60 pp, and on the one 3-pass measurement the dead
+# rate ran 34.5 / 35.4 / 53.3% by itself. So this is statistically free.
+#
+# With the set empty, `notebooks/corvid-source/src` is stock Duck plus the rename and nothing
+# else, which is what makes the NVFP4 bundle honest about its own description: Duck's prompts,
+# tool-use loop, game policy and scorer unchanged, serving swapped. bundle_source.py's
+# check_policy_files_unchanged verifies that either way.
+ACTIVE_ARMS: set = set()
 
 ALL_PATCHES: list[tuple[str, str, str, str, str]] = [
     # -- history-compaction ------------------------------------------------------

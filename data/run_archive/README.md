@@ -165,6 +165,54 @@ already captures (`tool_agent.py:1333`) and `_accumulate_usage_tokens` already p
 assuming a cause. At the measured 1.489 that converts the 28,160 budget into ~28,160 real
 tokens against today's 18,914 — **+49% history**, with 4,608 tokens of generation headroom.
 
+## Stock Duck on NVFP4 — every arm off, 2026-09-19
+
+**The change.** `ACTIVE_ARMS` goes from `{"novelty-gate"}` to **empty**, and the `prefix-cache-on`
+build patch is removed. The submission is then keithtyser's fork as described: Duck's prompts,
+tool-use loop, game policy and scorer unchanged, with serving swapped to the pinned
+Qwen3.8-Flash-Next-NVFP4 stack (3-token NEXTN MTP, async scheduling, chunked prefill, 32K context,
+8K batched-token cap, 8 vLLM sequences, CUDA graph capture 32, prefix caching off, logs off,
+FP8-PLE compatibility patch, owned-server watchdog).
+
+**Why, and it is an LB argument rather than an offline one.** `lb_submissions.csv:23` is the best
+attributed draw this project owns: *"2026-08-18, stock, keithtyser-fork, 2.18, BEST EVER … STOCK
+config (no ARM, no `LOCAL_ANALYZER_*` overrides) … Same model as our q38 (1.18): **the 1.0 gap is
+OUR config, not the model.**"* Same weights, same hardware, a full leaderboard point between his
+configuration and ours.
+
+**What removing `novelty-gate` costs, measured:** levels **27 → 26**, dead-action rate
+**33.7% → 40.7%** (`noveltygate_v1` vs `corvid_rebrand_control`). Both sit inside this config's own
+spread — levels sd 2.08, dead-action sd 10.60 pp, and on the only 3-pass measurement of that config
+the dead rate ran 34.5 / 35.4 / 53.3% unaided. The arm is not disproven; it is simply not worth a
+point of divergence from the configuration that draws best.
+
+**Reversing `prefix-cache-on`, on the record.** That patch was reasoned, not accidental: a game's
+prompt prefix is stable turn to turn, prefill dominates the token cost, and keithtyser's profile was
+tuned on a smoke test where nothing repeats. It predicted the cache would approach FP8's ~37%.
+`nvfp4_v6` tested it and it failed — cache **0.0% → 10.3%**, generation throughput flat
+**246.6 → 248.2 tok/s**, running/waiting unmoved at 3.1 / 21.5. The cause is arithmetic: 81.8 GiB of
+resident weights leave 105,202 tokens of KV, the cache competes for that same budget, and 22
+requests already queue for it. *On this stack prefix caching is not a lever; there is no room to
+cache into.*
+
+**Deliberately unchanged, each for a measured reason.** Lane over-subscription stays (28 solver
+lanes against ~3.2 servable): `nvfp4_v5` removed the queue and lost **43% of its levels**, because
+it paid for concurrency with context (32K → 16K, 8 → 3 surviving turns, 35 → 20 levels). The KV
+budget stays pinned at 5,368,709,120 — v4 logged `OOM … free: 42336256`, 42 MB spare on a 102 GB
+card. `LOCAL_ANALYZER_MAX_OUTPUT` stays 0 and context stays 32K.
+
+**No gate, no kill criterion — this is not an arm.** It is a return to a known configuration, and
+the only honest read of it is the leaderboard. Note the noise floor before reading any single draw:
+the same unchanged notebook scored **2.16 and then 1.57**, so at least ±0.6 of LB movement is not
+attributable to code, and the honest expectation for this configuration is nearer **1.95** than
+2.18. One submission is a coin flip.
+
+**What the NVFP4 side has going for it:** `nvfp4_v4` cleared **35 levels on 1.90M tokens — 54k
+tokens/level against FP8's 107k**, the most levels of any single archived run (n=1, against a 3-pass
+control at 30.7, so suggestive and unreplicated). NVFP4-based forks drew **2.18 / 2.70**, and the
+highest score in `lb_submissions.csv` (**2.99**, 2026-09-04) falls in that window — unattributed, and
+by this file's own rule a draw that cannot be attributed by svid is not lineage evidence.
+
 ## Phase 0 — a rigorous baseline on a fixed 13-game set, pre-registered 2026-09-16
 
 **Why a new baseline.** `baseline3x_v23` is the control every arm has been judged against, but it is

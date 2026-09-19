@@ -453,7 +453,7 @@ def main() -> int:
     check("runtime dataset agrees",
           (identity.get("runtime") or {}).get("kaggle_dataset") == const["RUNTIME_DATASET"])
     check("bundle names itself as the source dataset",
-          const["SOURCE_DATASET"] == "amosokello451/corvid-nvfp4-source")
+          const["SOURCE_DATASET"] == "nancyadhiambo/corvid-nvfp4-source")
 
     print("\nserving coupling (silent-failure guards)")
     setup_text = setup.read_text(encoding="utf-8")
@@ -462,14 +462,15 @@ def main() -> int:
     unknown = sorted(set(profile) - known)
     check("every tuning var in the profile is read by serving_setup.py",
           not unknown, str(unknown))
-    # Was "the measured winner (mtp3 / 8 seqs / no prefix cache)". It was nothing of the kind:
-    # it is keithtyser's SMOKE-TEST profile, and v4 measured what it does under a 25-game load --
-    # `Maximum concurrency for 32,768 tokens per request: 3.21x`, `Running: 3 / Waiting: 22` for
-    # the whole run, and `Prefix cache hit rate: 0.0%`. Prefix caching is now on; the KV budget
-    # stays pinned because there is no GPU memory to give it.
-    check("profile serves a repeated workload (mtp3 / prefix cache on / KV budget pinned)",
+    # Prefix caching went on in v6 on the theory that a smoke-test profile under-served a 25-game
+    # replay, and the run falsified it: 0.0% -> 10.3% hit rate, throughput flat 246.6 -> 248.2
+    # tok/s, running/waiting unmoved at 3.1 / 21.5. 81.8 GiB of weights leave 105,202 tokens of KV
+    # and 22 requests already queue for it, so there is no room to cache into. It is back OFF,
+    # which is also what the fork description this bundle ships under says. The KV budget stays
+    # pinned because there is no GPU memory to give it either way.
+    check("profile serves the measured NVFP4 shape (mtp3 / prefix cache off / KV budget pinned)",
           profile.get("CORVID_VLLM_MTP_TOKENS") == "3"
-          and profile.get("CORVID_VLLM_ENABLE_PREFIX_CACHING") == "1"
+          and profile.get("CORVID_VLLM_ENABLE_PREFIX_CACHING") == "0"
           and profile.get("CORVID_VLLM_KV_CACHE_MEMORY_BYTES") == "5368709120",
           f"{len(profile)} vars")
     # Lanes must not exceed what the KV cache can actually hold, or the harness re-creates v4's

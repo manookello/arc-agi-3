@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any
 
 
-SOURCE_DATASET = "amosokello451/corvid-nvfp4-source"
+SOURCE_DATASET = "nancyadhiambo/corvid-nvfp4-source"
 RUNTIME_DATASET = "keithtyser/qwen38-flash-next-vllm-nvfp4-runtime-v1"
 MODEL_HF_REPO = "RadixArk/Qwen3.8-Flash-Next-NVFP4"
 MODEL_HF_REVISION = "7b719225242aacd3dbd3f9407468c2ee9a9d2594"

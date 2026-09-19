@@ -20,10 +20,7 @@
   "competition_submission_authorized": false,
   "competition_submission_ready": true,
   "corvid": {
-    "active_arms": [
-      "context-truth",
-      "novelty-gate"
-    ],
+    "active_arms": [],
     "generator": "tools/build_nvfp4_bundle.py",
     "patches": [
       "source-dataset"
@@ -40,7 +37,7 @@
     ],
     "title": "Corvid Qwen3.8 NVFP4 MTP vLLM public-25"
   },
-  "derived_source_dataset": "amosokello451/corvid-nvfp4-source",
+  "derived_source_dataset": "nancyadhiambo/corvid-nvfp4-source",
   "model": {
     "config_sha256": "e765305daba0951974308f4d32c075b52a6a45974730d273f2216718a994d624",
     "file_count": 419,
@@ -224,7 +221,7 @@
     ],
     "tool_parser": "qwen3_coder"
   },
-  "serving_setup_sha256": "7e6d668797c6770060d2036149e4a306391909bc56eeec6db910cb9ffe145224",
+  "serving_setup_sha256": "e82de35b3e78cc96f0deee0d47d8c0b10a579b353e9a2466f0b8c8af33b4b3f1",
   "serving_teardown_sha256": "191224945ec23dd49896f420b18ef620bf95a7dcd3547f1ae7c8443ee2b0192c",
   "setup_commands_sha256": "1fc684f9d4c0967316b37664ec55997f5ec08e539a0134f15dbb28f0cce6e683",
   "teardown_commands_sha256": "c2886f0739e6685e46c65eab02882056c696a34330329cf9006eca747c39c427"
