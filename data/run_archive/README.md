@@ -165,6 +165,56 @@ already captures (`tool_agent.py:1333`) and `_accumulate_usage_tokens` already p
 assuming a cause. At the measured 1.489 that converts the 28,160 budget into ~28,160 real
 tokens against today's 18,914 — **+49% history**, with 4,608 tokens of generation headroom.
 
+## SFT v3 — the selection fix, measured on CPU before any GPU. 2026-09-20
+
+v2's post-mortem named what a v3 must change: *"the **selection**, not the mix — e.g. keep whole level
+segments including the failed probes that preceded a completion."* This is that change.
+
+**The defect.** `segment_for()` returned a segment only when the call's level was *eventually
+completed*, and `build()` dropped everything else. So v1 and v2 trained exclusively on levels the
+model beat — which are short and action-dense by construction, on any game. The trailing level a run
+gave up inside, where the probing and the dead ends live, was never in the corpus at all.
+
+**The change.** `segment_for()` now returns `(level, length, completed)` for every call, and
+`--failed-weight W` keeps calls from unfinished levels at loss weight `W` (default **0.0**, which
+reproduces the v1/v2 corpora exactly — verified: 56.8% action share, matching the recorded 56.1%).
+`sft_train_lib` multiplies the gradient by the sample's weight; a corpus with no `weight` key
+defaults to 1.0, so the old corpora train byte-identically.
+
+**Measured on `baseline3x_v23`, train half, no GPU, no rebalancing:**
+
+| | samples | targets | action-calling share |
+|---|---|---|---|
+| completed segments (all v1/v2 saw) | 797 | 983 | **56.8%** |
+| unfinished segments (v1/v2 discarded) | 1,165 | 1,463 | **38.6%** |
+| **v3 combined** | **1,962** | **2,446** | **45.9%** |
+| base model `Qwen3.8-27B-FP8` | — | — | 43.6% |
+
+**The selection was the bias.** Fixing it lands the corpus at **+2.3 pp** from base, against v1's
++13.2 pp — an 83% reduction, with no `--action-share` demotion at all. This matters because v2
+showed demotion is cosmetic: it matched the target *mix* while the reasoning inside each kept turn
+stayed selected-for-winning. The unfinished turns bring their own inspection-heavy reasoning.
+
+Two side effects worth noting: the corpus grows 2.5x (797 → 1,962 samples), and **13 of 13 training
+games contribute instead of 11** — two games never completed a level, so v1 and v2 could not see
+them at all.
+
+**Pre-registration.**
+
+* **Gate, and it runs before anything else** (the archive's own rule; ~45 min, not 6.6 h): the
+  behavioural proxy at greedy decoding, base vs v3, 150 paired held-out prompts. v1 measured
+  **+8.0 pp** act share [+2.0, +14.0] and lost 40% of its levels; v2 measured +4.67 pp and was
+  killed without evaluation.
+* **Kill:** act-share delta vs base **>= +3 pp**. Then v3 stops, unevaluated, like v2.
+* **Pass:** delta below +3 pp with an interval containing zero → fund the 12-game held-out
+  evaluation against `baseline3x_v23`'s 15.3 levels/pass on that split.
+* **Predicted:** ~+2 pp, from the corpus arithmetic above. This is a prediction about the *gate*,
+  not about play — held-out imitation loss fell 14.8% for both v1 and v2 and predicted nothing.
+* **Reported, not gated:** held-out loss (kept unweighted so it stays comparable across versions).
+
+**Not yet run.** Corpus builder and trainer changed and tested (25/25 CPU checks, including that an
+unweighted corpus is unaffected). No GPU spent.
+
 ## Result, 2026-09-19 — stock Duck on NVFP4 cleared 38 levels, the most of any archived run
 
 `nancyadhiambo/corvid-nvfp4-arc3-solver` v1, 25 games × 1 pass, 2h 12m 1s. Downloaded to

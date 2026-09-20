@@ -104,6 +104,42 @@ check("max_updates stops the loop at 2 updates", r["stop_reason"] == "max update
 check("the rehearsal shape (4 samples, accum 2, max 2) trains exactly 4 samples",
       run(FakeWrapped(), 4, grad_accum=2, eval_every=1, max_updates=2)[0]["summary"]["trained_samples"] == 4)
 
+print("\n=== v3 per-sample loss weighting")
+# Read the gradient with a tensor hook rather than model.w.grad: run_training always closes with a
+# partial-window update, which zeroes .grad, and AdamW's first step is scale-invariant so the
+# parameter delta cannot see the weight either. The hook fires during backward, before both.
+
+
+def grad_for(weight_map: dict) -> torch.Tensor:
+    model = FakeWrapped()
+    captured: list[torch.Tensor] = []
+    model.w.register_hook(lambda g: captured.append(g.detach().clone()))
+
+    def encode(sample):
+        encoded = {"id": sample["id"], "n_tokens": 100, "n_target_tokens": 10}
+        if sample["id"] in weight_map:
+            encoded["weight"] = weight_map[sample["id"]]
+        return encoded
+
+    with tempfile.TemporaryDirectory() as tmp:
+        lib.run_training(model, loss_fn(model), samples(1), encode, samples(2),
+                         out_dir=Path(tmp), lr=0.1, grad_accum=4, warmup_updates=1,
+                         eval_every_updates=0, deadline=time.time() + 60,
+                         max_updates=None, save_checkpoints=False)
+    return captured[0]
+
+
+g_missing, g_one = grad_for({}), grad_for({"s0": 1.0})
+g_half, g_zero = grad_for({"s0": 0.5}), grad_for({"s0": 0.0})
+check("a sample with no weight key trains as weight 1.0 (v1/v2 corpora unchanged)",
+      torch.allclose(g_missing, g_one), f"{g_missing.tolist()} vs {g_one.tolist()}")
+check("weight 0.5 halves the gradient", torch.allclose(g_half, g_one * 0.5),
+      f"{g_half.tolist()} vs {(g_one * 0.5).tolist()}")
+check("weight 0.0 contributes no gradient", torch.allclose(g_zero, torch.zeros_like(g_zero)),
+      str(g_zero.tolist()))
+check("the weighted gradient is not clipped at this scale (so the test measures the weight)",
+      float(g_one.norm()) < 1.0, f"norm {float(g_one.norm()):.3f}")
+
 print("\n=== schedule")
 mult = [lib.lr_multiplier(u, 100, 10) for u in range(101)]
 check("warmup rises linearly to 1.0", abs(mult[0] - 0.1) < 1e-9 and abs(mult[9] - 1.0) < 1e-9)

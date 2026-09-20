@@ -81,6 +81,10 @@ class Encoder:
             return None
         if encoded is not None:
             encoded["id"] = sample["id"]
+            # v3 corpora carry a per-sample loss weight: 1.0 for a call inside a level the run
+            # completed, --failed-weight for one inside a level it never finished. v1/v2 corpora
+            # have no `weight` key at all, so they default to 1.0 and train exactly as before.
+            encoded["weight"] = float(sample.get("weight", 1.0))
         return encoded
 
 
@@ -272,7 +276,11 @@ def run_training(wrapped, target_loss, samples: list[dict], encode, eval_set: li
         t0 = time.time()
         try:
             loss, k = target_loss(encoded)
-            (loss / grad_accum).backward()
+            # Weight the GRADIENT only. `loss_value` stays the unweighted target loss so the
+            # training curve remains comparable to the v1/v2 runs, and `evaluate` is untouched
+            # for the same reason -- held-out loss has to mean the same thing across versions.
+            weight = float(encoded.get("weight", 1.0))
+            ((loss * weight) / grad_accum).backward()
             loss_value = float(loss.item())
             del loss
             in_window += 1

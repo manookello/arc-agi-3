@@ -233,9 +233,10 @@ def assemble(call: dict, stats: Counter) -> dict | None:
 # ----------------------------------------------------------------------------------------------
 # Events: boards and level segments
 # ----------------------------------------------------------------------------------------------
-def read_events(path: Path) -> tuple[dict[int, list[str]], list[int]]:
+def read_events(path: Path) -> tuple[dict[int, list[str]], list[int], int]:
     boards: dict[int, list[str]] = {}
     completions: list[int] = []
+    last_action = 0
     for line in path.open(encoding="utf-8", errors="replace"):
         try:
             event = json.loads(line)
@@ -246,22 +247,31 @@ def read_events(path: Path) -> tuple[dict[int, list[str]], list[int]]:
             boards[0] = board_hex(event["board"])
         elif kind == "action" and event.get("action_num") is not None:
             n = int(event["action_num"])
+            last_action = max(last_action, n)
             if isinstance(event.get("board"), list):
                 boards[n] = board_hex(event["board"])
             if event.get("level_completed") or event.get("run_complete"):
                 if not completions or completions[-1] != n:
                     completions.append(n)
-    return boards, completions
+    return boards, completions, last_action
 
 
-def segment_for(action: int, completions: list[int]) -> tuple[int, int] | None:
-    """(level index, segment length) if the call's next action lies in a level that was completed."""
+def segment_for(action: int, completions: list[int], last_action: int = 0) -> tuple[int, int, bool]:
+    """(level index, segment length, completed) for the level the call's next action falls in.
+
+    v3: this no longer returns None for a level that was never completed. v1 and v2 dropped those
+    calls entirely, and that selection -- not the action/inspection mix -- is what the archive
+    identified as the cause of the act-sooner drift: the only segments kept were ones that ENDED in
+    a completion, which are short and action-dense by construction, on any game. The trailing level
+    a run gave up inside is where the probing and the dead ends live, and the model never saw it.
+    The caller decides what a non-completed segment is worth via --failed-weight.
+    """
     previous = 0
     for index, done in enumerate(completions, start=1):
         if previous < action <= done:
-            return index, done - previous
+            return index, done - previous, True
         previous = done
-    return None
+    return len(completions) + 1, max(1, last_action - previous), False
 
 
 def board_before(action: int, boards: dict[int, list[str]]) -> list[str] | None:
@@ -290,7 +300,8 @@ def harness_context() -> dict:
     return {"Trimmer": Trimmer, "colors": colors, "tools": tools, "exact_images": exact_images}
 
 
-def replay(transcript_text: str, boards: dict[int, list[str]], completions: list[int], ctx: dict, stats: Counter):
+def replay(transcript_text: str, boards: dict[int, list[str]], completions: list[int], ctx: dict, stats: Counter,
+           last_action: int = 0):
     """Yield every call of one game-run with the context the harness actually sent at its first request.
 
     History is carried call to call exactly as tool_agent does it: trimmed with the harness's own
@@ -325,7 +336,8 @@ def replay(transcript_text: str, boards: dict[int, list[str]], completions: list
         call_list = [*carried, user_for_trim, *parsed["messages"]]
         yield {"call": call, "parsed": parsed, "system_msg": system_msg, "carried": carried,
                "user_for_trim": user_for_trim, "hex_rows": hex_rows, "trimmer": trimmer,
-               "boards": boards_by_message, "segment": segment_for(call["action"], completions)}
+               "boards": boards_by_message,
+               "segment": segment_for(call["action"], completions, last_action)}
         if parsed["error"]:
             stats["calls ending in an error (history kept)"] += 1
         else:
@@ -365,7 +377,8 @@ def rebalance(samples: list[dict], share: float, seed: int, stats: Counter) -> l
 
 
 def build(runs: list[Path], games: set[str] | None, holdout: set[str], out: Path | None, embed: bool,
-          stats_only: bool, action_share: float | None, seed: int, stats_out: Path | None) -> None:
+          stats_only: bool, action_share: float | None, seed: int, stats_out: Path | None,
+          failed_weight: float = 0.0) -> None:
     ctx = harness_context()
     colors, tools, exact_images = ctx["colors"], ctx["tools"], ctx["exact_images"]
 
@@ -387,17 +400,26 @@ def build(runs: list[Path], games: set[str] | None, holdout: set[str], out: Path
             if events is None:
                 stats["game-runs without events"] += 1
                 continue
-            boards, completions = read_events(events)
+            boards, completions, last_action = read_events(events)
             stats["game-runs"] += 1
             stats["levels completed"] += len(completions)
             for item in replay(transcript.read_text(encoding="utf-8", errors="replace"),
-                               boards, completions, ctx, stats):
+                               boards, completions, ctx, stats, last_action):
                 call, parsed, hex_rows, segment = item["call"], item["parsed"], item["hex_rows"], item["segment"]
                 system_msg, carried = item["system_msg"], item["carried"]
                 targets = [i for i, m in enumerate(parsed["messages"]) if m["role"] == "assistant" and m.get("tool_calls")]
-                if parsed["error"] or segment is None or not targets or hex_rows is None:
+                if parsed["error"] or not targets or hex_rows is None:
                     stats["calls rejected"] += 1
                     continue
+                # v3: a call inside a level the run never finished is kept at --failed-weight
+                # rather than discarded. failed_weight = 0 reproduces the v1/v2 corpora exactly.
+                completed = segment[2]
+                if not completed and failed_weight <= 0.0:
+                    stats["calls rejected (level never completed)"] += 1
+                    continue
+                weight = 1.0 if completed else failed_weight
+                stats["calls kept (level completed)" if completed
+                      else "calls kept (level never completed)"] += 1
 
                 def stored(message: dict, board: list[str] | None) -> dict:
                     """Every image turn in one form: a hex board, or a PNG data URL with --embed-images."""
@@ -420,6 +442,7 @@ def build(runs: list[Path], games: set[str] | None, holdout: set[str], out: Path
                     "id": f"{run.name}/{stem}/c{call['index']}_s{call['step']}_a{call['action']}",
                     "run": run.name, "game": game, "pass": int(pass_tag or 0),
                     "level": segment[0], "segment_actions": segment[1],
+                    "level_completed": completed, "weight": weight,
                     "analysis_step": call["step"], "action": call["action"],
                     "messages": messages, "loss_message_indices": [offset + i for i in targets], "tools": tools,
                     "notes": {"tool_messages": "rebuilt from transcript rendering",
@@ -444,9 +467,18 @@ def build(runs: list[Path], games: set[str] | None, holdout: set[str], out: Path
             text_only = [{**m, "content": [p for p in m["content"] if p.get("type") == "text"]}
                          if m["role"] == "user" and isinstance(m["content"], list) else m for m in messages]
             prompt_chars = len(json.dumps(text_only, ensure_ascii=False)) - target_chars
+            acting = sum(1 for i in loss if calls_action(messages[i]))
             stats["samples"] += 1
             stats["loss targets"] += len(loss)
-            stats["action-calling targets"] += sum(1 for i in loss if calls_action(messages[i]))
+            stats["action-calling targets"] += acting
+            # Split the share by segment outcome. This is the v3 diagnostic, and it is free: if
+            # unfinished levels really are the inspection-heavy half the archive says v1/v2 threw
+            # away, their action share sits well below the completed half, and adding them pulls
+            # the corpus toward the base model's 43.6% with no --action-share rebalancing at all.
+            bucket = "completed" if sample.get("level_completed") else "unfinished"
+            stats[f"loss targets ({bucket})"] += len(loss)
+            stats[f"action-calling targets ({bucket})"] += acting
+            stats[f"samples ({bucket})"] += 1
             stats["image turns"] += images
             stats["approx target tokens"] += target_chars // 4
             stats["approx context tokens"] += prompt_chars // 4 + 64 * images
@@ -459,6 +491,8 @@ def build(runs: list[Path], games: set[str] | None, holdout: set[str], out: Path
     print(f"=== SFT corpus from {', '.join(r.name for r in runs)}")
     for key in ("game-runs", "game-runs excluded (holdout)", "game-runs excluded (not in --games)",
                 "game-runs without events", "levels completed", "calls parsed", "calls rejected",
+                "calls rejected (level never completed)", "calls kept (level completed)",
+                "calls kept (level never completed)",
                 "calls ending in an error (history kept)", "calls without a board",
                 "calls missing system or user prompt", "tool calls without parsable code",
                 "carried image turns without a board", "targets before rebalance",
@@ -469,6 +503,13 @@ def build(runs: list[Path], games: set[str] | None, holdout: set[str], out: Path
             print(f"  {key:<42} {stats[key]:>12,}")
     if stats["loss targets"]:
         print(f"  {'action-calling share of targets':<42} {stats['action-calling targets'] / stats['loss targets']:>12.1%}")
+        for bucket in ("completed", "unfinished"):
+            n = stats[f"loss targets ({bucket})"]
+            if n:
+                share = stats[f"action-calling targets ({bucket})"] / n
+                print(f"  {'  of which ' + bucket:<42} {share:>12.1%}"
+                      f"   ({stats[f'samples ({bucket})']:,} samples, {n:,} targets)")
+        print(f"  {'base model reference (act share)':<42} {0.436:>12.1%}")
     print("  (token counts: text chars/4 + 64 per image -- an estimate until the Qwen tokenizer counts them)")
     if stats["samples"]:
         print(f"  {'mean context tokens / sample':<42} {stats['approx context tokens'] // stats['samples']:>12,}")
@@ -490,6 +531,9 @@ def main() -> int:
     parser.add_argument("--split", type=Path, help="JSON with game-id lists, e.g. kaggle_sft_data/public25_split.json")
     parser.add_argument("--games", help="which list in --split to build from (e.g. train or heldout)")
     parser.add_argument("--action-share", type=float, help="rebalance action-calling targets to this share")
+    parser.add_argument("--failed-weight", type=float, default=0.0,
+                        help="v3: loss weight for calls inside a level the run never completed "
+                             "(0 = drop them, which is exactly the v1/v2 corpora)")
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--out", type=Path, default=None)
     parser.add_argument("--stats-out", type=Path, default=None)
@@ -510,7 +554,7 @@ def main() -> int:
         raise SystemExit(f"--games overlaps --holdout: {sorted(holdout & games)}; pass --holdout with no runs")
     print(f"holdout: {len(holdout)} game ids from {[p.name for p in args.holdout]}")
     build(args.runs, games, holdout, args.out, args.embed_images, args.stats_only, args.action_share, args.seed,
-          args.stats_out)
+          args.stats_out, args.failed_weight)
     return 0
 
 
