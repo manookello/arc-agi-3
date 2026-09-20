@@ -256,9 +256,29 @@ attributable to code, and the honest expectation for this configuration is neare
 
 **What the NVFP4 side has going for it:** `nvfp4_v4` cleared **35 levels on 1.90M tokens — 54k
 tokens/level against FP8's 107k**, the most levels of any single archived run (n=1, against a 3-pass
-control at 30.7, so suggestive and unreplicated). NVFP4-based forks drew **2.18 / 2.70**, and the
-highest score in `lb_submissions.csv` (**2.99**, 2026-09-04) falls in that window — unattributed, and
-by this file's own rule a draw that cannot be attributed by svid is not lineage evidence.
+control at 30.7, so suggestive and unreplicated).
+
+**`data/lb_submissions.csv` IS STALE — do not quote it for the best draw.** It stops around
+2026-09-04 at 2.99, and an earlier version of this section repeated that figure. The live API
+(`kaggle competitions submissions -c arc-prize-2026-arc-agi-3`, pulled 2026-09-19) lists
+**50 submissions, 47 scored, max 3.79**:
+
+| date | notebook | public |
+|---|---|---|
+| 2026-09-14 | Duck Qwen3.8 Anim Base e8429c | **3.79** |
+| 2026-09-12 | thui-animfast-b71-full25-r1 | 3.47 |
+| 2026-09-13 | ARC-AGI-3 Duck Flash Next MTP | 3.23 |
+| 2026-09-15 | Flash Next _ARC3 submission11.1 | 3.23 |
+| 2026-09-16 | Duck Qwen3.8 (Tuned) | 3.14 |
+| 2026-09-11 | ARC3 flashnext asis | 3.02 |
+| 2026-09-17 / 09-19 | — / Duck Qwen3.8 (Tuned) | 2.72 / 2.65 |
+
+**Mean of the last ten draws: 2.95.** All eight of the top scores are Flash-Next / NVFP4 /
+anim-base lineage and all land 2026-09-10 → 09-16. The operating band for this family is therefore
+about **2.6–3.8**, not the 1.95–2.18 the older stock-FP8 rows imply — so the 2.18-era arithmetic
+used elsewhere in this file is superseded for expectation-setting, though the *reason* for going
+stock (his config beat ours by ~1.0 on identical weights) is unaffected. Backfill the CSV from the
+API before quoting it again.
 
 ## Phase 0 — a rigorous baseline on a fixed 13-game set, pre-registered 2026-09-16
 
