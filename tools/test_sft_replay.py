@@ -77,9 +77,10 @@ for log in sorted(RUN.rglob("prompts/*.log")):
     if snap is None or transcript is None or log.stem not in events_by_stem:
         stats["skipped (no snapshot/transcript/events)"] += 1
         continue
-    boards, completions = sft.read_events(events_by_stem[log.stem])
+    boards, completions, last_action = sft.read_events(events_by_stem[log.stem])
     target = None
-    for item in sft.replay(transcript.read_text(encoding="utf-8", errors="replace"), boards, completions, CTX, Counter()):
+    for item in sft.replay(transcript.read_text(encoding="utf-8", errors="replace"), boards, completions, CTX,
+                           Counter(), last_action):
         if item["call"]["step"] == snap["analysis_step"] and item["call"]["action"] == snap["action"]:
             target = item  # the last matching call is the one the snapshot was written from
     if target is None:
