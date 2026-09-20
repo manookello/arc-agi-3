@@ -1,0 +1,19 @@
+{
+  "id": "nancyadhiambo/arc3-sft-data-v3",
+  "title": "arc3-sft-data-v3",
+  "code_file": "sft-data-v3.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": false,
+  "enable_tpu": false,
+  "enable_internet": false,
+  "keywords": [],
+  "dataset_sources": [
+    "amosokello451/corvid-source",
+    "nancyadhiambo/arc3-public25-traces-v1"
+  ],
+  "kernel_sources": [],
+  "competition_sources": [],
+  "model_sources": []
+}
