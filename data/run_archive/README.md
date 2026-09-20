@@ -165,6 +165,53 @@ already captures (`tool_agent.py:1333`) and `_accumulate_usage_tokens` already p
 assuming a cause. At the measured 1.489 that converts the 28,160 budget into ~28,160 real
 tokens against today's 18,914 — **+49% history**, with 4,608 tokens of generation headroom.
 
+## Result, 2026-09-19 — stock Duck on NVFP4 cleared 38 levels, the most of any archived run
+
+`nancyadhiambo/corvid-nvfp4-arc3-solver` v1, 25 games × 1 pass, 2h 12m 1s. Downloaded to
+`D:\arc-agi-3-scratch\downloads\nvfp4_stock` (198 files, 198 MB).
+
+**Mechanism first, and it is clean.** The watchdog logged `watchdog_started` →
+`watchdog_stopped` with **`restart_attempts: 0`** — the server never faltered. MTP engaged and held
+a **mean acceptance length of 2.91–3.23 of 3**. Prefix cache **0.0%** for the whole run, as
+designed. `GPU KV cache size: 105,202 tokens, Maximum concurrency for 32,768 tokens per request:
+3.21x`, `Running: 3 / Waiting: 21-22` — the declared 8.7× lane over-subscription, unchanged from v4.
+`corvid_setup_env.json` confirms stock: 32K context, `MAX_OUTPUT 0`, `UPSCALE 4`, temp 0.6.
+
+| | `nvfp4_v4` (novelty-gate, cache on) | **stock (zero arms, cache off)** |
+|---|---|---|
+| **levels** | 35 | **38** |
+| level-ups / 100 actions | 0.94 | **1.16** |
+| dead-action rate (`gate_from_events.py`) | 38.9% | **34.6%** |
+| novel states / 100 actions | 61.1 | 65.4 |
+| games scoring > 0 | 20/25 | **21/25** |
+| tier A stable | 7/7 | 7/7 |
+| actions | 3,723 | 3,269 |
+| generated tokens | 1.90M | **1.82M** |
+| **tokens / level** | 54.4k | **48.0k** |
+| cap efficiency | 82.3% | 80.0% |
+| offline mean / median | 6.73 / 2.78 | 7.13 / 2.77 |
+
+**38 levels is the highest single-run total in this archive** — above `nvfp4_v4`'s 35 and above
+`baseline3x_v23`'s best pass of 33. It is also the first run to score on 21 of 25 games.
+
+**Do not over-read it.** n=1 against n=1. Given the 2.08-level within-config sd, 35 → 38 is ~1.4 sd
+on a single draw: suggestive, unreplicated, and *not* a demonstration that zero-arm beats
+novelty-gate. The offline mean (7.13) is the metric this file forbids gating on. What carries more
+weight than either is **level-ups per 100 actions, +23%** — the gate that catches an arm which buys
+actions and spends them worse — and tokens/level falling 12%.
+
+**`score_run.py` printed DO NOT SHIP on tokens/action (511 → 558), and that gate does not apply
+here.** It was calibrated when actions were the currency. This run spent *fewer* total tokens
+(1.90M → 1.82M) and cleared *more* levels, so tokens/action rose only because the denominator fell
+while the numerator that matters rose. Under a scoring law where depth pays quadratically, tokens
+per level is the efficiency measure, and it improved. Worth fixing the gate rather than
+re-arguing it each time.
+
+**The two dead-action instruments disagree again, and by a lot.** `score_run.py` read 8.4% (v4) and
+6.1% (stock); `gate_from_events.py` read 38.9% and 34.6% on the same two runs. The *relative*
+direction agrees in both. Only the events-based number is in family with the rest of the archive,
+so that is the one quoted above. See "The two dead-action instruments disagree".
+
 ## Stock Duck on NVFP4 — every arm off, 2026-09-19
 
 **The change.** `ACTIVE_ARMS` goes from `{"novelty-gate"}` to **empty**, and the `prefix-cache-on`
