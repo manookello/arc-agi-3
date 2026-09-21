@@ -165,6 +165,50 @@ already captures (`tool_agent.py:1333`) and `_accumulate_usage_tokens` already p
 assuming a cause. At the measured 1.489 that converts the 28,160 budget into ~28,160 real
 tokens against today's 18,914 — **+49% history**, with 4,608 tokens of generation headroom.
 
+## The model is told "the board changed" when only the HUD ticked — 15% of the time. 2026-09-21
+
+**Where this came from.** A competitor's public reproduction matrix (`sonpham-org/arc-3`) reports
+*"No-impact detection delivered the largest win: +55%, 21 vs 15 levels at equal action budget"*, by
+suppressing actions whose only board change is the deterministic HUD/moves band. Our
+`solver.py:703` is `board_changed = previous_grid != _grid_from_state(new_state)` — a **full-grid**
+comparison, HUD included. This file already knows that band is poisonous: `novelty-gate` masks it
+with `_NOVELTY_BORDER = 3` because *"HUD timers and progress bars live in that band and tick on
+every action, so hashing through them makes every board look novel and the signal vanishes."* That
+mask was applied to the novelty hash only, never to the signal the model reads.
+
+**Measured free, from archived boards** (`events.jsonl` carries a full 64x64 board per action).
+Interior = the board with a 3-cell border masked, matching `_NOVELTY_BORDER`.
+
+| run | game-runs | actions | flagged `board_changed` | HUD-only | **false-signal rate** |
+|---|---|---|---|---|---|
+| `nvfp4_stock` (NVFP4, 1 pass) | 25 | 3,269 | 3,071 | 427 | **13.9%** |
+| `baseline3x_v23` (FP8, 3 passes) | 75 | 7,666 | 7,170 | 1,130 | **15.8%** |
+
+Stable at ~15% across two different models and serving stacks and 100 game-runs. It also reconciles
+the two dead-action instruments: `board_changed` says only 6.1% of actions did nothing, but adding
+the HUD-only cases makes it **19.1%** — the model is told 94% of its actions changed the board when
+in truth 81% changed anything meaningful.
+
+**The causal story does NOT survive the bigger sample, and that is the honest read.** On
+`nvfp4_stock` the rate looked concentrated in failure — 20.0% in zero-scoring games against 12.6%
+in scoring ones. On `baseline3x_v23`, at 75 game-runs, it is **15.0% zero-scoring vs 15.9%
+scoring**: no concentration at all. Per-game spread is wide and stable in character though —
+`lf52` 49.5%, `su15` 43.5%, `cd82` 33.1%, `sp80` 24.7% (our 450-action, 0.72-point pathology game),
+while seven games including four of our five best sit at exactly **0.0%**.
+
+**So this is a real defect worth fixing and not a theory of our failures.** Expect a modest effect,
+not the +55% the competitor reports: their harness, games and baseline differ, and our own data
+gives no reason to think the games we lose are the ones being misinformed. The counter-argument to
+any large prediction is that the model also *sees* the board as image and ASCII, so the flag is a
+hint it can contradict.
+
+**Note two competitors disagree on the fix.** `sonpham-org` masks the HUD band statistically;
+`muhibullahansir` abandoned that as unsafe and uses exact visible-board equality to stop the rest of
+an exploratory batch (`stop_reason="no_impact_action"`, `intent='solve'` opt-out, boundary actions
+exempt). We currently have muhibullah's detector and neither remedy.
+
+**Reproduce:** `python tools/no_impact_rate.py RUN [RUN ...]` — no GPU, reads archived events only.
+
 ## SFT v3 — the selection fix, measured on CPU before any GPU. 2026-09-20
 
 v2's post-mortem named what a v3 must change: *"the **selection**, not the mix — e.g. keep whole level
