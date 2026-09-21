@@ -56,11 +56,21 @@ RUN_ENV = {
     "TRAIN_GRAD_ACCUM": "4",
     "TRAIN_WARMUP_UPDATES": "10",
     "TRAIN_EVALS": "4",
-    # v3's corpus is 2.5x v2's, so the epoch is longer at the same token cap. v1 ran ~5-6 GPU-h on
-    # the smaller corpus; the deadline stays at 10 h and `run_training` stops cleanly on it, recording
-    # "time budget" as the stop reason rather than dying.
     "TRAIN_MAX_HOURS": "10.0",
-    "TRAIN_LIMIT_SAMPLES": "0",
+    # The built corpus is 3,230 samples / ~66M approx tokens. At the pilot's measured 3.73M
+    # tokens/GPU-hour that is ~14 h of training against a 10 h deadline. `run_training` would stop
+    # cleanly and still save an adapter, but the cosine schedule is sized from len(samples), so a
+    # deadline stop trains a ~60% epoch on a schedule that never finishes decaying -- a second
+    # uncontrolled variable on top of the one we are testing.
+    #
+    # Capping instead keeps the schedule correct: planned_updates = ceil(len(pool_train)/GRAD_ACCUM)
+    # is computed after the limit. 2,000 samples is ~8.5 h of training at the measured rate, leaving
+    # room for the 55 GB load, the rehearsal, four evals and the adapter save.
+    #
+    # Recorded confound: v2 trained on ~987 samples, v3 on 2,000, so this arm moves selection AND
+    # volume. They are not separable here -- recovering the discarded half IS the extra volume -- and
+    # the gate measures WHAT was learned (act-share drift), not how much.
+    "TRAIN_LIMIT_SAMPLES": "2000",
 }
 
 
