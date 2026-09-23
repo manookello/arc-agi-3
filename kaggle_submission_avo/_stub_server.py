@@ -57,11 +57,13 @@ class StubServer:
                 length = int(self.headers.get("Content-Length", 0))
                 body = json.loads(self.rfile.read(length).decode("utf-8"))
                 outer.requests.append(body)
-                msg = outer.script(outer.calls, body.get("messages", []))
+                msg = dict(outer.script(outer.calls, body.get("messages", [])))
                 outer.calls += 1
+                # A script can end a reply the way a capped server does, e.g. "length".
+                finish = msg.pop("_finish_reason", "stop")
                 payload = {
                     "id": "chatcmpl-stub",
-                    "choices": [{"index": 0, "message": msg, "finish_reason": "stop"}],
+                    "choices": [{"index": 0, "message": msg, "finish_reason": finish}],
                     "usage": {"total_tokens": 100},
                 }
                 raw = json.dumps(payload).encode("utf-8")

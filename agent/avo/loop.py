@@ -311,6 +311,10 @@ class AvoResult:
     sortie_refusals: int = 0
     sortie_lifted_by_edit: int = 0
     sortie_lifted_by_grace: int = 0
+    # Segments that ran out of clock. They no longer end the game, so count them:
+    # a run where this dominates is still bottlenecked on reply length.
+    segment_timeouts: int = 0
+    reply_truncations: int = 0
 
     @property
     def shadow_accuracy(self) -> float:
@@ -638,9 +642,17 @@ def play_game_avo(
 
         if segment.error and not segment.ok:
             logger.warning("[%s] segment %d failed: %s", game_id, segment_index, segment.error)
-            if segment.actions_after == segment.actions_before:
+            # A timeout is a fact about this segment's clock, not about the game: the
+            # fallback has already played above, and the next segment asks again.
+            # Ending the game on it is what killed `avo_tier2_v1` -- 24 of 25 games
+            # stopped at 20-70 min of a ~125 min budget, each on one slow reply, and
+            # the server sat idle for the last two hours. The wall-clock check at
+            # the top of the loop still ends a game that is genuinely out of time.
+            transient = segment.error.startswith(("TimeoutError", "segment timed out"))
+            if segment.actions_after == segment.actions_before and not transient:
                 result.error = segment.error
                 break
+            result.segment_timeouts += int(transient)
 
     result.final_state = env.state
     result.win = env.won
@@ -649,6 +661,7 @@ def play_game_avo(
     result.actions_taken = env.action_count
     result.actions_per_level = env.actions_per_level
     result.elapsed_s = time.time() - started
+    result.reply_truncations = int(getattr(session, "truncations", 0) or 0)
     if report is not None:
         result.wm_final_accuracy = report.accuracy
         result.wm_final_coverage = report.coverage

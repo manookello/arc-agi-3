@@ -55,6 +55,15 @@ SHELL_TIMEOUT_S = 60
 CHAT_RETRIES = 3
 CHAT_RETRY_BACKOFF_S = 0.5
 
+# Longest single reply, thinking included. Unset until 2026-09-23, and harmless
+# while thinking was off; the first thinking run (`avo_tier2_v1`) produced turns of
+# up to 19,493 tokens, which at ~26 tok/s per request under 25-way load outlast the
+# 1,200 s segment window on their own -- 74 of 145 model segments timed out. The
+# archive priced this cap earlier: 8,000 cuts ~17% of turns, all of them tail
+# (median 1,965, p90 8,626 here). 2,500 was tried once and failed because it cut the
+# median. A truncated reply is not an error; `run()` tells the model to act.
+MAX_REPLY_TOKENS = int(os.getenv("AVO_MAX_REPLY_TOKENS", "8192"))
+
 # How many tool calls the model gets in one segment before it must act.
 #
 # The first Kaggle probe spent **21 model turns to produce 2 actions** -- 22,434
@@ -289,6 +298,9 @@ class VLLMSession:
         # Transient connection failures survived by retrying. Non-zero means the
         # server was refusing connections, which is worth seeing in a post-mortem.
         self.retries = 0
+        # Replies cut off by MAX_REPLY_TOKENS; the cap's mechanism check.
+        self.truncations = 0
+        self.last_finish_reason: Optional[str] = None
 
     # -- the tool ------------------------------------------------------------
 
@@ -438,6 +450,17 @@ class VLLMSession:
             text = assistant["content"] or text
             turns += 1
 
+            if not tool_calls and getattr(self, "last_finish_reason", None) == "length":
+                # Cut off by MAX_REPLY_TOKENS mid-thought. That is not the model
+                # deciding it is done, so do not end the segment on it: charge an
+                # inspection and ask for the decision the reasoning was heading to.
+                self.truncations += 1
+                inspections += 1
+                self.messages.append({"role": "user", "content": (
+                    "[Your reply hit the length limit before you called a tool. Stop "
+                    "deliberating and act on your best current hypothesis: one `shell` "
+                    "call now, preferably `python play.py ...`.]")})
+                continue
             if not tool_calls:
                 break  # the model stopped asking for anything: segment is over
 
@@ -545,6 +568,7 @@ class VLLMSession:
             "temperature": TEMPERATURE,
             "top_p": TOP_P,
             "top_k": TOP_K,
+            "max_tokens": MAX_REPLY_TOKENS,
             "chat_template_kwargs": {"enable_thinking": enable_thinking},
         }
         request = urllib.request.Request(
@@ -588,4 +612,5 @@ class VLLMSession:
         usage = body.get("usage") or {}
         self.total_tokens += int(usage.get("completion_tokens") or usage.get("total_tokens") or 0)
         self.completions += 1
+        self.last_finish_reason = body["choices"][0].get("finish_reason")
         return body["choices"][0]["message"]

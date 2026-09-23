@@ -255,6 +255,37 @@ exempt). We currently have muhibullah's detector and neither remedy.
 
 **Reproduce:** `python tools/no_impact_rate.py RUN [RUN ...]` — no GPU, reads archived events only.
 
+## `avo_tier2_v1` — no verdict: one slow reply ended each game. Harness defect, fixed. 2026-09-23
+
+`nancyadhiambo/arc-agi-3-avo-solver` v1, 25 games, archived `data/run_traces/avo_tier2_v1`
+(`avo_results.json`, `vllm-openai-server.log`; `workspaces.zip` not yet retrieved).
+
+**Mechanism, read first, as pre-registered: not fired enough to read.** Tier 2 checked 15 live actions
+on **4** games (bar: 5) -- 10 matched, 5 halted. Tier 3 executed 3 plans, 1 diverged. Max trust per
+game: 1 on 19, 2 on 3, **3 on 3** -- reached within 20-70 min of play, which `avo_v1` never managed. Per
+the pre-registration: **no verdict** on the world-model harness.
+
+**Why: 24 of 25 games ended on `TimeoutError: no time left to reach the model`**, after 20-70 min of a
+~125 min budget. 604 actions in the whole run (440 of them the zero-token fallback), 2 levels.
+
+* **Not serving.** 660 tok/s at 25 running, ~26 tok/s per request, 0 aborts, max KV 45%. The server
+  then idled: running fell 25 -> 7 within an hour and to 1-3 for the last two.
+* **Reply length.** No `max_tokens` was ever sent. Harmless while thinking was off (v16: 262
+  tokens/action); `11a0fe9` turned thinking on and replies reached **19,493 tokens** (median 1,965,
+  p90 8,626). At 26 tok/s a few such turns outlast the 1,200 s segment window: **74 of 145** model
+  segments timed out, median 1,200 s.
+* **And a timeout ended the game.** `loop.py` broke out of the game whenever a segment errored without
+  acting, so each game lived exactly until its first slow reply.
+
+**Fixed** (tested against a real offline game and the stub server, both paths): `max_tokens` = 8,192
+(`AVO_MAX_REPLY_TOKENS`; the archive's earlier pricing put 8,000 at ~17% of turns, all tail), and a
+truncated reply is answered with a nudge to act rather than ending the segment; a segment timeout is
+counted and the game continues. The report cell prints `segment timeouts`, `reply truncations` and
+`games ended by error` -- read those before anything else on the rerun.
+
+**Rerun is the same pre-registration below, unchanged.** Tokens/action here (3,415) is not comparable:
+most segments ended mid-generation.
+
 ## AVO `trigger` + Tier 2 — pre-registered 2026-09-23, before the run
 
 **What it tests.** The executable-world-model harness as one arm: the verifier scores every save for

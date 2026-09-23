@@ -614,6 +614,11 @@ if results:
           f"by grace {sum(r.sortie_lifted_by_grace for r in results)})")
     print(f"tier-3 plans       : {sum(r.plans_executed for r in results)} executed, "
           f"{sum(r.plan_divergences for r in results)} diverged")
+    # avo_tier2_v1 lost 24 of 25 games to one slow reply each; these say whether the
+    # reply cap and the no-kill-on-timeout fix held.
+    print(f"segment timeouts   : {sum(r.segment_timeouts for r in results)}   "
+          f"reply truncations: {sum(r.reply_truncations for r in results)}   "
+          f"games ended by error: {sum(1 for r in results if r.error and r.error != 'out of time')}")
     dead = sum(1 for r in results for p in r.plays if not p.board_changed)
     print(f"dead-action rate   : {100 * dead / max(1, total_actions):.1f}%")
 
