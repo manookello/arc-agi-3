@@ -196,12 +196,19 @@ PLAY_DEADLINE = RUN_STARTED + TOTAL_BUDGET_S - FINALISE_MARGIN_S
 PROBE = __PROBE_DEFAULT__
 MAX_ACTIONS_PER_GAME = int(os.getenv("AVO_MAX_ACTIONS", "600"))
 SEGMENT_ACTIONS = int(os.getenv("AVO_SEGMENT_ACTIONS", "25"))
-# `no_world_model` is VISTA's position and matches what we measured: the model is
-# already good at transition prediction and bad at goal inference, so an executable
-# world model solves the half that works. goals.py records transition models 97.4%
-# accurate over 82.6% coverage that defined no outcome() and no heuristic() at all.
-# This rung also disables the verifier, so `PLANNER` below has no effect on it.
-POLICY = os.getenv("AVO_POLICY", "no_world_model")
+# `trigger` -- the world-model harness in full: the verifier scores every save for
+# free, Tier 2 halts live play the moment the model is falsified, Tier 3 searches it,
+# and the harness triggers repair when it drifts. That whole stack is the arm under
+# test, so it is the default.
+#
+# `no_world_model` was the default for v16, on VISTA's position: the model is
+# already good at transition prediction and bad at goal inference (goals.py records
+# transition models 97.4% accurate over 82.6% coverage with no outcome() at all), so
+# an executable world model solves the half that works. That rung disables the
+# verifier and therefore Tier 2, Tier 3 and repair with it. v16 was confounded three
+# ways and never tested either rung, so it remains available as the control:
+# AVO_POLICY=no_world_model.
+POLICY = os.getenv("AVO_POLICY", "trigger")
 
 # Send the board as a 512x512 PNG alongside the text grid. Prefill is 84.1% of the
 # run's token work and the image cache hits at 93.1% against the text prefix
@@ -593,6 +600,20 @@ if results:
     print(f"levels completed   : {sum(r.levels_completed for r in results)}")
     print(f"environment actions: {total_actions}")
     print(f"free WM checks     : {sum(r.wm_checks for r in results)}")
+    # Mechanism checks, read before any outcome: did Tier 2 and Tier 3 fire at all?
+    by_tier = {}
+    for r in results:
+        for tier, n in r.actions_by_tier.items():
+            by_tier[tier] = by_tier.get(tier, 0) + n
+    print(f"actions by tier    : {dict(sorted(by_tier.items(), reverse=True))}")
+    print(f"tier-2 checks      : {sum(r.sortie_checks for r in results)} "
+          f"(matched {sum(r.sortie_matches for r in results)}, "
+          f"halted {sum(r.sortie_halts for r in results)}, "
+          f"refused {sum(r.sortie_refusals for r in results)}, "
+          f"lifted by edit {sum(r.sortie_lifted_by_edit for r in results)} / "
+          f"by grace {sum(r.sortie_lifted_by_grace for r in results)})")
+    print(f"tier-3 plans       : {sum(r.plans_executed for r in results)} executed, "
+          f"{sum(r.plan_divergences for r in results)} diverged")
     dead = sum(1 for r in results for p in r.plays if not p.board_changed)
     print(f"dead-action rate   : {100 * dead / max(1, total_actions):.1f}%")
 

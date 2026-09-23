@@ -384,6 +384,68 @@ def plan_actions(
     )
 
 
+_PREDICT = r'''
+import json, sys, importlib.util
+from pathlib import Path
+
+payload = json.loads(sys.stdin.read())
+root = Path(payload["root"])
+sys.path.insert(0, str(root))
+
+def out(obj):
+    print(json.dumps(obj))
+    sys.exit(0)
+
+try:
+    spec = importlib.util.spec_from_file_location("world_model", root / "world_model.py")
+    wm = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(wm)
+    init_state = getattr(wm, "init_state", lambda g: g)
+    render = getattr(wm, "render", lambda s: s)
+    state = init_state([list(r) for r in payload["grid"]])
+    nxt = wm.transition(state, payload["action"], x=payload.get("x"), y=payload.get("y"))
+    g = render(nxt) if nxt is not None else None
+    out({"predicted": [[int(v) for v in row] for row in g] if g is not None else None})
+except Exception as exc:
+    out({"error": f"{type(exc).__name__}: {exc}"})
+'''
+
+
+def predict_step(
+    workspace_root: Path,
+    grid: Sequence[Sequence[int]],
+    action: str,
+    x: Optional[int] = None,
+    y: Optional[int] = None,
+    timeout_s: int = 10,
+) -> tuple[Optional[list], Optional[str]]:
+    """What `world_model.py` says one action does from `grid`: `(predicted, error)`.
+
+    The same `init_state -> transition -> render` chain the verifier replays, for
+    a single step, so Tier 2 can hold each live action to the model that earned it.
+    `(None, None)` means the model declined to predict, which is never a divergence.
+    """
+    payload = {"root": str(Path(workspace_root)), "grid": [list(r) for r in grid],
+               "action": action, "x": x, "y": y}
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-I", "-c", _PREDICT],
+            input=json.dumps(payload),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout_s,
+        )
+    except subprocess.TimeoutExpired:
+        return None, f"prediction timed out after {timeout_s}s"
+    try:
+        raw = json.loads(proc.stdout.strip().splitlines()[-1])
+    except (json.JSONDecodeError, IndexError):
+        return None, f"prediction produced no result: {proc.stderr.strip()[:200]}"
+    return raw.get("predicted"), raw.get("error")
+
+
 def diverged(predicted: Optional[list], actual: Sequence[Sequence[int]], tolerance: int = 0) -> bool:
     """Whether reality has departed from what the plan expected.
 

@@ -24,9 +24,9 @@ from .goals import action_candidates, induce
 from .lineage import Lineage
 from .model_claude import ClaudeSession, SessionResult, system_prompt
 from .observation import Observation, diff_text, mask_hud
-from .planner import diverged, plan_actions
+from .planner import diverged, plan_actions, predict_step
 from .supervisor import Supervisor
-from .verifier import Report, Watcher, verify_and_write
+from .verifier import Report, Watcher, verify, verify_and_write
 from .workspace import PlayRecord, PlayServer, Workspace
 
 logger = logging.getLogger("avo.loop")
@@ -114,6 +114,17 @@ class AvoConfig:
     plan_timeout_s: int = 25
     plan_max_actions: int = 30
     divergence_tolerance: int = 0
+    # Tier 2, "the sortie". Once the model earns trust 2, every action the agent
+    # takes is held to what `world_model.py` predicted for it, and the first
+    # mismatch halts play until the agent revises the model -- so a wrong
+    # assumption costs one action instead of the rest of a committed batch.
+    # `verifier.trust()` has defined Tier 2 since the first run; until this flag
+    # the loop only branched on `tier >= 3`, so trust 2 silently ran as Tier 1.
+    sortie: bool = True
+    # Refused actions allowed before the halt lifts without an edit. The agent
+    # may be right that the model is irrelevant to its next move; an unbounded
+    # halt would let one stubborn turn stall the game.
+    sortie_grace: int = 2
     # Run the planner at Tier 1/2 without executing it, purely to record what it
     # would have done. Costs no actions and no tokens; it is what tells a run
     # where Tier 3 never fires whether the harness or the model was the blocker.
@@ -214,6 +225,20 @@ def _divergence_note(step_index: int, total: int, step: dict,
     ]
 
 
+def _sortie_note(action: str, x, y, predicted_grid, actual_grid) -> str:
+    """What the agent reads the moment its own world model is falsified live."""
+    coords = f"({x},{y})" if x is not None else ""
+    detail = diff_text(mask_hud(predicted_grid), mask_hud(actual_grid), max_cells=12)
+    return "\n".join([
+        "",
+        f"HALT -- `world_model.py` predicted a different result for {action}{coords}.",
+        f"Predicted vs. actual (HUD masked): {detail}",
+        "Play is paused: further actions are refused, unscored, until you save a revised "
+        "`world_model.py` that accounts for this transition. It is already in evidence/, "
+        "and report.md will score your fix against it.",
+    ])
+
+
 def _wm_fields(report) -> dict:
     """The world-model columns of a `SegmentLog`.
 
@@ -276,6 +301,16 @@ class AvoResult:
     shadow_misses: int = 0
     shadow_last: dict = field(default_factory=dict)
     fallback_actions_used: int = 0
+
+    # Tier 2's mechanism check, read before any outcome. `sortie_checks` is how
+    # often a live action was held to a prediction at all; if it stays near zero
+    # the tier never fired and the run says nothing about it.
+    sortie_checks: int = 0
+    sortie_matches: int = 0
+    sortie_halts: int = 0
+    sortie_refusals: int = 0
+    sortie_lifted_by_edit: int = 0
+    sortie_lifted_by_grace: int = 0
 
     @property
     def shadow_accuracy(self) -> float:
@@ -651,11 +686,88 @@ def _run_play_segment(
 
     pending_shadow = {"step": shadow}
 
+    # -- Tier 2: hold each live action to the model that earned the tier -----
+    # The live report replaces `report_in` as soon as the watcher re-checks, so an
+    # edit that loses trust mid-segment also turns the checks off.
+    sortie = {"last_grid": env.observe().grid, "halted": False, "mtime": None,
+              "refusals": 0, "first_at": None, "rescored": None, "rescored_over": None}
+    sortie_enabled = config.sortie and config.verify
+
+    def live_trust() -> int:
+        live = getattr(watcher_cm, "report", None)
+        # The watcher only re-scores on an edit, so after a live falsification its
+        # report is stale until the agent saves. Use the re-score taken at the halt
+        # until the watcher has something newer.
+        if sortie["rescored"] is not None and live is sortie["rescored_over"]:
+            live = sortie["rescored"]
+        live = live or report_in
+        return live.trust() if live is not None else 1
+
+    def wm_mtime() -> Optional[float]:
+        try:
+            return workspace.world_model.stat().st_mtime
+        except OSError:
+            return None
+
+    def gate(action: str, x, y) -> Optional[str]:
+        if not sortie["halted"]:
+            return None
+        if wm_mtime() != sortie["mtime"]:
+            sortie["halted"] = False
+            result.sortie_lifted_by_edit += 1
+            return None
+        if sortie["refusals"] >= config.sortie_grace:
+            sortie["halted"] = False
+            result.sortie_lifted_by_grace += 1
+            return None
+        sortie["refusals"] += 1
+        result.sortie_refusals += 1
+        return ("your world model was falsified by your last action and has not been revised. "
+                "Save a corrected `world_model.py` first -- see the HALT note above.")
+
     def on_action(obs: Observation, record: PlayRecord) -> Optional[str]:
         if supervisor:
             supervisor.note(obs, record.action)
         result.plays.append(record)
-        result.actions_by_tier[1] = result.actions_by_tier.get(1, 0) + 1
+
+        before_grid, sortie["last_grid"] = sortie["last_grid"], obs.grid
+        tier_now = live_trust() if sortie_enabled else 1
+        # Tier 3 never runs here, so a play action is Tier 2 at most.
+        tier_now = min(tier_now, 2)
+        result.actions_by_tier[tier_now] = result.actions_by_tier.get(tier_now, 0) + 1
+        note = None
+        # A level crossing changes the scene, which no transition model is asked to
+        # predict -- the verifier skips these for the same reason.
+        if tier_now >= 2 and not obs.level_completed:
+            predicted, _error = predict_step(workspace.root, before_grid, record.action,
+                                             x=record.x, y=record.y)
+            if predicted is not None:
+                result.sortie_checks += 1
+                if diverged(predicted, obs.grid, tolerance=config.divergence_tolerance):
+                    result.sortie_halts += 1
+                    sortie.update(halted=True, mtime=wm_mtime(), refusals=0)
+                    # Re-score against the evidence that now includes this miss, so
+                    # a model it drops below trust 2 stops being held to at all.
+                    # Pure `verify`, never `check_now`: that runs the lineage gate,
+                    # which on an unedited model tells the agent its edit was
+                    # rejected when it made none.
+                    sortie["rescored_over"] = getattr(watcher_cm, "report", None)
+                    sortie["rescored"] = verify(workspace.root)
+                    if sortie["first_at"] is None:
+                        sortie["first_at"] = obs.action_count
+                    note = _sortie_note(record.action, record.x, record.y, predicted, obs.grid)
+                    if supervisor:
+                        # Carries the fact into the next seed prompt, in case this
+                        # segment ends before the agent reads the action output.
+                        supervisor.pending_divergence = (
+                            f"Your world model was falsified live by {record.action} at action "
+                            f"{obs.action_count}; see report.md for the transition it got wrong."
+                        )
+                    if verbose:
+                        logger.info("[%s] tier 2 halt at #%d %s", env.game_id,
+                                    obs.action_count, record.action)
+                else:
+                    result.sortie_matches += 1
 
         # Grade the shadow plan only when the agent independently chose the same
         # action it proposed -- otherwise the predicted frame describes a
@@ -679,12 +791,14 @@ def _run_play_segment(
                 obs.levels_completed,
                 "" if obs.board_changed else " (no change)",
             )
-        return None
+        return note
 
     tokens_before = int(getattr(session, "total_tokens", 0) or 0)
+    tier_at_start = min(report_in.trust(), 2) if (sortie_enabled and report_in is not None) else 1
     watcher_cm = (Watcher(workspace.root, lineage=lineage) if config.verify
                   else _NullWatcher())
-    with PlayServer(env, workspace, on_action=on_action, budget=budget) as server, watcher_cm as watcher:
+    with PlayServer(env, workspace, on_action=on_action, budget=budget,
+                    gate=gate if sortie_enabled else None) as server, watcher_cm as watcher:
 
         def should_stop() -> bool:
             return (
@@ -751,8 +865,9 @@ def _run_play_segment(
         directive=directive,
         **_wm_fields(report),
         error=session_result.error,
-        tier=1,
+        tier=tier_at_start,
         tokens=max(0, spent),
+        diverged_at=sortie["first_at"],
     )
     return log, report
 

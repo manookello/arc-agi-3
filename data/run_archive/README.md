@@ -255,6 +255,44 @@ exempt). We currently have muhibullah's detector and neither remedy.
 
 **Reproduce:** `python tools/no_impact_rate.py RUN [RUN ...]` — no GPU, reads archived events only.
 
+## AVO `trigger` + Tier 2 — pre-registered 2026-09-23, before the run
+
+**What it tests.** The executable-world-model harness as one arm: the verifier scores every save for
+free (retrodiction), Tier 2 holds each live action to the model and halts on the first miss (the
+"sortie"), Tier 3 searches the model and executes plans, repair is harness-triggered, and context is
+compacted by reseeding from disk. Every AVO run so far was invalid -- `avo_v1` had three planner defects,
+`vista_capped_v16` ran on a quarter clock with thinking off and tripled prefills, and both ran the
+`no_world_model` rung, which disables all of the above. All of that is fixed (`11a0fe9`, and Tier 2 is new).
+
+**Tier 2, as built.** At trust >= 2 (accuracy >= 75% over >= 50% coverage, >= 12 transitions), every
+`play.py` action is predicted by `world_model.py` from the board it was taken on and compared HUD-masked
+-- the same comparison the verifier and Tier 3 use. The first miss returns the cell diff in that
+action's own output and refuses further actions, unscored, until `world_model.py` is re-saved (grace: 2
+refusals). The halt re-scores the model with the pure `verify()`, so one that falls below trust 2 stops
+being held to; it never calls `check_now()`, whose lineage gate would report a rejected edit the agent
+never made. `sortie=False` reproduces Tier 1 exactly. Tested end to end on `ls20` through the real
+`play.py` RPC: halt, refusal, lift by edit, lift by grace, and flag-off.
+
+**Control:** `baseline3x_v23` -- Corvid, same `Qwen3.8-27B-FP8` and serving, **30.7 levels/pass**
+(33/30/29, sd 2.08). Different harness, same model: the difference is the harness.
+
+**Mechanism checks, read before the outcome** (report cell prints them):
+* `tier-2 checks` > 0 on at least 5 games. `avo_v1` reached accuracy 1.00 / coverage 1.00 on 9 of 25
+  games, so trust 2 is reachable. If it is not reached, the run says nothing about Tier 2.
+* `actions by tier` shows Tier 2 and Tier 3 actions, and `plan_divergences / plans_executed` < 50%.
+* tokens/action and model turns/action against v16's 262 / 1.57 and Corvid's 1,308 / 0.47.
+
+**Prediction, and it is wide.** AVO has never completed more than 4 levels in any run, so there is no
+prior to centre on. Predicted 15-30 levels. Tier 2 predicts a lower dead-action rate than the control
+where it fires; Tier 3 predicts lower tokens/action.
+
+**Gate** (levels, never score): **pass** >= 26 levels (within 15% of the control) with the mechanism
+fired -> replicate once before any claim. **Kill** < 20 levels with the mechanism fired -> the world-model
+harness does not transfer to Qwen3.8 at this budget, and AVO is closed as a submission candidate.
+Mechanism not fired -> no verdict; diagnose from `shadow_last.blocked_by` and `wm_trust` per segment.
+
+**Next in the queue, never in the same run:** SFT v3's 12-game held-out evaluation.
+
 ## SFT v3 gate — the instrument failed its own calibration; the gate is void. 2026-09-23
 
 `nancyadhiambo/arc3-sft-proxy-v3`, archived `data/run_traces/sftproxy_v3`. Base, v1 and v3 from one vLLM

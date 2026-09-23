@@ -291,6 +291,15 @@ def main() -> None:
         print(f"    shadow plans found : {sp:8d}   "
               f"graded {graded} ({hits} right, {misses} wrong"
               + (f", {100 * hits / graded:.0f}% accurate)" if graded else ")"))
+        # Tier 2's mechanism check. Near-zero checks means the tier never fired and
+        # the run is silent about it, whatever the score did.
+        checks = sum(r.sortie_checks for r in results)
+        print(f"    tier-2 checks      : {checks:8d}   "
+              f"matched {sum(r.sortie_matches for r in results)}, "
+              f"halted {sum(r.sortie_halts for r in results)}, "
+              f"refused {sum(r.sortie_refusals for r in results)}; lifted by edit "
+              f"{sum(r.sortie_lifted_by_edit for r in results)} / by grace "
+              f"{sum(r.sortie_lifted_by_grace for r in results)}")
         blockers = [r.shadow_last.get("blocked_by") for r in results if r.shadow_last]
         if blockers:
             counts = {b: blockers.count(b) for b in set(blockers)}

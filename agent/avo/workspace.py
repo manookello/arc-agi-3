@@ -97,6 +97,11 @@ way cost no thinking at all, so an accurate model buys you far more moves than
 reasoning about them one at a time ever will. An inaccurate one costs nothing:
 the harness simply keeps asking you instead.
 
+Once it is fairly accurate, the harness also holds your own moves to it: each
+`play.py` action is compared with what this file predicted, and the first miss
+pauses play -- further actions are refused, unscored -- until you save a revision
+that accounts for it. A wrong belief then costs one action, not a whole sequence.
+
 Required -- these are what get verified:
     init_state(grid)                          -> state (any object you like)
     transition(state, action, x=None, y=None) -> state, or None to decline
@@ -353,10 +358,14 @@ class PlayServer:
         workspace: Workspace,
         on_action: Optional[Callable[[Observation, PlayRecord], Optional[str]]] = None,
         budget: Optional[int] = None,
+        gate: Optional[Callable[[str, Optional[int], Optional[int]], Optional[str]]] = None,
     ) -> None:
         self.env = env
         self.workspace = workspace
         self.on_action = on_action
+        # Consulted before an action reaches the environment. A string refuses it
+        # -- unscored, the environment never sees it -- and is shown to the agent.
+        self.gate = gate
         self.budget = budget
         self.token = secrets.token_hex(16)
         self.records: list[PlayRecord] = []
@@ -423,6 +432,9 @@ class PlayServer:
 
             action = str(req.get("action", "")).strip().upper()
             x, y = req.get("x"), req.get("y")
+            refusal = self.gate(action, x, y) if self.gate else None
+            if refusal:
+                return {"ok": False, "text": f"refused: {refusal}"}
             prev_grid = self.env.observe().grid
             before_idx = self.workspace._frame_count - 1
 
