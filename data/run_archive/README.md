@@ -255,6 +255,48 @@ exempt). We currently have muhibullah's detector and neither remedy.
 
 **Reproduce:** `python tools/no_impact_rate.py RUN [RUN ...]` — no GPU, reads archived events only.
 
+## SFT v3 gate — the instrument failed its own calibration; the gate is void. 2026-09-23
+
+`nancyadhiambo/arc3-sft-proxy-v3`, archived `data/run_traces/sftproxy_v3`. Base, v1 and v3 from one vLLM
+instance, the same 150 held-out prompts as the v1/v2 gate, greedy decoding, 0 errors.
+
+| greedy, 150 paired prompts | act share | delta vs base | 90% CI | flips to acting / to inspecting |
+|---|---|---|---|---|
+| base `Qwen3.8-27B-FP8` | 47.3% | — | — | — |
+| `sft-v1` (known bad, the control) | 49.3% | **+2.0 pp** | [-4.0, +8.0] | 18 / 15 |
+| `sft-v3` | 45.3% | **-2.0 pp** | [-8.0, +4.0] | 14 / 17 |
+
+The notebook printed `FAIL`, because its code also requires the interval's upper bound <= +3 pp and v3's
+reaches +4. The prose rule above (delta < +3 with an interval containing zero) would pass it. **Neither
+reading stands**, because the control did not reproduce: v1 read +8.0 pp [+2, +14] last time and +2.0 pp
+now. Per the v2 pre-registration -- *"if v1 shows no clear positive shift there, the gate is discarded and
+the 12-game evaluation decides alone"* -- the gate is discarded.
+
+**Why it moved, and it is the base, not the adapter.** Same 150 prompts in both runs
+(`python tools/gate_repeatability.py OLD NEW`):
+
+| model | act share, v1/v2 run -> v3 run | prompts whose answer changed |
+|---|---|---|
+| base | 42.0% -> **47.3% (+5.3 pp)** | 22 of 150 (14.7%) |
+| `sft-v1` | 50.0% -> 49.3% (-0.7 pp) | 31 of 150 (20.7%) |
+
+**Greedy decoding is not deterministic here**: 15-21% of prompts change their answer between runs,
+most likely batch-dependent numerics in vLLM over multi-thousand-token generations. A delta is the
+difference of two such draws, so its run-to-run noise is ~5 pp -- larger than the 3 pp bar the gate
+exists to enforce. The "+8.0 pp calibration" that made this instrument look trustworthy was partly a low
+base draw. The earlier claim that greedy decoding "made the measurement sharp enough to use" is withdrawn:
+it removed sampling noise and left run-to-run noise of about the same size.
+
+**What this does and does not say about v3.** It is the only adapter of the three with a negative point
+estimate, i.e. no sign of the drift toward acting that sank v1 -- but an instrument that cannot separate v1
+from base on a second run cannot certify that either. Held-out loss fell 15.2%, same as v1 and v2, and
+predicts nothing.
+
+**Decision.** No further gate runs; the proxy is retired as a gate (a paired design repeated n>=3 with
+the base re-measured each time would be needed, at ~2 h, to resolve 3 pp). By the pre-registered fallback
+the **12-game held-out evaluation decides v3 alone** -- queued *after* the AVO Tier 2 run so the two never
+share a measurement. Not published, not submitted.
+
 ## SFT v3 — the selection fix, measured on CPU before any GPU. 2026-09-20
 
 v2's post-mortem named what a v3 must change: *"the **selection**, not the mix — e.g. keep whole level
@@ -302,8 +344,7 @@ them at all.
   not about play — held-out imitation loss fell 14.8% for both v1 and v2 and predicted nothing.
 * **Reported, not gated:** held-out loss (kept unweighted so it stays comparable across versions).
 
-**Not yet run.** Corpus builder and trainer changed and tested (25/25 CPU checks, including that an
-unweighted corpus is unaffected). No GPU spent.
+**Since run** -- trained (6.84 h, held-out loss -15.2%), gate void. See the 2026-09-23 entry above.
 
 ## Result, 2026-09-19 — stock Duck on NVFP4 cleared 38 levels, the most of any archived run
 
