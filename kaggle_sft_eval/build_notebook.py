@@ -33,6 +33,7 @@ import argparse
 import copy
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -150,12 +151,26 @@ def apply_patches(command: str) -> str:
     return command
 
 
+def read_base(path: Path, rev: str | None) -> str:
+    """A base file from the working tree, or as it stood at git revision `rev`."""
+    if rev is None:
+        return path.read_text(encoding="utf-8")
+    rel = path.relative_to(REPO).as_posix()
+    git = subprocess.run(["git", "show", f"{rev}:{rel}"], cwd=REPO, capture_output=True, check=True)
+    return git.stdout.decode("utf-8")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--label", help="omit for v1 (all games, this directory); e.g. v2 -> kaggle_sft_eval/v2/")
     parser.add_argument("--train-kernel", default=V1_TRAIN_KERNEL)
     parser.add_argument("--split", type=Path)
     parser.add_argument("--games", help="which list in --split to play (e.g. heldout)")
+    # The Corvid notebook moves on (phase0 added a 13-game filter and 5 passes to it on 09-16), but
+    # an adapter evaluation must run the CONTROL's harness. Pin the base to the revision the control
+    # comparison was built from; v2 used bcc0474.
+    parser.add_argument("--base-rev", help="git revision to read the Corvid base notebook, metadata and "
+                                           "setup command from (default: working tree)")
     args = parser.parse_args()
     games = None
     if args.split or args.games:
@@ -163,7 +178,7 @@ def main() -> int:
             raise SystemExit("--split, --games and --label go together")
         games = json.loads(args.split.read_text(encoding="utf-8"))[args.games]
 
-    commands = json.loads(BUNDLE_SETUP.read_text(encoding="utf-8"))
+    commands = json.loads(read_base(BUNDLE_SETUP, args.base_rev))
     if len(commands) != 1:
         raise SystemExit(f"expected one setup command, found {len(commands)}")
     patched = apply_patches(commands[0])
@@ -175,7 +190,11 @@ def main() -> int:
         if needle not in heredoc.group(1):
             raise SystemExit(f"patched setup script is missing {needle!r}")
 
-    notebook = json.loads(BASE_NB.read_text(encoding="utf-8"))
+    notebook = json.loads(read_base(BASE_NB, args.base_rev))
+    base_source = "".join("".join(c.get("source", [])) for c in notebook["cells"])
+    if "PHASE0_GAMES" in base_source:
+        raise SystemExit("the base notebook carries phase0's 13-game filter, which would collide with the held-out "
+                         "filter and abort the run after the vLLM install -- pass --base-rev bcc0474")
     cells = copy.deepcopy(notebook["cells"])
     edits = [(SETUP_LOOP, PATCHED_LOOP), ("KERNEL_SOURCES = []\n", f"KERNEL_SOURCES = [{args.train_kernel!r}]\n")]
     if games is not None:
@@ -209,7 +228,7 @@ do not edit by hand."""
     cells.insert(0, {"cell_type": "markdown", "metadata": {}, "source": intro.splitlines(keepends=True)})
     notebook["cells"] = cells
 
-    base_meta = json.loads(BASE_METADATA.read_text(encoding="utf-8"))
+    base_meta = json.loads(read_base(BASE_METADATA, args.base_rev))
     if args.label:
         out_dir = HERE / args.label
         out_dir.mkdir(parents=True, exist_ok=True)

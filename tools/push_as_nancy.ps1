@@ -1,16 +1,32 @@
-# Push the AVO notebook as nancyadhiambo -- only after every attached source is proven readable.
+# Push a notebook as nancyadhiambo -- only after every attached source is proven readable.
 #
-#   powershell -ExecutionPolicy Bypass -File kaggle_submission_avo\push_as_nancy.ps1
+#   powershell -ExecutionPolicy Bypass -File tools\push_as_nancy.ps1 -Dir kaggle_submission_avo
+#   powershell -ExecutionPolicy Bypass -File tools\push_as_nancy.ps1 -Dir kaggle_sft_eval\v3
 #
 # Why the probes: `kaggle kernels push` writes to whoever is authenticated and silently DROPS any
 # source that account cannot read, then starts the run anyway. Losing `corvid-source` means no
-# serving_wheels, so Qwen3.8 never loads and the GPU quota burns for nothing. A 403 is a blocker.
+# serving_wheels, so Qwen3.8 never loads; losing a kernel source (the 09-21 failure) means no
+# adapter or no data. Either way the GPU quota burns for nothing. A 403 is a blocker.
 # The token is read from outside the repo and never printed.
+
+#   -DryRun   run every check, then stop before pushing. Use it for ANY test of this script: on
+#             2026-09-23 a "test" run against kaggle_submission_corvid passed every check and
+#             launched an unplanned GPU run, because that notebook's metadata already named
+#             nancyadhiambo.
+
+param([Parameter(Mandatory = $true)][string]$Dir, [switch]$DryRun)
 
 $ErrorActionPreference = "Continue"
 $tokenFile = "D:\kaggle_creds_nancy\token.txt"
 $expected = "nancyadhiambo"
-$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$here = (Resolve-Path (Join-Path (Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)) $Dir) -ErrorAction SilentlyContinue)
+if (-not $here -or -not (Test-Path (Join-Path $here "kernel-metadata.json"))) {
+    Write-Host "ABORT: no kernel-metadata.json under $Dir"; exit 1
+}
+$here = $here.Path
+if ((Get-Content (Join-Path $here "kernel-metadata.json") -Raw | ConvertFrom-Json).id -notlike "$expected/*") {
+    Write-Host "ABORT: kernel-metadata.json id is not under $expected"; exit 1
+}
 
 if (-not (Test-Path $tokenFile)) { Write-Host "ABORT: no token at $tokenFile"; exit 1 }
 $env:KAGGLE_API_TOKEN = (Get-Content $tokenFile -Raw).Trim()
@@ -28,6 +44,7 @@ $probes = @()
 foreach ($d in $meta.dataset_sources) { $probes += ,@("dataset $d", { param($s) kaggle datasets files $s }, $d) }
 foreach ($m in $meta.model_sources)   { $probes += ,@("model $m",   { param($s) kaggle models instances versions files $s }, $m) }
 foreach ($c in $meta.competition_sources) { $probes += ,@("competition $c", { param($s) kaggle competitions files $s }, $c) }
+foreach ($k in $meta.kernel_sources)  { $probes += ,@("kernel $k",  { param($s) kaggle kernels files $s }, $k) }
 
 $failed = $false
 foreach ($p in $probes) {
@@ -45,6 +62,10 @@ if ($failed) {
     exit 1
 }
 
+if ($DryRun) {
+    Write-Host "DRY RUN: all sources readable; $($meta.id) would be pushed. Nothing was pushed."
+    exit 0
+}
 Write-Host "all sources readable -- pushing"
 $push = (kaggle kernels push -p $here 2>&1 | Out-String)
 Write-Host $push.Trim()
