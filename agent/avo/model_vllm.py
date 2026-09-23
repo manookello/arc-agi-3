@@ -64,6 +64,21 @@ CHAT_RETRY_BACKOFF_S = 0.5
 # median. A truncated reply is not an error; `run()` tells the model to act.
 MAX_REPLY_TOKENS = int(os.getenv("AVO_MAX_REPLY_TOKENS", "8192"))
 
+# Playbook distillation: at this share of the window, before compacting, the agent
+# gets one uncharged turn to write down what it knows. Early enough that the request
+# carrying the prompt still fits; late enough that it fires only near a real reseed.
+DISTILL_AT = 0.85
+DISTILL_PROMPT = (
+    "[Your conversation is nearly full and will be cleared after this turn. Only files "
+    "survive. In ONE shell call, update the playbook:\n"
+    "- GUIDE.md -- the working model: mechanics your evidence or report.md confirms, and "
+    "what the goal appears to be.\n"
+    "- WORKING.md -- working memory: the current plan, what you were about to try, and the "
+    "hypotheses you have ruled out.\n"
+    "You resume from those files, the board and world_model.py. This turn costs no "
+    "inspection.]"
+)
+
 # How many tool calls the model gets in one segment before it must act.
 #
 # The first Kaggle probe spent **21 model turns to produce 2 actions** -- 22,434
@@ -281,8 +296,10 @@ class VLLMSession:
         context_window: int = CONTEXT_WINDOW,
         max_turns: int = MAX_TURNS_PER_SEGMENT,
         thinking: bool = True,
+        distill: bool = False,
     ) -> None:
         self.thinking = thinking
+        self.distill = distill
         self.root = Path(workspace_root)
         self.model = model
         self.base_url = base_url.rstrip("/")
@@ -301,6 +318,11 @@ class VLLMSession:
         # Replies cut off by MAX_REPLY_TOKENS; the cap's mechanism check.
         self.truncations = 0
         self.last_finish_reason: Optional[str] = None
+        # Playbook distillation (AvoConfig.distill): asked once per compaction, then
+        # the reseed follows on the next fit whether or not the agent wrote anything.
+        self.distillations = 0
+        self._distill_pending = False
+        self._distill_uncharged = False
 
     # -- the tool ------------------------------------------------------------
 
@@ -362,8 +384,22 @@ class VLLMSession:
         a long, perpetually-shifting one.
         """
         budget = self.context_window - REPLY_RESERVE_TOKENS
-        if _estimate_tokens(self.messages) <= budget:
-            return
+        if self._distill_pending:
+            # The agent has had its turn to write the playbook; now drop the
+            # transcript, even if that turn went to playing instead.
+            self._distill_pending = False
+        else:
+            used = _estimate_tokens(self.messages)
+            if self.distill and reseed is not None and used > DISTILL_AT * budget:
+                # Ask before dropping. The reseed rebuilds from disk, so anything the
+                # agent had worked out but not yet written down would be lost.
+                self.messages.append({"role": "user", "content": DISTILL_PROMPT})
+                self._distill_pending = True
+                self._distill_uncharged = True
+                self.distillations += 1
+                return
+            if used <= budget:
+                return
 
         self.compactions += 1
         if reseed is not None:
@@ -436,6 +472,8 @@ class VLLMSession:
                 break
 
             self._fit(reseed=reseed, reseed_image=reseed_image)
+            # Only the turn that carries the distillation request is free.
+            uncharged, self._distill_uncharged = self._distill_uncharged, False
             try:
                 message = self._chat(timeout_s=max(30.0, deadline - time.monotonic()))
             except Exception as exc:
@@ -479,7 +517,7 @@ class VLLMSession:
 
             play_at = _first_play_index(commands)
             dropped: list = []
-            if play_at is None:
+            if play_at is None and not uncharged:
                 inspections += 1
             elif meter_actions:
                 # VISTA's cycle: observe, reason, execute ONE action, and let the

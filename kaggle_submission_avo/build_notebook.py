@@ -619,6 +619,11 @@ if results:
     print(f"segment timeouts   : {sum(r.segment_timeouts for r in results)}   "
           f"reply truncations: {sum(r.reply_truncations for r in results)}   "
           f"games ended by error: {sum(1 for r in results if r.error and r.error != 'out of time')}")
+    # G2 / G1 mechanism checks: did the playbook get written before each reseed, and
+    # how often was the agent told a change was only the HUD?
+    print(f"compactions        : {sum(r.compactions for r in results)}   "
+          f"distillations: {sum(r.distillations for r in results)}   "
+          f"hud-only notes: {sum(r.hud_only_notes for r in results)}")
     dead = sum(1 for r in results for p in r.plays if not p.board_changed)
     print(f"dead-action rate   : {100 * dead / max(1, total_actions):.1f}%")
 

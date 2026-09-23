@@ -170,6 +170,29 @@ def mask_hud(grid: Sequence[Sequence[int]], border: int = HUD_BORDER):
     return out
 
 
+HUD_ONLY_NOTE = ("NOTE: every change is in the outer 3-cell band (HUD/timer) -- "
+                 "the playfield did not move.")
+
+
+def change_report(
+    prev: Optional[Sequence[Sequence[int]]],
+    cur: Sequence[Sequence[int]],
+    hud_note: bool = True,
+) -> tuple[str, bool]:
+    """`diff_text`, flagged when only the HUD band changed: `(text, hud_only)`.
+
+    Annotates rather than masks. A timer tick reads as "the board changed" on ~15%
+    of actions (measured 2026-09-21), which tells the agent a move worked when it
+    did nothing -- but masking is unsafe where a playfield touches the border, and
+    the two competitors who handled this disagree on it. So the cells are still
+    listed; the agent is just told they are only the HUD.
+    """
+    text = diff_text(prev, cur)
+    hud_only = (hud_note and prev is not None and bool(diff_cells(prev, cur))
+                and interior_key(prev) == interior_key(cur))
+    return (f"{HUD_ONLY_NOTE}\n{text}" if hud_only else text), hud_only
+
+
 def interior_key(grid: Sequence[Sequence[int]], border: int = HUD_BORDER) -> int:
     """Hash of the board with a `border`-cell band stripped off every edge.
 

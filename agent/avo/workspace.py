@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional, Sequence
 
 from .env import ActionRejected, EnvAdapter
-from .observation import Observation, diff_text, legend_text
+from .observation import Observation, change_report, legend_text
 
 logger = logging.getLogger("avo.workspace")
 
@@ -213,6 +213,8 @@ class Workspace:
     def __init__(self, root: Path, game_id: str, world_model: bool = True) -> None:
         self.root = Path(root)
         self.game_id = game_id
+        # Flag HUD-only changes in every diff the agent reads (AvoConfig.hud_note).
+        self.hud_note = True
         self.evidence_dir = self.root / "evidence"
         self.evidence_dir.mkdir(parents=True, exist_ok=True)
 
@@ -275,7 +277,7 @@ class Workspace:
         )
         if prev_grid is not None:
             (self.root / "last_change.txt").write_text(
-                diff_text(prev_grid, obs.grid) + "\n", encoding="utf-8"
+                change_report(prev_grid, obs.grid, self.hud_note)[0] + "\n", encoding="utf-8"
             )
 
     # -- evidence ------------------------------------------------------------
@@ -370,6 +372,8 @@ class PlayServer:
         self.token = secrets.token_hex(16)
         self.records: list[PlayRecord] = []
         self.stop_reason: Optional[str] = None
+        # Actions whose reported diff was flagged HUD-only (G1's mechanism check).
+        self.hud_only_notes = 0
 
         self._lock = threading.Lock()
         self._server: Optional[socketserver.ThreadingTCPServer] = None
@@ -462,9 +466,11 @@ class PlayServer:
 
             note = self.on_action(obs, record) if self.on_action else None
 
+        change, hud_only = change_report(prev_grid, obs.grid, self.workspace.hud_note)
+        self.hud_only_notes += int(hud_only)
         lines = [
             f"{action}{f'({x},{y})' if action == 'ACTION6' else ''} -> {obs.status_text()}",
-            diff_text(prev_grid, obs.grid),
+            change,
         ]
         if obs.level_completed:
             lines.append("*** LEVEL COMPLETED ***")

@@ -324,6 +324,18 @@ Mechanism not fired -> no verdict; diagnose from `shadow_last.blocked_by` and `w
 
 **Next in the queue, never in the same run:** SFT v3's 12-game held-out evaluation.
 
+**Amended 2026-09-23, before the rerun (`avo_tier2_v2`).** The arm is now the harness proposal as a
+whole, so two gaps are closed in it, each a flag defaulting on: **G1** `hud_note` -- the diff the agent
+reads is annotated (never masked) when every change is in the HUD band; **G2** `distill` -- before a
+compaction the agent gets one uncharged turn to write the playbook (`GUIDE.md` working model,
+`WORKING.md` plans and ruled-out hypotheses), and every reseed now carries `WORKING.md` as well as
+`GUIDE.md`. Plus the `avo_tier2_v1` fixes (8,192-token reply cap; a timeout no longer ends a game).
+Deliberately not built: extra agents (token-bound), dropping images, a 150K window. Gate unchanged.
+Mechanism checks now read first, in this order: `games ended by error` = 0 and `segment timeouts` small
+(else the run is still clock-broken and says nothing); `tier-2 checks` on >= 5 games; `distillations`
+> 0 with `compactions` close behind it; `hud-only notes` reported. Guarded by
+`tools/test_avo_regressions.py` (66 checks).
+
 ## SFT v3 gate — the instrument failed its own calibration; the gate is void. 2026-09-23
 
 `nancyadhiambo/arc3-sft-proxy-v3`, archived `data/run_traces/sftproxy_v3`. Base, v1 and v3 from one vLLM

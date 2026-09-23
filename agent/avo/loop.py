@@ -125,6 +125,13 @@ class AvoConfig:
     # may be right that the model is irrelevant to its next move; an unbounded
     # halt would let one stubborn turn stall the game.
     sortie_grace: int = 2
+    # Flag diffs whose only changes are in the HUD band, in everything the agent
+    # reads (play.py output, last_change.txt). Annotation, never masking.
+    hud_note: bool = True
+    # Before compacting the conversation, give the agent one uncharged turn to
+    # write what it knows into GUIDE.md (working model) and WORKING.md (plans,
+    # ruled-out hypotheses) -- the "playbook" -- so the reseed loses nothing.
+    distill: bool = True
     # Run the planner at Tier 1/2 without executing it, purely to record what it
     # would have done. Costs no actions and no tokens; it is what tells a run
     # where Tier 3 never fires whether the harness or the model was the blocker.
@@ -315,6 +322,9 @@ class AvoResult:
     # a run where this dominates is still bottlenecked on reply length.
     segment_timeouts: int = 0
     reply_truncations: int = 0
+    hud_only_notes: int = 0
+    compactions: int = 0
+    distillations: int = 0
 
     @property
     def shadow_accuracy(self) -> float:
@@ -432,6 +442,7 @@ def _build_session(root: Path, config: AvoConfig) -> Any:
             model=config.model,
             base_url=config.base_url or DEFAULT_BASE_URL,
             thinking=config.thinking,
+            distill=config.distill,
             system_prompt=vllm_system_prompt(
                 world_model=config.verify,
                 vision=config.vision,
@@ -476,6 +487,7 @@ def play_game_avo(
         return result
 
     workspace = Workspace(Path(workspace_root), game_id, world_model=config.verify)
+    workspace.hud_note = config.hud_note
     # One chain per game. It outlives level transitions and deaths for the same
     # reason evidence/ does -- what the agent learned about the mechanics is not
     # invalidated by dying.
@@ -561,6 +573,7 @@ def play_game_avo(
             env.observe(),
             first=first,
             guide=workspace.read("GUIDE.md"),
+            working=workspace.read("WORKING.md"),
             report=report,
             supervisor=supervisor,
             directive=directive,
@@ -662,6 +675,8 @@ def play_game_avo(
     result.actions_per_level = env.actions_per_level
     result.elapsed_s = time.time() - started
     result.reply_truncations = int(getattr(session, "truncations", 0) or 0)
+    result.compactions = int(getattr(session, "compactions", 0) or 0)
+    result.distillations = int(getattr(session, "distillations", 0) or 0)
     if report is not None:
         result.wm_final_accuracy = report.accuracy
         result.wm_final_coverage = report.coverage
@@ -836,6 +851,7 @@ def _run_play_segment(
                 env.observe(),
                 first=False,
                 guide=workspace.read("GUIDE.md"),
+                working=workspace.read("WORKING.md"),
                 report=getattr(watcher, "report", None),
                 supervisor=supervisor,
                 directive=None,
@@ -863,6 +879,7 @@ def _run_play_segment(
         report = watcher.check_now() if config.verify else None
 
     result.wm_checks += getattr(watcher, "checks", 0)
+    result.hud_only_notes += server.hud_only_notes
     spent = int(getattr(session, "total_tokens", 0) or 0) - tokens_before
     result.tokens_generated += max(0, spent)
     log = SegmentLog(

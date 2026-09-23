@@ -12,6 +12,10 @@ Bug B -- Tier 3 re-verifies after executing a plan. That went through
 `Lineage.consider`, which judged the *unedited* incumbent as a candidate,
 rejected it against its own stale high-water mark, rolled the file back over
 itself and told the agent "your last edit was rejected" when it made no edit.
+
+Since 2026-09-23, also integration guards (real offline game, real play.py RPC, the
+stub server; ~20 s): Tier 2 halting, the two avo_tier2_v1 fixes (reply cap, a
+timeout must not end the game), HUD-only diff flags, and playbook distillation.
 """
 
 import json
@@ -292,6 +296,203 @@ try:
     chk("it is delivered once, not every turn afterwards", sup.directive() is None)
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
+
+# ==========================================================================
+# Integration guards, 2026-09-23: a real offline game, the real play.py RPC and the
+# scripted stub server. Slower (~20 s) but still no network and no LLM.
+# ==========================================================================
+import os  # noqa: E402
+import subprocess  # noqa: E402
+import time  # noqa: E402
+
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO / "kaggle_submission_avo"))
+
+import arc_agi  # noqa: E402
+
+from _stub_server import StubServer, message, tool_call  # noqa: E402
+from agent.avo import loop, model_vllm, verifier  # noqa: E402
+from agent.avo.context import build_seed_prompt  # noqa: E402
+from agent.avo.env import ArcEnvAdapter  # noqa: E402
+from agent.avo.model_claude import SessionResult  # noqa: E402
+from agent.avo.observation import HUD_ONLY_NOTE, change_report  # noqa: E402
+from agent.avo.workspace import _WORKING_SEED  # noqa: E402
+
+ARCADE = arc_agi.Arcade(operation_mode=arc_agi.OperationMode.OFFLINE,
+                        environments_dir=str(REPO / "data" / "environment_files"))
+GAME = "ls20"
+IDENTITY = ("def init_state(grid):\n    return [list(r) for r in grid]\n"
+            "def transition(state, action, x=None, y=None):\n    return state\n"
+            "def render(state):\n    return state\n")
+tmp2 = Path(tempfile.mkdtemp(prefix="avo_int_"))
+
+
+class ScriptedSession:
+    """Drives play.py from a fixed script; "EDIT" re-saves world_model.py."""
+
+    def __init__(self, root, script):
+        self.root, self.script, self.log, self.total_tokens = root, script, [], 0
+
+    def run(self, prompt, timeout_s=0, should_stop=None, **_):
+        for step in self.script:
+            if step == "EDIT":
+                time.sleep(0.05)
+                wm = self.root / "world_model.py"
+                wm.write_text(wm.read_text() + "\n# revised\n")
+                os.utime(wm, None)
+                continue
+            proc = subprocess.run([sys.executable, "play.py", *step.split()], cwd=self.root,
+                                  capture_output=True, text=True)
+            self.log.append((step, proc.returncode, proc.stdout))
+        return SessionResult(ok=True, num_turns=1)
+
+
+def sortie_segment(name, script, **cfg):
+    env = ArcEnvAdapter(ARCADE, GAME, seed=0)
+    ws = Workspace(tmp2 / name, GAME, world_model=True)
+    ws.world_model.write_text(IDENTITY)
+    obs = env.observe()
+    ws.record_frame(obs)
+    ws.publish(obs)
+    result = loop.AvoResult(game_id=GAME)
+    session = ScriptedSession(ws.root, script)
+    seg, _ = loop._run_play_segment(
+        env=env, workspace=ws, session=session, supervisor=None,
+        config=loop.AvoConfig(backend="claude", shadow_planner=False, **cfg), prompt="",
+        segment_index=0, budget=50, directive=None, result=result, verbose=False,
+        started=time.time(), report_in=Report(transitions=20, covered=20, exact=20))
+    return env, result, seg, session.log
+
+
+def stub_game(script, patch_chat=None, **cfg):
+    with StubServer(script) as stub:
+        config = loop.AvoConfig(backend="vllm", base_url=stub.base_url, model="stub",
+                                vision=False, shadow_planner=False, planner=False,
+                                max_actions=6, fallback_actions=1, **cfg)
+        original = model_vllm.VLLMSession._chat
+        if patch_chat:
+            model_vllm.VLLMSession._chat = patch_chat(original)
+        try:
+            r = loop.play_game_avo(ARCADE, GAME, tmp2 / f"g{time.time_ns()}", config, verbose=False)
+        finally:
+            model_vllm.VLLMSession._chat = original
+        return r, stub
+
+
+def model_actions(r):
+    return sum(n for tier, n in r.actions_by_tier.items() if tier >= 1)
+
+
+try:
+    # ------------------------------------------------------------------
+    print("\n=== Tier 2: a live action the world model got wrong halts play")
+
+    # An identity model is flagged degenerate once evidence holds a change it missed,
+    # so it never earns trust honestly; force 2 until a re-score says degenerate.
+    real_trust = verifier.Report.trust
+    verifier.Report.trust = lambda self: 1 if (self.degenerate or self.fatal) else 2
+    try:
+        env, r, seg, log = sortie_segment("t2_edit", ["ACTION1", "ACTION2", "ACTION2", "EDIT", "ACTION3"])
+        chk("the first falsifying action halts, with the diff", "HALT" in log[0][2])
+        chk("further actions are refused, unscored",
+            [c for _, c, _ in log[1:3]] == [1, 1] and env.action_count == 2,
+            f"{env.action_count} actions")
+        chk("an edit lifts the halt", r.sortie_lifted_by_edit == 1 and log[3][1] == 0)
+        chk("the segment records tier 2 and where it diverged",
+            seg.tier == 2 and seg.diverged_at == 1, f"tier={seg.tier} at={seg.diverged_at}")
+
+        env, r, seg, log = sortie_segment("t2_grace", ["ACTION1", "ACTION2", "ACTION2", "ACTION2", "ACTION3"])
+        chk("grace lifts the halt after 2 refusals", r.sortie_lifted_by_grace == 1 and r.sortie_refusals == 2)
+        chk("the halt re-scores trust: a degenerate model is not held to again",
+            r.sortie_halts == 1 and r.sortie_checks == 1,
+            f"halts={r.sortie_halts} checks={r.sortie_checks} (was 2/2 before the re-score)")
+
+        env, r, seg, log = sortie_segment("t2_off", ["ACTION1", "ACTION2", "ACTION3"], sortie=False)
+        chk("sortie=False is Tier 1 exactly",
+            env.action_count == 3 and r.sortie_checks == 0 and r.actions_by_tier == {1: 3})
+    finally:
+        verifier.Report.trust = real_trust
+
+    # ------------------------------------------------------------------
+    print("\n=== avo_tier2_v1: a long reply must not end the segment, a timeout not the game")
+
+    def truncating(n, messages):
+        if n == 0:
+            return {**message(""), "_finish_reason": "length"}
+        return message("", [tool_call("python play.py ACTION1")]) if n == 1 else message("done")
+
+    r, stub = stub_game(truncating, max_segments=1)
+    chk("max_tokens is sent", stub.requests[0].get("max_tokens") == model_vllm.MAX_REPLY_TOKENS,
+        str(stub.requests[0].get("max_tokens")))
+    chk("a truncated reply is answered with a nudge",
+        any("length limit" in str(m.get("content")) for m in stub.requests[1]["messages"]))
+    chk("...and the model then acts", model_actions(r) == 1 and r.reply_truncations == 1)
+
+    def acts(n, messages):
+        return message("", [tool_call("python play.py ACTION2")]) if n % 2 == 0 else message("done")
+
+    def first_call_times_out(original):
+        calls = {"n": 0}
+
+        def chat(self, timeout_s, thinking=None):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise TimeoutError("no time left to reach the model after 1 attempts")
+            return original(self, timeout_s, thinking)
+        return chat
+
+    r, stub = stub_game(acts, patch_chat=first_call_times_out, max_segments=4)
+    chk("a segment timeout does not end the game",
+        not (r.error or "").startswith("TimeoutError") and r.segment_timeouts == 1, str(r.error))
+    chk("...and the model plays afterwards", model_actions(r) >= 1, str(r.actions_by_tier))
+
+    # ------------------------------------------------------------------
+    print("\n=== G1: HUD-only changes are flagged in what the agent reads, never masked")
+
+    text, hud = change_report(board(interior=5), board(interior=5, hud=7))
+    chk("a HUD-only change is flagged", hud and text.startswith(HUD_ONLY_NOTE))
+    chk("...and its cells are still listed", "cells changed" in text)
+    chk("an interior change is not flagged", not change_report(board(), board(interior=5))[1])
+    chk("no change is not flagged", not change_report(board(), board())[1])
+    chk("hud_note=False turns it off", not change_report(board(), board(hud=7), hud_note=False)[1])
+
+    # ------------------------------------------------------------------
+    print("\n=== G2: distil the playbook before compacting, reseed with both halves")
+
+    obs = ArcEnvAdapter(ARCADE, GAME, seed=0).observe()
+    seeded = build_seed_prompt(obs, first=False, working="# WORKING\nplan: try ACTION3")
+    chk("the reseed prompt carries WORKING.md", "## WORKING.md" in seeded and "try ACTION3" in seeded)
+    chk("...but not the empty seed",
+        "## WORKING.md" not in build_seed_prompt(obs, first=False, working=_WORKING_SEED))
+
+    write_working = (r'''python -c "open('WORKING.md','w').write('# WORKING\nplan: try ACTION3\n'''
+                     r'''ruled out: ACTION1 does nothing\n')"''')
+
+    def inflating(n, messages):
+        if messages and messages[-1].get("content") == model_vllm.DISTILL_PROMPT:
+            return message("", [tool_call(write_working)])
+        return message("", [tool_call("python -c \"print('x' * 5000)\"")])
+
+    root = tmp2 / "g2"
+    root.mkdir(parents=True)
+    with StubServer(inflating) as stub:
+        session = model_vllm.VLLMSession(root, model="stub", base_url=stub.base_url,
+                                         system_prompt="sys", context_window=8000, distill=True)
+        result = session.run("start", timeout_s=120, max_turns=4,
+                             reseed=lambda: "RESEED\n" + (root / "WORKING.md").read_text())
+    asked = [i for i, req in enumerate(stub.requests)
+             if req["messages"][-1].get("content") == model_vllm.DISTILL_PROMPT]
+    chk("the distil request is sent once, before any compaction",
+        len(asked) == 1 and session.distillations == 1, f"asked at {asked}")
+    after = stub.requests[asked[0] + 1]["messages"] if asked else []
+    chk("the next request is a reseed", len(after) == 2 and session.compactions == 1,
+        f"{len(after)} messages, {session.compactions} compactions")
+    chk("the reseed carries what the agent just wrote",
+        any("ruled out" in str(m.get("content")) for m in after))
+    chk("the distil turn cost no inspection",
+        result.num_turns == 5, f"{result.num_turns} turns for a 4-inspection budget")
+finally:
+    shutil.rmtree(tmp2, ignore_errors=True)
 
 print(f"\n{ok} passed, {fail} failed")
 sys.exit(1 if fail else 0)

@@ -13,6 +13,9 @@ from typing import Optional, Sequence
 from .observation import Observation
 from .supervisor import Supervisor
 from .verifier import Report
+from .workspace import _WORKING_SEED
+
+_WORKING_SEED_TEXT = _WORKING_SEED.strip()
 
 FIRST_SEGMENT = """\
 This is a new game. You have never seen it before and nothing here describes it.
@@ -31,6 +34,7 @@ def build_seed_prompt(
     *,
     first: bool,
     guide: str = "",
+    working: str = "",
     report: Optional[Report] = None,
     supervisor: Optional[Supervisor] = None,
     directive: Optional[str] = None,
@@ -58,6 +62,13 @@ def build_seed_prompt(
 
     # -- changes on level transitions --------------------------------------
     parts.append(f"## Available actions\n\n{', '.join(obs.valid_actions)}")
+
+    # -- changes when the agent revises its plan -----------------------------
+    # The playbook's second half. Compaction reseeds from this prompt, so without
+    # it a reseed kept the working model (GUIDE.md) but dropped the current plan
+    # and every ruled-out hypothesis. Skipped while it is still the empty seed.
+    if not first and working.strip() and working.strip() != _WORKING_SEED_TEXT:
+        parts.append(f"## WORKING.md\n\n{working.strip()}")
 
     # -- changes every action ----------------------------------------------
     progress = (
