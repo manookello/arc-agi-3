@@ -165,6 +165,52 @@ already captures (`tool_agent.py:1333`) and `_accumulate_usage_tokens` already p
 assuming a cause. At the measured 1.489 that converts the 28,160 budget into ~28,160 real
 tokens against today's 18,914 — **+49% history**, with 4,608 tokens of generation headroom.
 
+## Triage — abandon hopeless games, feed the rest. Refuted free, before any GPU. 2026-09-23
+
+**The proposal** (from `bench110_v2`: *59 losing games absorbed 85% of the run for 0.83 levels
+each*): kill games that cannot score and give their budget to games that can. It was ranked first on
+the harness track as "the +2.49 lever" -- but +2.49 is the best-of-3 minus best-single gap on the
+eleven flippy games, i.e. an upper bound bought by *luck across passes*, not something a kill rule
+captures. This calibration measured what a kill rule actually captures.
+
+**Where freed time goes in the rerun -- a design fact any version of this must respect.** The pool is
+a semaphore that refills immediately (`solver.py:898`) and the per-game cap is fixed at
+`total / waves` (`run.py:624`). Killing a game in the 110-game rerun just starts the next queued game
+sooner; the run then ends early and the time is lost. Triage only pays if it is paired with **tail
+extension** -- games still running once the queue drains play on to the soft end -- so its value is
+the level rate of a live game past its cap.
+
+**Half 1 -- "hopeless" cannot be called early.** First levels arrive late: p90 at minute 67-90 in
+every run. Rule "zero levels by minute T":
+
+| run | T | killed | would have scored | levels lost | time freed |
+|---|---|---|---|---|---|
+| `baseline3x_v23` | 30 | 44 | **21** | 28/92 | 45.0% |
+| `baseline3x_v23` | 60 | 33 | 10 | 12/92 | 23.6% |
+| `baseline3x_v23` | 90 | 26 | 3 | 3/92 | 10.5% |
+| `bench110_v2` | 60 | 43 | 9 | 22/314 | 32.6% |
+
+**Half 2 -- and the premise is false on our stack: zero-level games are not the unproductive ones.**
+Level completions per live game-hour after minute 60, split by whether the game had scored by then:
+
+| run | already scored | still at zero |
+|---|---|---|
+| `baseline3x_v23` | 0.31 | 0.31 |
+| `levelmemory_v24` | 0.21 | 0.31 |
+| `nvfp4_v4` | 0.30 | 0.32 |
+| `nvfp4_v6` | 0.21 | 0.19 |
+| `compaction_v23` | 0.40 | 0.26 |
+| `bench110_v2` (unseen 110) | **0.95** | 0.41 |
+
+On the public 25, late time is worth the same wherever it goes, so moving it buys nothing and the
+false kills are pure loss. Only `bench110_v2` separates the groups, on 22 levels (SE ~+/-0.2), and
+even there the best rule (T=60, +48.8 g-h extrapolated past the cap at the full 0.95) nets about
++24 levels on 314, **~+7%** -- an optimistic ceiling, and under this project's ~15% minimum-effect
+bar. **Not funded.** Depth weighting (a level at depth k+1 is worth k+1 first levels) raises the
+ceiling somewhat but cannot rescue a lever that is zero on the public 25.
+
+**Reproduce:** `python tools/triage_calibration.py RUN [RUN ...]` -- no GPU, archived events only.
+
 ## The model is told "the board changed" when only the HUD ticked — 15% of the time. 2026-09-21
 
 **Where this came from.** A competitor's public reproduction matrix (`sonpham-org/arc-3`) reports
