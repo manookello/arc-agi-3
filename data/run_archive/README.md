@@ -255,6 +255,33 @@ exempt). We currently have muhibullah's detector and neither remedy.
 
 **Reproduce:** `python tools/no_impact_rate.py RUN [RUN ...]` — no GPU, reads archived events only.
 
+## TTT gate G0 — the student-teacher gap, pre-registered 2026-09-24, before the run
+
+`nancyadhiambo/arc3-g0-gap` (`kaggle_g0/`), design in TTT_DESIGN.md §4. Inference only, base
+`Qwen3.8-27B-FP8`, the control harness (`corvid-source` as served, Corvid notebook at `bcc0474`).
+
+**States:** 163 real harness requests from the held-out corpus (11 games the SFT adapters never saw),
+each rebuilt in the offline engine and checked byte-for-byte against the board the model saw — **857/857
+faithful** (`tools/g0_build.py`). 66 lie on a known solution of their level, 97 do not. Solutions: the
+shortest completing attempt in our archived runs (same engine version), ground-truth replays where they
+downloaded (cn04, ft09; Kaggle throttled the rest).
+
+**Episodes:** each state answered as the student twice (seeds differ; the noise floor, measured in the
+same run) and as a self-teacher with one privileged context appended: **c1** consequence (what each
+candidate move does from this board), **c2** level hindsight (how this run finished this level), **c3**
+oracle (a known solution — the positive control). Tool calls run in the harness's own sandbox until the
+model commits a move with `action(...)`, max 4 turns; the move is recorded, not executed. 811 episodes.
+
+**Scored offline** (`tools/g0_score.py`): the committed move is executed in the engine. Primary reads:
+**progress** (playfield strictly closer to the level's goal board, or level completed) over all states,
+and **on_path** (lands on the solution) over on-path states. Floors: max(5 pp, 2× the widest end of the
+student-vs-student 90% CI), per read. A self-test with an omniscient c3 shows +33.7 pp progress
+[+28, +40] and +62 pp on_path against near-zero noise — the scorer can see a gap.
+
+**Verdict:** VOID if c3 clears neither primary read (the instrument cannot see a gap); **PASS** if c1 or c2
+clears a primary floor with its CI excluding 0 → build the Stage 1 OPSD trainer; **KILL** otherwise →
+post-training closes entirely. Reported, not gated: committed share, live, new, level, tokens.
+
 ## SFT v3 held-out evaluation — 13.7 levels/pass against 15.3. Killed; static SFT closes. 2026-09-24
 
 `nancyadhiambo/arc3-sft-eval-v3`, archived `data/run_traces/sfteval_v3`. Built from v2's base

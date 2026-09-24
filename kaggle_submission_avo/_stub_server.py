@@ -24,6 +24,15 @@ def tool_call(command: str, call_id: str = "call_1") -> dict:
     }
 
 
+def python_call(code: str, call_id: str = "call_1") -> dict:
+    """A call to the Corvid harness's `python` tool, whose argument is `code`."""
+    return {
+        "id": call_id,
+        "type": "function",
+        "function": {"name": "python", "arguments": json.dumps({"code": code})},
+    }
+
+
 def message(content: str = "", calls: Optional[list] = None) -> dict:
     msg = {"role": "assistant", "content": content}
     if calls:
@@ -52,6 +61,15 @@ class StubServer:
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *args):  # keep the test output readable
                 pass
+
+            def do_GET(self):
+                # /v1/models, which clients read to find the served model id.
+                raw = json.dumps({"data": [{"id": "stub"}]}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
 
             def do_POST(self):
                 length = int(self.headers.get("Content-Length", 0))

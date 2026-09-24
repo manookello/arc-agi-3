@@ -58,11 +58,14 @@ The predictive law as an experiment. For a fixed set of states, sample the stude
 the teacher's (per `c`), execute each proposed action in the **offline engine** from that state, and score
 it.
 
-- **States.** (a) ~400 from ground-truth replays: every state has a known next-on-path board, so an
-  action scores **on-path** iff the resulting interior (`interior_key`, border 3) equals the replay's next
-  interior. (b) ~400 from our archived runs (prompts rebuilt by `tools/build_sft_dataset.py`'s replay,
-  98.7% fidelity), scored **non-dead** and **new-state** (not previously visited). Public games, split as
-  `kaggle_sft_data/public25_split.json`; gate on the held-out 12 only.
+- **States — as built.** 163 real harness requests from the held-out corpus, each rebuilt in the engine
+  and verified against the request's board (857/857 faithful). Moves are played out in the harness's own
+  python sandbox until `action(...)` commits one. Solutions per level come from the shortest completing
+  attempt in our archived runs, or a ground-truth replay where one downloaded. Primary reads: **progress**
+  (playfield strictly closer to the level's goal board) over all states, and **on_path** over the 66
+  on-path states — replay states alone were rejected because mid-level agents are almost never on the
+  solution path, which would have made on_path ~0 for every condition and G0 void by construction.
+  Tools: `tools/g0_build.py`, `kaggle_g0/`, `tools/g0_score.py` (with `--selftest`).
 - **Engine replay first — DONE 2026-09-24.** `python tools/engine_replay_check.py
   data/run_traces/baseline3x_v23`: **74/75 game-runs reproduce exactly** from RESET, all 25 games, clicks
   included. The one exception (su15 p2) diverges only at its final action, a RESET after 45 matching
@@ -73,8 +76,8 @@ it.
   disagreement is the instrument's noise, measured in the same run as the gap.
 - **Metric.** Gap = teacher − student on on-path rate (a) and non-dead rate (b), per `c`, paired by state
   with a bootstrap CI.
-- **Pass:** for c1 or c2, on-path gap ≥ max(5 pp, 2× measured noise) with the CI excluding zero. c3's gap
-  is reported as the ceiling.
+- **Pass:** for c1 or c2, a primary-read gap ≥ max(5 pp, 2× measured noise) with the CI excluding zero.
+  **c3 is the positive control:** if it clears neither primary read, G0 is VOID, not a kill.
 - **Kill:** c1 and c2 both inside noise → OPSD has nothing to distil at test time; post-training closes
   entirely and the remaining weeks go to daily draws plus harness singles.
 
