@@ -255,6 +255,58 @@ exempt). We currently have muhibullah's detector and neither remedy.
 
 **Reproduce:** `python tools/no_impact_rate.py RUN [RUN ...]` — no GPU, reads archived events only.
 
+## SFT v3 held-out evaluation — 13.7 levels/pass against 15.3. Killed; static SFT closes. 2026-09-24
+
+`nancyadhiambo/arc3-sft-eval-v3`, archived `data/run_traces/sfteval_v3`. Built from v2's base
+(`bcc0474`): control harness, the 12 held-out games only, 3 passes; differs from v2's eval only in the
+adapter. **Mechanism: 36/36** prompt snapshots read `model: corvid-sft`; vLLM loaded
+`arc3-sft-train-v3/sft_adapter`.
+
+| 12 held-out games | levels per pass | mean | beyond first |
+|---|---|---|---|
+| `baseline3x_v23` (control) | 16 / 17 / 13 | **15.3** (sd 2.08) | 21 |
+| `sfteval_v1` | 9 / 12 / 9 | 10.0 | 9 |
+| **`sfteval_v3`** | 15 / 13 / 13 | **13.7** (sd 1.15) | 14 |
+
+**The pre-registered kill fires** (per-pass mean <= 15.3). The selection fix did what it was built to
+do -- v1's -35% becomes -10%, about -1.2 SE, indistinguishable from the base model -- but parity was
+never the bar; a gain was. Per the pre-registration, **post-training on self-generated trajectories
+stops here.** Three adapters, three corpora, held-out loss -15% every time, and none beat the base
+model on play. What remains of post-training is test-time training (PLAN step 5), not static SFT.
+
+`python tools/heldout_levels.py --split kaggle_sft_data/public25_split.json --games heldout RUN...`
+
+## `avo_tier2_v2` — the clock is fixed; the model still does not act. AVO closed. 2026-09-24
+
+`nancyadhiambo/arc-agi-3-avo-solver` v2, archived `data/run_traces/avo_tier2_v2`. The whole-proposal
+arm (verifier, Tier 2/3, playbook distillation, HUD notes, reply cap, timeout survival).
+`python tools/avo_run_report.py data/run_traces/avo_tier2_v2/avo_results.json`
+
+**Health: fails the pre-registered gate again**, differently. Every game now plays its full ~167 min
+(the timeout fix held), but 109 segment timeouts, 248 capped replies, and 8 games ended on "no action
+available from model or fallback". Formal verdict: **none**.
+
+**The finding that outlives the verdict: the model almost never acts in this harness.**
+
+| | `avo_tier2_v2` | Corvid control |
+|---|---|---|
+| model-chosen actions | **211** (25 games, full clock) | ~2,300 |
+| actions per model turn | **0.14** (1,551 turns) | 2.12 |
+| play segments with zero actions | 160 of 232 | -- |
+| tokens per model-chosen action | **~18,000** | 1,308 |
+| fallback share of all actions | 77% (1,132 of 1,461) | -- |
+| levels | **5** | 30.7 |
+
+The server was saturated (24 running, ~21 tok/s each); the turns went to reading the workspace and
+rewriting world models, not to play. That is not a bug left to fix -- it is what this harness costs on
+this model at this throughput, and it is 15x short of Corvid on the thing that scores.
+
+**What did work, and is worth keeping:** where trust was earned, Tier 3 executed **80 plans with 4
+divergences** (95% step-for-step fidelity; ft09 alone ran 74 and cleared a level); 68 distillations
+preceded 68 compactions; 75 HUD-only notes fired. The machinery is sound; the model reaches trust >= 2 on
+only 5 of 25 games. **Decision: AVO is closed as a submission candidate.** The HUD-only note (G1) is the
+one piece cheap enough to port to the production harness, where the same 15% false signal exists.
+
 ## `avo_tier2_v1` — no verdict: one slow reply ended each game. Harness defect, fixed. 2026-09-23
 
 `nancyadhiambo/arc-agi-3-avo-solver` v1, 25 games, archived `data/run_traces/avo_tier2_v1`
