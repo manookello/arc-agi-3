@@ -255,6 +255,51 @@ exempt). We currently have muhibullah's detector and neither remedy.
 
 **Reproduce:** `python tools/no_impact_rate.py RUN [RUN ...]` — no GPU, reads archived events only.
 
+## Why the top teams score 13–19 while we sit at ~3 — researched 2026-09-24
+
+**The board (pulled 2026-09-24):** Lord Han Solo 19.40 · Tufa Labs 18.81 · NVARC3 16.07 · Yi-Chia Chen
+15.98 · Daniel Franzen 13.12 · Matija Ludvig & Zhongwei Wang 11.64 · the last dance 11.09 · Tong Hui Kang
+10.78 · then 8.68. Most of it moved between 09-14 and 09-23 (Lord Han Solo was 8.44 on 09-14).
+
+**Who they are — model-training teams with GPU clusters.**
+- **Tufa Labs:** forked a full RL post-training stack on 09-09 (verl, slime, miles, vLLM, SGLang,
+  transformers, Transformer Engine, flash-attention, flashinfer; `gh api orgs/Tufalabs/repos`) and went
+  4.71 → 18.81 by 09-13. Their newest research post (07-18) is winning Kaggle's Orbit Wars with self-play
+  PPO on ~2,400 B200-hours: "spending time scaling training (and having the requisite compute) worked
+  better than … designing a domain-specific, smaller-scale solution."
+- **NVARC3:** NVIDIA's Kaggle Grandmasters, ARC Prize 2025 winners (synthetic data + test-time training on
+  NeMo RL). Forum 742940, 09-24: self-generated synthetic data "never was considered as external data …
+  we generated a large dataset last year and won arc agi2 competition with it." Forum 740812 on their
+  jump: "top quality talent (kgmon) plus access to gpus at scale."
+- **Daniel Franzen:** the ARChitects, 2024 winners, test-time training.
+- **Tong Hui Kang:** fine-tuning specialist (Kaggle notebooks: "End-to-end finetuning", Tinker submissions).
+- **Zhongwei Wang's team:** Duck fork now private; public repos are forks of NVARC's and the ARChitects'
+  solutions, RLHF-from-scratch and MoE-in-CUDA.
+- **Lord Han Solo, Yi-Chia Chen:** nothing public.
+
+**Nothing will be public before 11-02.** Forum 742801 (09-23), Tufa: "we will not be sharing our
+solution on September 30 … we worry it may not be possible to beat the best of 4000 copies." NVARC in
+the same thread: "We will open source our code at the end of competition if we end up in gold."
+
+**Ruled out as the explanation:**
+- *A newer base model* — forum 742788: DeepSeek-V4-Flash on the RTX Pro 6000 was slower, its vision did
+  not work, and it did not beat Flash-Next. Matches `MODEL_SURVEY.md`.
+- *A harness trick we missed* — the best public harness-only report is 5.19 (#38, forum 742801); public
+  Duck-family forks draw 2.6–3.8 ("like lottery", forum 737617). A change that took public offline
+  7.6 → 13 regressed on hidden: "if your solver is at ~3.5 or less, you're mostly not solving any level 2
+  or up of the hidden games" (740812).
+
+**The explanation that fits all of it, including our own month:** triage, AVO, SFT ×3 and G0 each hit
+the same wall — the base model cannot infer goals, and G0 showed it gains only +4 pp even when handed a
+level's solution. The teams above 10 almost certainly train that capability in with RL (and synthetic
+games) across many environments, at 10–100× our compute. A competitor who built a miles RL pipeline for
+Flash-Next reports no gain yet (742835) — the method is not cheap to get right.
+
+**Consequence for us (Kaggle-only compute, ~60 GPU-h/week):** not reproducible in five weeks — Flash-Next
+NVFP4 cannot be trained on the card, and the trainable 27B starts well below it. Decision: hold the stock
+NVFP4 production config and draw daily to 11-02; no RL on Kaggle quota; read Tufa's and NVARC's releases
+when the competition closes.
+
 ## TTT gate G0 — result: KILL. The model barely uses hindsight, even a literal solution. 2026-09-24
 
 `nancyadhiambo/arc3-g0-gap`, archived `data/run_traces/g0_gap_v1`. 811 episodes, **0 errors**; 754
