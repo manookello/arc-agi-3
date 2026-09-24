@@ -255,6 +255,43 @@ exempt). We currently have muhibullah's detector and neither remedy.
 
 **Reproduce:** `python tools/no_impact_rate.py RUN [RUN ...]` — no GPU, reads archived events only.
 
+## TTT gate G0 — result: KILL. The model barely uses hindsight, even a literal solution. 2026-09-24
+
+`nancyadhiambo/arc3-g0-gap`, archived `data/run_traces/g0_gap_v1`. 811 episodes, **0 errors**; 754
+ended in tool calls, 55 hit the 8,192-token cap. `python tools/g0_score.py
+data/run_traces/g0_gap_v1/g0_episodes.jsonl`.
+
+| condition | committed | live | new | on_path | progress |
+|---|---|---|---|---|---|
+| student rep 0 / rep 1 | 81.0 / 81.0% | 69.3 / 64.4% | 54.6 / 48.5% | 38.7 / 42.9% | 29.4 / 25.8% |
+| c1 consequence | 82.2% | 77.3% | 62.6% | 33.1% | 38.7% |
+| c2 level hindsight | 91.2% | 81.1% | 64.2% | 45.9% | 34.0% |
+| c3 oracle | 81.0% | 76.1% | 58.3% | 47.2% | 33.7% |
+
+| gap vs student, pp [90% CI] | progress (n=163) | on_path (n=66) |
+|---|---|---|
+| noise (student vs student) | −3.7 [−8.0, +0.6] | +9.1 [0.0, +16.7] |
+| c1 | **+9.2 [+4.3, +14.1]** | −12.1 [−24.2, 0.0] |
+| c2 | +3.8 [−1.3, +8.8] | **+10.6 [+1.5, +19.7]** |
+| c3 (positive control) | +4.3 [−1.2, +9.8] | **+15.2 [+6.1, +24.2]** |
+| pre-registered floor | 16.0 | 33.3 |
+
+**Verdict, as pre-registered: KILL.** Not void — the oracle clears on_path with its CI above zero, so
+the instrument sees gaps — but neither test-time context clears its floor.
+
+**The finding that stands regardless of where the floor sits:** handed a literal solution of the level,
+the model's move gets closer to the goal only **+4.3 pp** more often (CI includes zero). OPSD distils the
+self-teacher's advantage into the student, and that advantage is the ceiling; a teacher that cannot turn
+the answer into a better move has almost nothing to teach. c1 is informative in its own way: knowing
+what every move does raises progress +9 pp but *lowers* on_path −12 pp — it steers toward moves that
+change the board, not toward the goal. That is this month's recurring picture (triage, AVO, the
+"drive competently toward a win condition they cannot see" analysis) measured a third way: the
+bottleneck is goal inference, and hindsight about mechanics does not supply it.
+
+**Decision: post-training closes**, per the pre-registration, with the whole ladder (Stage 1, Stage 2)
+unbuilt. Nothing here argues for moving the floor: the one clearly positive effect (c1 progress) comes
+with a larger negative one on the other read.
+
 ## TTT gate G0 — the student-teacher gap, pre-registered 2026-09-24, before the run
 
 `nancyadhiambo/arc3-g0-gap` (`kaggle_g0/`), design in TTT_DESIGN.md §4. Inference only, base

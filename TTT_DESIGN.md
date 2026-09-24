@@ -1,7 +1,10 @@
 # Test-time training — design (2026-09-24)
 
-Status: **design, no GPU spent.** Every stage below is gated; nothing past a gate is built until the
-gate reports. Supersedes PLAN.md step 5's one-line sketch.
+**Status: CLOSED at G0, 2026-09-24.** The gate ran (`data/run_archive/README.md`, "TTT gate G0 —
+result"): neither test-time context cleared its pre-registered floor, and even a literal level solution
+improved the model's moves by only +4.3 pp on progress (CI includes zero). OPSD's ceiling is the
+self-teacher's advantage, and there is almost none. Stages 1-2 were not built. The design is kept as the
+record of what was tested and why.
 
 ## 1. Why this, and why now
 
