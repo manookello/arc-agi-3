@@ -722,6 +722,18 @@ Kaggle out regardless.**
     re-quantization (the LoRA targets are BF16).
   - It also sizes the GPU: 80 GB H100s are out, because the base alone is 69.3 GiB and an 8K step needs 83 GiB.
     141 GB H200s leave ~60 GiB of headroom, ~35K tokens.
+- **2026-10-07: the user can't provide rented GPUs, so Stage 1 is CLOSED.** No route to training remains before
+  11-02. The 70 target (it needs the model to change) is out of reach. The work is now the strongest final pair
+  from inference-side levers, whose ceiling is ~53-56 public.
+- **Same day: no allocation candidate is left to build** (`scheduler_replay.py`, 150 paired draws, 50 in flight).
+  - schedidx's table built on all 25 games, as shipped: **+2.27** over Franzen's gate.
+  - Cross-validated by game: **+1.63**.
+  - So ~0.6 of the replay gain, about a quarter, is in-sample. The live +4.0 was measured with the in-sample table,
+    so expect less on unseen games. That is one partial reason the LB draws (25.70, 28.19) don't show the gain.
+  - The oracle is **+6.36**. Closing that gap needs a remaining-cost predictor, which the signal study showed we
+    don't have (AUC 0.61 against a 0.72 break-even).
+  - The user declined using the daily LB slots for a schedidx-vs-control A/B. Without LB draws no offline gain can
+    be checked on the hidden games, so further 4.2 h runs can't change the final picks.
 
 ## Public notebooks in the 28-34 band, and what 32 crowded passes say about 70-80 -- 2026-10-06 (no GPU)
 

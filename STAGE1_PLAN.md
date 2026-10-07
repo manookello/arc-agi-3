@@ -1,7 +1,7 @@
 # Stage 1 — self-distill Flash-Next from its own hindsight (plan, 2026-10-06)
 
-**Status: proposed. Needs rented compute the user provides.** Kill date **2026-10-22**; final submission
-deadline 2026-11-02 23:59 UTC.
+**Status: CLOSED 2026-10-07.** The probe showed Kaggle can't train it, and the user can't provide the ≥ 141 GB
+GPUs it needs. Kept for the record and for a future competition. The method is untested, not refuted.
 
 > **Update 2026-10-07:** the compute assumption may be wrong in our favour. See `HARNESS_AND_MODEL.md`.
 > - The Intel W4A16 checkpoint keeps every LoRA target in BF16, and transformers 5.19 can train `qwen4_exp`. A
