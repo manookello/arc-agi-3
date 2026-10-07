@@ -82,11 +82,532 @@ would destroy the baseline for the one instrument we trust. Archived here 2026-0
 | `nvfp4_v4` | — | 6.73 | 35 | 3723 | 38.9% | **First NVFP4 draw of our own, and it is 87% queue.** `vision-8x` fully off (see below), 25 games, 2 h 12 m, 1.90 M tokens. `vllm_throughput.py`: running 3.1 / **waiting 21.5**, prefix cache **0.0%**, prefill:decode **14.3**. The cause is in the server log: 81.8 GiB of weights on a 94.43 GiB card leave the profile's 5 GiB KV cache = `GPU KV cache size: 105,202 tokens, Maximum concurrency for 32,768 tokens per request: 3.21x`, against `concurrency=28`. `max_num_seqs: 8` never bound anything. Starved, it still cleared 35 levels on 1.90 M tokens — **54 k tokens/level against FP8's 107 k** |
 | `nvfp4_v5` | — | 1.91 | 20 | 4568 | **60.1%** | **REGRESSION — do not ship. The mechanism was delivered and the hypothesis failed.** Serving fixed exactly as designed: waiting 21.5 → **0.9**, prefill:decode 14.3 → **7.0**, prefix cache 0.0% → **18.8%**, tokens 1.90 M → 3.10 M, actions 3723 → 4568. Every outcome went the other way: dead **38.9% → 60.1% (+21.1 pp, twice the 10.6 pp within-config sd)**, novel states/100 61.1 → 39.9, level-ups/100 0.94 → 0.44, levels 35 → 20, non-zero 20/25 → 16/25. **CONFOUNDED — four variables moved at once** (context 32 K→16 K, lanes 28→6, prefix caching on, per-game 7920 s→2400 s), so attribution is inference, not measurement. The dead-up/novel-down signature is a memory failure, not a service failure, which points at the analyzer budget falling 31,744 → 15,360 (~3 assistant turns of history instead of ~6) |
 
+| `sheetu12b_ours_0926` | **4.55** | 9.05 | **41** | 2445 | 34.6% | **Our best draw ever -- and a byte-identical fork.** `nancyadhiambo/taaf-flashnext-sheetu12b-0922` = Scott Le Grand's public notebook (cell sources diff to nothing). 2 h validation cap, not 2.2 h. Level-ups/100 **1.68** vs `nvfp4_stock`'s 1.16. Kernel log came back 0 bytes. See "sheetu12b" below |
+| `sheetu12b_scott_0922` | 5.19 | 10.02 | **43** | 2453 | **24.7%** | Scott's own run of the same notebook (public output, archived 2026-09-27). Lowest dead rate in this archive; level-ups/100 **1.75**. 4.55 vs 5.19 on identical code is the noise floor again |
+
 **No artifacts exist for the 1.28 or 1.48 submissions.** The 1.48 came from the fork kernel, whose
 last session was the scored rerun itself — `kaggle kernels output` returns 404 for it. Old kernel
 versions are unrecoverable via the API (`kernels pull <k>/<version>` 403s even on public kernels;
 `kernels output` silently ignores the version and returns the latest run). Its only offline
 validation was a 6-game probe that scored 0.00 on every game.
+
+## Franzen baseline + `solvedmem` — pre-registered 2026-10-02, before either push
+
+**The baseline moved.** Our copy of Daniel Franzen's public Milestone 2 notebook drew **27.94** (10-01).
+Hundreds of one-shot copies by the field average 25.77, sd 3.93 (forum 745062). That is 6x our previous
+best (sheetu12b, 4.55). It is now built reproducibly by `kaggle_submission_franzen/`. We have no offline run
+of it yet: our 10-01 run left a 21-second kernel log and no output files.
+
+**The pair.** `franzen-baseline-eval` and `franzen-solvedmem-eval` are pushed together (same stack, same
+day). Each plays the 25 public games for 120 min on 10 streams, the rerun's per-game share. The scored-rerun
+branch is identical to the 27.94 notebook in both. `solvedmem` is rellik13's M85 solved-level memory (+2.8
+on his LB) ported onto Franzen's harness: each cleared level's winning attempt and the model's own
+"Rule for level N:" are pinned in the system prompt, spliced in only at evictions.
+
+**Read, in order:**
+1. *Health, both runs.* The server is ready in under 12 min, all 25 games play, and `stdout.log` exists.
+   Prefix reuse comes from `serve.log`; Franzen measured 93.4%.
+2. *Did the lever fire?* Read the per-game `solved_levels.json`: levels recorded, rules captured and missing,
+   and `applied`. The pin can only act in a game that clears a level and later evicts. If `applied` is 0 in
+   most games, the run did not test the lever (the `noveltygate_probe_v11` lesson), and it says nothing
+   about it.
+3. *Outcome.* Total levels cleared, and levels per million generated tokens. With one run per arm, offline
+   sd is ~3.4 levels on ~45 (sheetu12b), so a difference under ~10 levels is noise.
+
+**Decision rule:**
+- KILL `solvedmem` if it clears 10+ fewer levels, or if its prefix reuse falls more than 5 pp below the
+  baseline's (the design promises no extra prefill).
+- Inside ±10 with the lever fired: keep it and rerun the pair.
+- Ahead by 10+ with `applied` > 0 in at least 5 games: it earns a leaderboard draw, judged against the
+  field's 25.77 ± 3.93.
+- Never gate on offline mean score.
+
+**Result (2026-10-02, both runs COMPLETE).** Traces: `data/run_traces/franzen_{baseline,solvedmem}_eval_v1`.
+Serving numbers come from `python kaggle_submission_franzen/serve_stats.py <run>/serve.log`.
+
+| | baseline | solvedmem |
+|---|---:|---:|
+| levels cleared (public 25, 120 min) | **109** | **111** |
+| games won outright | 7 | 9 |
+| actions / generated tokens | 4,912 / 4.38M | 5,581 / 4.30M |
+| levels per M generated tokens | 24.9 | 25.8 |
+| prefix reuse | 93.27% | 93.73% |
+| decode tok/s, mean running requests | 688, 9.04 | 671, 8.72 |
+| server ready | 562 s | 505 s |
+| mean score (not a gate) | 50.76 | 50.25 |
+
+1. *Health:* passed. Both servers came up under 12 min, all 25 games played, and the stdout tee worked.
+   The 1.01M-token FP8 pool averaged 65% full and peaked at 97-100%.
+2. *Did the lever fire?* Yes: 102 levels recorded, 95 rules captured and 7 missing (93%), 55 pins applied,
+   0 errors, largest block 7,823 chars. It cost no prefill: reuse was 93.7% vs 93.3%. The "applied in ≥5
+   games" condition can't be read, because v1 wrote one `solved_levels.json` that every game overwrote. Fixed
+   since: each game now writes `<game>_solved_levels.json`.
+3. *Outcome:* +2 levels, inside ±10. Per-game swings are far larger than the arm effect (cd82 1->6, cn04 6->1,
+   s5i5 6->2, tu93 5->9, wa30 1->4), the usual signature of one-run noise.
+
+**Verdict, per the rule: KEEP, rerun the pair.** Not a demonstrated gain.
+
+**Submitted anyway, at the user's request (no GPU quota left for the rerun):** `franzen-solvedmem-eval` v1,
+ref **56783063**, 2026-10-02 22:08. It is the better of the two on every gated number. The baseline's code
+already has a draw (27.94), so only this submission adds information. Read it against the field's copies
+of the same base, 25.77 ± 3.93. A single draw cannot separate the lever from noise unless it lands ~8+ points
+above 25.77.
+
+**The bigger finding is the baseline itself:** 109 levels in 2 h on the public 25, against sheetu12b's 41-45
+in the same time, about 2.5x the depth. The field's leaderboard copies of this notebook average 25.77, so the
+public-25-to-leaderboard ratio is about 2:1 at this level (mean score 50.76 offline). Use this run as the
+reference for every Franzen-stack arm.
+
+## Franzen's method applied to his own harness -- a failure census, 2026-10-04 (no GPU)
+
+Franzen found most of his fixes by counting failure modes in transcripts and request logs. The same census
+over our four Franzen-stack runs (100 game-runs) and 8 games' request logs; tools in `kaggle_submission_franzen/`:
+
+| failure mode | measured | verdict |
+|---|---|---|
+| replies cut off at the 12K output cap (`failure_census.py`) | ~29/run, ~11K tokens each, ~7% of generation; all genuine hand-simulated plans, 0 repetitive | **not a leak**: the reasoning is kept in history, and the next reply is short (median 1,594 chars) and calls a tool 95% of the time; back-to-back cutoffs 4 of 110 |
+| no-op actions (`action_census.py`) | 1.7-2.2% of actions | his batch guard works |
+| deaths repeating an earlier fatal attempt move for move | 1 in ~85 deaths | nothing for his (disabled) death guard to catch |
+| python-tool errors (`tool_errors.py`, 8 games) | 4-14% of calls (median ~6%) | ~40% are NameErrors for variables or imports from an earlier call (only functions are retained); one harness bug: `json.dumps(last_animation_timeline)` raises `_LazyAnimation is not JSON serializable` |
+| decode throughput (`batch_scaling.py`, peaks) | mean ~700 tok/s, p90 ~840, max 944-978 at 10 streams | the same as Franzen's published peak 946 / p90 837: we are at his frontier |
+
+**Reading:** his harness leaks little. Everything identifiable is a few percent of a run's tokens. That fits his
+own ranking (model, then serving and context, then truth fixes), and the model is fixed.
+
+**Lever `truthfix`** (`patches/truthfix.patch`, generated by `make_patches.py`; arm `solvedmem-truth`) fixes the
+two real tool failures inside the sandbox bootstrap. No env switch reaches that child, so the patch is the switch:
+- a NameError now carries "every python call starts with a fresh namespace; only your retained functions (and
+  their imports) carry over";
+- the lazy animation proxies encode to JSON as the data they stand for.
+
+`_local_validate.py` runs the REAL sandbox in every arm. Without the lever it reproduces both failures exactly;
+with it, both are fixed. Expected effect: ~1-2% of tokens, far below what any run can resolve. It is a bug fix
+in Franzen's tradition, not a path to 35. **Pre-registered:** it takes the next leaderboard draw, stacked on
+solvedmem. No eval run is spent on it.
+
+## `solvedmem` drew 30.17; next lever `compact` -- measured free, pre-registered 2026-10-03, before any push
+
+**Board, 10-03:** Tufa 55.89, Yi-Chia Chen 48.07, then 37.54 / 36.14 / 35.79 / 35.44, the lucky tail of the field's
+Franzen copies. `solvedmem` v1 drew **30.17** (ref 56783063), our best. The user's target is ~35.
+
+**Free analysis of the v1 pair rules out the obvious levers:**
+- *More throughput is not available.* `batch_scaling.py`: decode is 685 / 693 / 701 tok/s at 8 / 9 / 10 running.
+  The GPU is saturated, so more streams only slice the same tokens thinner. The KV pool is not the limit either
+  (median 71%, p95 88%).
+- *More time would still pay.* `level_curve.py`: levels per 15 min run 19 23 18 8 9 14 7 4, and 11 deep levels
+  (L5-L7) cleared after minute 90. Depth is still being bought at the end, but the hardware has no more
+  tokens to give.
+- *Slimming the resume prompts is dead.* That was F25 on sheetu12b (-6 levels; replies +24% longer) and was
+  neutral for Franzen.
+- *Draining less is too expensive.* `context_trace.py` on dc22: 6 evictions in 2 h, each 110K -> 50K. Halving
+  the drain doubles the evictions, and each re-prefills ~85K tokens, costing ~35% of a run's GPU time.
+
+**So the lever is what an eviction keeps.** `resume_profile.py`: the model's own reasoning is 53% of the context,
+user openers 31% (repeated standing instructions plus images). `compact` (`levers/compaction.py`) acts only at an
+eviction, where the prefix is lost anyway, so it costs no prefill:
+- the newest ~24K tokens of reasoning and the newest 4 openers stay verbatim;
+- older turns keep their code, results and per-turn facts, but lose their thinking, images and boilerplate;
+- the history then drains to the trimmer's usual target.
+
+`compaction_replay.py` re-ran 18 real evictions from the v1 baseline through the real trimmer. At the same ~58K
+budget, compaction keeps **1.98x / 1.60x / 1.43x** the tool results (dc22 / s5i5 / ls20); plain trim kept 86 /
+101 / 120, compaction 170 / 162 / 171. This is the "more retained history" family, the strongest public
+evidence (rellik13: 14.49 -> 22.53 from more history alone), plus OpenAI's and Astra's compaction results.
+
+**Pair:** `franzen-solvedmem-compact-eval` vs `franzen-solvedmem-eval` (v2, the control rerun), pushed together, 25
+public games x 120 min each.
+
+**Read, in order:**
+1. *Health* as before.
+2. *Mechanism.* The per-game `<game>_compaction.json` must show compactions on most games that evicted, and a
+   mean kept-message ratio of at least 1.3x the plain trim.
+3. *Cost.* Prefix reuse within 2 pp of the control.
+4. *Outcome.* Levels vs the control, and vs v1's 109 / 111.
+
+**Decision rule:**
+- KILL if `compact` clears 10+ fewer levels than the control, or prefix reuse falls more than 5 pp.
+- If the mechanism fired and the arm is no worse than the control by more than 5 levels, it takes the next
+  leaderboard draw. The daily slot is otherwise unused, and the draw is read against 30.17 and the field's
+  25.77 ± 3.93.
+- A single draw cannot show < ~8 points. 35 needs the lever to be real AND a good draw.
+
+**Result (2026-10-03, both COMPLETE; traces `franzen_solvedmem_compact_eval_v1`, `franzen_solvedmem_eval_v2`):**
+
+| run | levels | won | gen. tokens | tokens/action | prefix reuse |
+|---|---:|---:|---:|---:|---:|
+| solvedmem v2 (control) | **108** | 7 | 4.13M | 740 | 92.87% |
+| solvedmem + compact | **102** | 7 | 4.32M | 806 | 93.04% |
+
+- *Mechanism: fired exactly as designed.* 24 of 25 games compacted, 92 events, 0 errors. An eviction kept 72.2
+  messages vs 36.3 for the plain trim (1.99x; the replay predicted 1.43-1.98x).
+- *Cost: none.* Prefix reuse was unchanged.
+- *Outcome: -6 vs the control, -7.3 vs the mean of the three non-compact runs (109 / 111 / 108).* Per-game
+  variance across those three puts the run-total sd at ~5.2 levels, so this is ~1.4 sd low. It is not noise
+  alone:
+  - The arm led until minute 60 (74 vs 68 levels), before most evictions, then fell behind once
+    compaction was acting: +21 vs +33 levels over minutes 60-120, and late clears in 3 games vs 6.
+  - Tokens per action rose 9%. That is F25's signature: with its old reasoning gone, the model re-derives in
+    its thinking.
+  - Losses concentrate in tr87 (5-6 -> 1) and ls20 (3-4 -> 1).
+- **Verdict: no leaderboard draw (worse than the control by more than 5). Shelved.** Keeping twice the turns
+  as bare facts does not substitute for the model's own reasoning about them. Together with F25, this closes
+  "give the model more facts in place of its own words" on this stack.
+- *Also learned:* solvedmem offline is 111 / 108 against the baseline's 109. The lever is neutral offline, and
+  its 30.17 draw vs the baseline copy's 27.94 is within the draw noise.
+- **Second solvedmem draw: 26.87** (`franzen-solvedmem-eval` v3, ref 56808171, 10-03 23:17; its code cells are
+  byte-identical to our `solvedmem-eval` build, pulled and compared 10-04). Two draws, 30.17 and 26.87, average
+  28.5, against the baseline copy's single 27.94 and the field's 25.77 ± 3.93. That is neutral on the
+  leaderboard as well as offline.
+
+**`solvedmem-truth` Save & Run pushed 2026-10-04** (`nancyadhiambo/franzen-solvedmem-truth` v1, the submit
+profile: 10 games x 25 min). **Not submitted, at the user's instruction.** It checks health and the mechanism
+on the real stack (the patched sandbox runs, and the NameError note and JSON fix show up in the request logs). It
+cannot show a level gain: we have no earlier run of this profile, and the expected effect is ~1-2% of tokens.
+
+**Result (COMPLETE, 25m13s; trace `data/run_traces/franzen_solvedmem_truth_v1`, without the request logs):**
+- *Health: passed.* All 10 games played. Prefix reuse 94.2%, decode 634 tok/s at 8.1 running, queue ~0,
+  pool peak 86%, MTP accept 2.7.
+- *Outcome:* **42 levels**, 2 games won (ft09 6/6, sb26 8/8), 1,263 actions, 0.81M tokens. Per game: ar25 5, ft09 6,
+  lp85 5, r11l 2, re86 5, sb26 8, sc25 2, tr87 1, tu93 5, vc33 3. There is no same-profile reference. As a sanity
+  check only: Franzen's 4-pass run averaged 63.5 levels on these 10 games with ~2x the stream time per game.
+- *truthfix fired:* 6 NameErrors in 3 games (ft09, r11l, re86), each carrying the fresh-namespace note. Two were
+  `globals` (the model probing for earlier variables) and four were variables from earlier calls. No
+  `not JSON serializable` error in any game.
+- *solvedmem fired:* 40 levels recorded, 36 rules captured (90%), 11 pins applied in 9 of 10 games.
+
+Verdict: the stack is healthy, and `truthfix` works on Kaggle. Whether it changes the score is unmeasurable at this
+size.
+
+**Submitted 2026-10-04 23:30 UTC** at the user's request, for the day's slot: `franzen-solvedmem-truth` v1, ref
+**56835630**. **LB 28.86**, inside the band with 30.17 / 26.87 / 27.94, as predicted for a neutral arm. This is the pre-registered draw for truthfix stacked on solvedmem. Offline it is neutral: 47.15
+against 46.71 in the rerun regime. Read the draw against 30.17 / 26.87 (solvedmem), 27.94 (baseline copy) and the
+field's 25.77 ± 3.93.
+
+## Where the public-25 score is lost, and why our eval does not play like the rerun -- 2026-10-04 (no GPU)
+
+Over the four 2-hour runs (baseline, solvedmem v1/v2, compact) the 25-game mean is **48.78**. Every summary
+score is the official scorecard formula: ar25 5/8 = 41.67 = 100·5·6/(8·9).
+
+- **Efficiency costs nothing.** `score_run.py` on the baseline gives 99.4% cap efficiency: 7.5 of the 1,231
+  points lost went to over-baseline action counts. Everything else is depth.
+- **Inconsistency is the biggest pool.** Six games have all been solved deep in some run and missed in another:
+  cn04 6/1/4/4, s5i5 6/2/2/1, tr87 6/5/6/1, cd82 1/6/6/6, tu93 5/9/8/8, sc25 5/4/4/6. If every game had reached
+  its best-seen depth (our four runs plus Franzen's four passes), the 25-game mean would rise **+17.7**.
+- **The floor:** tn36 (in our runs), wa30, sk48, g50t, lf52, bp35, su15 sit at about 1 level, ~95 points each.
+
+**Our 120-min eval is not the rerun's regime.** The scored rerun plays ~110 games at once (concurrency 120, 532 min
+per game) on ~10 streams, and the priority scheduler spends the streams across that many games for ~9 h. Our eval
+plays 25 games at once for 120 min. That is the same average stream share per game (532·60·25/110 s ≈ 121 min),
+but a games-to-streams ratio of 2.5 against ~11. Franzen's live v3 changes only the demo branch (pulled 10-04 and
+diffed: cell 7, `n_passes=4`, nothing excluded, runtime 532·60·concurrency/110 = 483 min), which reproduces the
+rerun's ratio (100 games on 10 streams):
+
+- **Totals agree:** 104.2 levels and 46.49 per pass, against our 109 / 48.78.
+- **Individual games do not.** tn36 went 7, 2, 1, 7 in his passes and 1, 1, 1, 1 in ours. Getting four 1s from his
+  distribution has p ≈ 0.4%. The other direction: cn04 2.5 vs our 3.75, sc25 2.8 vs 4.75, m0r0 3.2 vs 5.0, ka59
+  2.8 vs 5.5.
+- **Consequence:** our eval predicts the run total, but it can misjudge any lever that changes *which* games get
+  the tokens.
+
+The faithful measurement is 8 h at 4 passes, more than the 6 h/week quota. At 2 passes (50 game-runs,
+532·60·50/110 s ≈ 242 min each) it is ~4.2 h with setup, and it fits as the week's single run.
+
+**Built and validated 2026-10-04:** `build_notebook.py --rerun` -> `<arm>-rerun/`. `_local_validate.py --all` PASSes on
+12 notebooks, and executes the Save & Run branch to 50 game-runs x 242 min, 2 passes. The existing submit/eval
+notebooks rebuild byte-identical. `franzen-solvedmem-truth-rerun` passed its dry run. **Pushed anyway, at the
+user's choice, 2026-10-04 ~10:25 UTC** (`franzen-solvedmem-truth-rerun` v1). Only ~62 min of quota were left
+(17,894 of 21,600 s used), so the run is expected to be stopped about an hour in, likely with no usable output.
+The full run waits for the 10-10 00:00 UTC reset.
+
+**Read it against** Franzen's 4 passes (`franzen_own_v3_4pass`: 104.2 levels and 46.49 per pass) and against our
+own 120-min evals (109 / 111 / 108). Also read per game: does tn36 leave level 1 in this regime?
+
+**Result (COMPLETE, 4h06m; trace `data/run_traces/franzen_solvedmem_truth_rerun_v1`, without the request logs).**
+Kaggle did NOT stop the run at the quota: usage went to 33,204 of 21,600 s. A running session finishes past the
+quota.
+
+| | levels per pass | 25-game score per pass |
+|---|---|---|
+| **solvedmem + truthfix, 2 passes (50 in flight)** | **105, 104** | **46.28, 48.01 (mean 47.15)** |
+| Franzen baseline, 4 passes (100 in flight) | 102, 106, 104, 105 | 45.80, 45.59, 47.46, 47.12 (mean 46.49) |
+| our 120-min evals (25 in flight), baseline / sm / sm | 109, 111, 108 | 50.76, 50.25, 48.52 |
+
+- *Health:* all 50 game-runs played. Prefix reuse 93.4%, decode 662 tok/s at 8.6 running, pool peak 99%, and 8
+  analyzer timeouts (all near game ends).
+- *Mechanism:* solvedmem recorded 194 levels and captured 191 rules (98%). Pins were applied in all 47
+  game-runs that cleared a level. truthfix was not re-counted here (request logs not pulled); the demo run
+  confirmed it.
+- **The arm equals the baseline.** 104.5 levels against Franzen's 104.2 in the same regime. The levers are neutral,
+  as predicted.
+- **The regime effect is real, and our 120-min eval reads high.**
+  - The six crowded passes give 104.3 ± 1.4 levels.
+  - The three non-compact 120-min runs give 109.3 ± 1.5: +5 levels and about +3 score points, ~5 sd apart.
+  - The faithful public-25 number for this stack is **~104 levels and ~47**.
+- **Run totals are far less noisy than we assumed: sd ~1.4-1.5 levels, not ~5.** The 5.2 estimate summed per-game
+  variances as if the games were independent. They compete for one GPU, so a game's gain is another's loss, and
+  the totals hold steady. Consequences:
+  - 2 passes per arm resolves ~3-4 levels.
+  - `compact`'s 102 was a real loss (~4-5 sd), not "1.4 sd low".
+  - solvedmem's 111 / 108 against the baseline's 109 is truly neutral.
+- **Per game, outcomes follow the tokens the scheduler gives, and the regime moves them.** The mean is ~175k tokens
+  per game in all three regimes.
+  - tn36 got 96k tokens in the baseline eval (1 level) and 237k here (3.5; 6 in one pass).
+  - sp80 went 231k -> 117k and 4 -> 1 levels.
+  - ka59, s5i5 and cn04 also lose in the crowded regime; tu93, r11l and m0r0 gain.
+  - cd82 (0 / 3 levels here, on 111k tokens, against Franzen's 6/6/6/6 on 161k) is the biggest single loss to him.
+- **Implication for the score.** With the total fixed, the per-game token split is what the score turns on, and
+  depth pays quadratically. Ranking games by marginal score per token is therefore a lever on the priority scheduler.
+  It is not tested; Franzen tuned that scheduler.
+
+## Lever `schedidx` -- the stream gate ranks by expected score per token. Pre-registered 2026-10-04, before any push
+
+**Why the scheduler.** The 2-pass rerun showed per-game levels follow the tokens the gate hands out, while the
+total stays fixed. `level_costs.py` rebuilds every level's token cost from `benchmark.json` (the history covers
+94-97% of each run's tokens; 450 game-runs across six runs). `scheduler_replay.py` replays the gate over those
+costs: 10 streams, handover only at evictions, unstarted games first.
+
+**Replay (no GPU), 150 paired draws.** Score is the 25-game mean.
+
+| policy | 50 in flight | 100 in flight |
+|---|---|---|
+| Franzen's (A + B) x C, notebook settings | 50.88 | 51.08 |
+| equal split (least tokens first) | -4.20 | -4.55 |
+| Franzen without the continuation term B | +1.21 | +1.41 |
+| **index, 5-fold by game, horizon capped at the deadline** | **+1.63 (se 0.13, 130/150 wins)** | **+1.88 (se 0.12)** |
+| oracle (true remaining cost; unattainable) | +6.36 | +7.76 |
+
+Levels are unchanged (+0.0 / +0.2). The index moves tokens toward deeper, higher-weight levels.
+
+**The replay's limit, stated before the run.** It does not reproduce the measured regime gap. It gives ~107
+levels at 25, 50 and 100 in flight, against the measured 109 / 104.5 / 104.2. The crowded runs lose levels to
+something the token model leaves out, so the +1.6 is a model estimate, not a promise.
+
+**What.** `levers/priority_index.py` replaces `_PriorityGate._snapshot_priority`, and nothing else. The value is the
+best expected score per token over horizons of 20k-320k tokens, given (level count, level, tokens spent on the
+level). It comes from `levers/priority_index_table.json`: KM level costs pooled by level number, with no game
+identity. Horizons longer than (deadline - now) x 75 tok/s are dropped. Unstarted games still go first. Any
+exception falls back to Franzen's value, and the log carries the counters every 500 prices.
+
+**Arm.** `franzen-solvedmem-truth-sched-rerun` = solvedmem + truthfix + schedidx, rerun profile (2 passes x 25,
+242 min). Its control is `solvedmem-truth-rerun` (47.15; 105 / 104 levels), the same code without the lever.
+
+**Decision rule.** The crowded-regime reference is six passes (ours 2 + Franzen's 4). Score: mean 46.71, sd 0.97 per
+pass. Levels: 104.3, sd 1.4. The se of a 2-pass mean against it is ~0.8.
+- *Mechanism first.* Both must hold: `priority index: installed` in stdout.log, and the counter lines show
+  priced > 0 with 0 fallbacks. If the lever did not fire, the run says nothing about it.
+- **KEEP**, and it takes the next leaderboard draw, if the 2-pass mean score is >= 48.3 (+1.6, ~2 se) and the levels
+  per pass are >= 100.
+- **KILL** if the score is <= 46.7 (no gain over the reference), or the levels per pass are <= 100.
+- Between the two: inconclusive, one repeat when quota allows.
+- Never gate on levels alone: the lever is predicted to move score, not level count.
+
+**Pushed 2026-10-04** (`franzen-solvedmem-truth-sched-rerun` v1, Save & Run only, not submitted).
+`_local_validate.py` PASSed for all 15 notebooks. Status was QUEUED at push, with the week's GPU quota already
+overdrawn (33,204 of 21,600 s), so it may not start before the 10-10 reset.
+
+**Result (COMPLETE 2026-10-05, 4h06m; trace `data/run_traces/franzen_solvedmem_truth_sched_rerun_v1`): KEEP.**
+
+| | levels per pass | 25-game score per pass |
+|---|---|---|
+| **schedidx** (solvedmem + truthfix + schedidx) | **115, 111 (113.0)** | **57.12, 50.56 (53.84)** |
+| control, same code without the lever | 105, 104 (104.5) | 46.28, 48.01 (47.15) |
+| Franzen's baseline, 4 passes | 102, 106, 104, 105 (104.2) | 45.80, 45.59, 47.46, 47.12 (46.49) |
+
+- *Mechanism.*
+  - The counter lines show 5,500 prices with 0 fallbacks. The horizon cap engaged in the last ~20%
+    (1,466 capped).
+  - The `installed` line logged at import never reached the tee, so the counters are the evidence.
+  - Serving is unchanged: prefix reuse 93.7%, decode 673 tok/s, 8.74M tokens.
+- *Outcome.*
+  - +7.1 score over the 6-pass reference (~9 se) and +8.7 levels per pass.
+  - The weaker pass (50.56) beats every one of the six reference passes (max 48.01).
+  - Both gates pass: score ≥ 48.3 and levels ≥ 100.
+- **Far above the replay's +1.6, and above its +6.4 oracle.** The replay had already missed the crowded regime's
+  ~5-level loss. The lever apparently also removes that loss: 113 levels beats even the uncrowded 120-min eval's 109.
+- **Where it comes from: short games.** The index prices levels in absolute score points. A level in a 6-level game
+  is worth up to 28.6 points, one in a 9-10-level game far less.
+  - Franzen's fixed 8/7/5 continuation term had under-priced the short games.
+  - Gains: sp80 +42.9, cd82 +33.6, sc25 +30.6, cn04 +28.6, s5i5 +28.3, r11l +20.8, ka59 +14.2, dc22 +13.4. Mostly
+    L = 6 games, given ~1.5-2x the tokens.
+  - Losses: su15 -26.2, tn36 -23.5, re86 -9.3, wa30 -5.4. Long games at 9 / 7 / 8 / 9 levels, down to about half their
+    tokens.
+  - The top three games carry +4.3 of the +6.7. The rest is a broad +2.4.
+- **Caveats.**
+  - One run. Its two passes differ by 6.6 points, a wider spread than Franzen's policy shows (sd ~1).
+  - On the hidden 110 games, the gain depends on their mix of short and long games, which we cannot see.
+- **Per the rule:** KEEP, and it takes the next leaderboard draw.
+
+## Why our levers don't move the score -- post-mortem, 2026-10-05 (no GPU)
+
+Rerun-regime data: 10 passes per game (Franzen's 4, control 2, schedidx 2, assay 2), 1,185 level attempts.
+Scripts are in the session scratchpad. Each is one `benchmark.json` pass.
+
+1. **A level's token cost is a property of the model, not of the harness.**
+   - Crowding does not change it. 124 (game, level) pairs were cleared in both regimes: crowded / 25-in-flight
+     median cost ratio 1.03, the same ~3.5k tokens per turn, the same 6 turns per cleared level.
+   - It varies a lot from one attempt to the next (coefficient of variation 0.42, median 20k tokens).
+2. **Most failures are tokens running out on a solvable level, not walls.**
+   - 76% of the 166 level-runs where a game stopped were on a level the same game clears in another pass.
+   - Walls (never cleared by any pass) are 24%, holding 3.1M of the 13.5M stuck tokens.
+3. **No early lock-in.** The chance of clearing within the next 1x of the level's median cost is 54% fresh, 63% at
+   1x, 46% at 2x, 39% at 3x, and only then collapses (5% at 4x, n = 21). Restarting a level only pays past ~3x, a
+   65-attempt tail the scheduler already deprioritizes. So a "re-roll the level" lever is not worth building.
+4. **Luck is 27% of the per-game-run level variance.** It concentrates in nine lottery games: cd82, m0r0 and sc25
+   range 0-6 across the ten passes; su15 and tn36 1-7.
+
+**So the score is (which solvable levels get enough tokens before the deadline) x (level value).** Every lever
+fits that:
+- **Telling or showing the model more** does not change what a level costs it. The model already clears these
+  levels at ~50% per median-cost unit; information was never the bottleneck. Neutral: solvedmem, truthfix, motion
+  channel, two-hypotheses, F20 / F26, and assay (which also barely fired).
+- **Adding work per level** spends the fixed budget. Negative: compact (+9% tokens per action, -6 levels), F25, F27,
+  reasoning-low (cutting thinking also hurts, so per-level cost sits near the model's own optimum).
+- **Choosing which levels get the tokens** works: schedidx, +4.5. It is the only lever that changes no model
+  behavior.
+
+**Why our predictions missed.**
+- (a) We modeled harness levers as if information were the bottleneck.
+- (b) The replay is an allocation model, and it missed the regime gap and schedidx's size (+1.6 predicted, +4.5
+  real).
+- (c) Our noise estimate was wrong twice: sd 5 → 1.5 (Franzen's policy) → 4.3 (schedidx). That made single-run
+  verdicts unreliable.
+- (d) The assay's precondition was never checked on real frames. HUD/counter cells would have shown 90% to be
+  unreachable before any GPU time.
+
+**Where the headroom is inside this frame.**
+- Allocation: the replay's oracle is still +5.5 to +6.6 points over the index. Capturing it needs in-run signals
+  that predict a level's remaining cost, and pace failed.
+- Measure candidate signals' predictive power offline first (hazard models on these 1,185 attempts), then replay,
+  then build.
+- Beyond the frame: tokens per level (the model's) or tokens per run (saturated) — training or a stronger model.
+
+## G0-F -- the student-teacher gap on Flash-Next. Pre-registered 2026-10-06, before the run
+
+**Why.** The deep-research report (`reports/Reaching 70 on ARC3 public games.md`) finds that inference-side
+levers top out at ~53-56 on the public 25. It names post-training as the only route with room for +10 or more, and
+gates it on this measurement. G0 v1 ran on the 27B and was a KILL (even the oracle gave only +4.3 pp progress).
+This repeats it on the model we would actually train, in the harness we actually run.
+
+**States.** `tools/g0f_build.py` uses turn-start requests from `franzen_solvedmem_truth_sched_rerun_v2`, 12 lottery
+games, p0.
+- Each state is rebuilt by replaying the game-run's first N-1 actions in the offline engine. ("Step N" is the
+  1-based action about to be taken; the N-1 replay matches the request image cell for cell, the N replay does
+  not.)
+- It is kept only if the level matches and the 640x640 board image decodes to exactly the engine's board.
+  **535/535 candidates were faithful.** 147 lay on a known solution path.
+- Contexts: c1 consequence (engine probes), c2 this run's own completion from this board (no RESET), c3 oracle
+  (the shortest completing attempt across our 32 crowded passes).
+
+**Episodes.** `kaggle_g0f/` takes the `solvedmem-truth-sched` arm cut after the SGLang launcher, plus the G0-F
+cell.
+- The student is sampled twice (the noise floor); each teacher once.
+- Settings: up to 4 turns, the harness's 12K cap, temperature 0.7, and the logged chat kwargs.
+- Tool calls run in the arm's patched sandbox. The first `action(...)` is recorded, not executed.
+- Scored offline by `tools/g0_score.py` (UNDO added to its action map).
+
+**Decision rule** (unchanged from G0 v1, TTT_DESIGN.md §4).
+- Primary reads: `progress` over all states, and `on_path` over on-path states. Floors are max(5 pp, 2x the widest
+  end of the student-vs-student 90% CI).
+- **VOID** if c3 clears neither read: the instrument cannot see a gap.
+- **PASS** if c1 or c2 clears a floor with its CI excluding 0. Then write the Stage-1 plan: self-distillation from
+  the model's own winning trajectories on NON-public games, on rented H200-class compute, kill date ~10-22.
+- **KILL** otherwise. Post-training closes for this competition, and the remaining weeks go to hedged final
+  selections.
+
+**Built and pushed 2026-10-06.**
+- States came from the CPU kernel `nancyadhiambo/arc3-g0f-states` (`kaggle_g0f/build_states_notebook.py`, no GPU,
+  9.6 min). That moved the build off this PC, whose 8 GB of RAM had killed the first local build. The kernel
+  attaches our run outputs plus dfranzen's, hknight3-0's and df-wm's for the oracle.
+- Result: **163 states** (58 on-path, 105 off), **535/535 faithful** against the competition's own game files, c2 on
+  80 and c3 on 161. That makes 730 episodes.
+- `kaggle_g0f/_local_validate.py`: 16/16 against the stub server, the arm's real patched sandbox and the
+  Kaggle-built states.
+- GPU gate `nancyadhiambo/arc3-g0f-gap` v1 pushed; it runs only.
+
+**v1 result (COMPLETE 2026-10-06; `data/run_traces/g0f_gap_v1`): KILL by the letter, but the run is broken.**
+- **415 of 730 episodes failed with `URLError: Connection refused`.** All of them are the first ~400 jobs, dispatched
+  in the 3 seconds before the SGLang server accepted connections; everything after 18:06 succeeded. They are
+  infrastructure failures, so they are excluded, not scored as "no move".
+- Scored on the 315 clean episodes (`g0_episodes_ok.jsonl`); 66 states have both student reps.
+
+| gap vs student rep 0 | progress, 90% CI | on_path (on-path states) |
+|---|---|---|
+| noise (rep 1 vs rep 0) | +4.5 [-1.5, +10.6] | -5.0 [-25, +15] (n=20) |
+| c1 consequence | **+10.6 [+3.0, +18.2]** | +0.0 (n=20) |
+| c2 level hindsight | **+19.2 [+7.7, +30.8]** (n=26) | +15.4 [-7.7, +38.5] (n=13) |
+| c3 oracle | **+19.7 [+12.1, +27.3]** | **+50.0 [+30, +70]** (n=20) |
+
+- **The floors are inflated by the lost data.** Progress 21.2 pp and on_path 50 pp, from the noise CI at n=66 / n=20.
+  c2 misses the progress floor by 2 pp on 26 states.
+- **Against the 27B (G0 v1) the picture differs in kind.** There even the oracle moved progress only +4.3 with its CI
+  including 0, and c2 +3.8. Flash-Next lifts progress with every context, and all three CIs exclude 0.
+- **Not a verdict yet.** The pre-registered design is 163 states x 5 episodes. Completing it means re-running only
+  the 415 lost episodes, with a server readiness wait and retries, then applying the unchanged rule to the full
+  set. That completes the design; it does not move the floor.
+- **v2 pushed 2026-10-06** (`nancyadhiambo/arc3-g0f-gap` v2), a resume run. Changes:
+  - It waits for `/v1/models` to answer before dispatching.
+  - It retries refused or reset calls (20 x 15 s); HTTP 4xx still raises.
+  - It skips the 315 clean v1 episodes (embedded `DONE_KEYS`), leaving 407 to run.
+  - The 163 states hold 149 distinct ids: some turn starts share a step, and the scorer keys by id.
+- **Reading.** Merge v1-clean and v2, then run `tools/g0_score.py` on the merged file with the unchanged rule.
+
+**RESULT (2026-10-06): PASS. c2 level hindsight clears the progress floor.**
+- v2 ran 407/407 episodes with 0 errors. Merged with v1's clean 315, that is 673 unique episodes over all 149 state
+  ids (`data/run_traces/g0f_gap_v2/g0_episodes_merged.jsonl`).
+
+| gap vs student rep 0 | progress, 90% CI | on_path (54 on-path states) |
+|---|---|---|
+| noise (rep 1 vs rep 0) | +2.0 [-2.0, +6.0] | -11.1 [-22.2, 0.0] |
+| c1 consequence | +6.7 [+2.7, +10.7] (n=149) | -3.7 [-14.8, +7.4] |
+| **c2 level hindsight** | **+13.9 [+6.3, +21.5]** (n=79) | +11.6 [0.0, +23.3] (n=43) |
+| c3 oracle (positive control) | +14.3 [+8.2, +19.7] (n=147) | +31.5 [+18.5, +44.4] |
+
+- **The bar.** Floors are progress 12.1 pp and on_path 44.4 pp. c2 clears progress, with its CI excluding 0. c3 does
+  too, so the instrument sees gaps and the run is not void.
+- **Against the 27B (G0 v1)**, c2 went +3.8 [-1.3, +8.8] and c3 +4.3 [-1.2, +9.8]. Flash-Next turns its own later
+  success into a better move about 3.5x as strongly. Under OPSD's predictive law the gap is the ceiling on what
+  self-distillation can teach, and this one is not zero.
+- **Caveats.**
+  - The pass is narrow (13.9 against 12.1) and rests on 79 c2 states.
+  - c1 (mechanics) does not clear its floor. What helps is knowing the way this level was actually won.
+  - The law was shown on code generation at 8B or less; nobody has shown it on interactive play.
+  - A better single move is not more levels. Stage 1's held-out play test is where that gets measured.
+- **Per the pre-registration: write the Stage-1 plan.** That means self-distillation from the model's own winning
+  trajectories on NON-public games, on rented H200-class compute (Flash-Next cannot be trained on the RTX PRO 6000),
+  with a kill date around 10-22.
+- **Written 2026-10-06: `STAGE1_PLAN.md`.** OPSD with c2 only, on community-game rollouts.
+  - Gates K0 (setup), K1 (≥ 2,000 c2 states), K2 (held-out student progress ≥ +5 pp after a cycle) and K2.5 (W4A16
+    keeps it).
+  - K3 is the rerun profile on the public 25: ≥ 54.7 to pass, ≤ 50.7 kills.
+  - Absolute rates (rescored): progress 11.4 / 13.4% (student reps), 22.8% (c2). Commit rate 77.9% (student) vs
+    91.1% (c2).
+  - Per committed move, c2 still leads: 25.0% vs 14.6%. K2 also gates on progress per committed move, because
+    acting sooner is the SFT failure.
+  - Needs a rented 8x H100 or 4x H200 node, ~$1-3k. Kill date 10-22.
+
+## Target set 2026-10-07: >= 15 of 25 games fully won and >= 130 levels per pass. Where we stand (no GPU)
+
+`kaggle_submission_franzen/full_wins.py` measures this over all 32 crowded passes of this stack (Franzen's code,
+schedidx, df-wm).
+
+| | mean per pass | range | passes reaching the target |
+|---|---|---|---|
+| full wins | 8.2 | 6-10 | **0 of 32** reach 15 |
+| levels | 104.8 | 91-115 | **0 of 32** reach 130 |
+
+- **Only 13 of the 25 games have ever been fully won, in any pass.**
+  - Near-sure wins: lp85 100%, sb26 97%, ar25 97%, ft09 88%, r11l 84%.
+  - Usual wins: cd82 75%, vc33 69%, tr87 66%.
+  - Coin flips: tu93 44%, m0r0 44%, sc25 34%.
+  - Rare: tn36 16%, cn04 3%.
+  - The other 12 games never were. Five came within one level: re86 7/8, s5i5 7/8, ka59 6/7, ls20 6/7, su15 7/9.
+- **Perfect consistency is not enough for 15 wins.** If every game reached its best-ever depth in every pass, a pass
+  would make 150 levels and 13 full wins.
+  - **130 levels is a consistency target.** It closes 56% of the gap between the mean (104.8) and best-ever (150)
+    depth. Levels this model has cleared before would have to be cleared most of the time.
+  - **15 wins is a capability target.** At least two games must be won that this model has never won in 32 tries.
+- **No inference lever has moved either number.** schedidx's levels-per-pass gain was +4, and the never-cleared levels
+  did not move under any lever (post-mortem above). Both targets need the model to change.
 
 ## Can Flash-Next be fine-tuned on Kaggle's own card? Training probe, pre-registered 2026-10-07, before the run
 
@@ -201,6 +722,613 @@ Kaggle out regardless.**
     re-quantization (the LoRA targets are BF16).
   - It also sizes the GPU: 80 GB H100s are out, because the base alone is 69.3 GiB and an 8K step needs 83 GiB.
     141 GB H200s leave ~60 GiB of headroom, ~35K tokens.
+
+## Public notebooks in the 28-34 band, and what 32 crowded passes say about 70-80 -- 2026-10-06 (no GPU)
+
+**Sources.** 17 candidate public notebooks were pulled to `notebooks/public_2810/` and diffed against Franzen's
+pinned notebook (`kaggle_submission_franzen/public_notebooks.py`). Their published Save & Run outputs went to
+`data/run_traces/public_*` and were scored with our tools (`public_runs.py`, `walls.py`).
+
+**The 28-34 band is Franzen's notebook plus luck.**
+
+| kind | notebooks | finding |
+|---|---|---|
+| unchanged copies | juliancamilovilla, matterhorn3838 | -- |
+| copies for the LB (only Save & Run or crash handling changed) | anthonyxlyu, hknight888, lizw1233, svegio, sigeward, manwithacat | -- |
+| scheduler variant | shiiin9 affectify (D': A·M·C + B·φ, unstarted games priced too); amatlas ports it | 31.54 from one draw; its own simulation claims ~+1.5 |
+| add-ons on Franzen | vladimiryakunin df-wm (world-model simulator, BFS, act_checked), desihnurseha kinetic-v6 (mechanics catalog), bang1850 sovereign (fallbacks) | df-wm -0.47 over 4 passes; sovereign 1 pass, 87 levels / 34.26 on 141k tokens/game, likely lost MTP to its fallbacks |
+| other bases | leoprovorov fable-astra-play (a handbook plus a small layer), shiiin9 duck-plus-ours (keith's Duck, best 5.75), habanwer lexicon-view (sheetu12b, 4.17; v1's view used in 0 of 1,130 calls) | -- |
+
+**The LB spread of identical code.**
+- Franzen's notebook page shows a best of 31.47; our copy drew 27.94.
+- skarin's copy drew 27.80, then **21.01** on a rerun of the same version.
+- So any draw from 21 to 34 fits the unchanged notebook.
+
+**Franzen's code, 22 crowded passes** (his 4, four public 4-pass reproductions, our control 2):
+- **47.01 per pass, sd 4.00; 104.5 levels, sd 5.8.** His own 4 passes (sd 0.9) were unusually tight. Every verdict
+  that used "sd ~1" was over-confident.
+- schedidx (6 passes) is **+3.70 (2.3 se per pass, 2.0 se per run) and +3.5 levels**. The gain holds, at a weaker
+  confidence.
+
+**The ceiling is consistency, not capability.** Across all 32 crowded passes of this stack, every game's best-ever
+depth totals **150 of 183 levels, a 76.0 score**. Only 33 levels were never cleared. The model reaches a game's best
+depth rarely:
+- 3%: s5i5, cn04, ls20, sk48, bp35;
+- 12-16%: tn36, su15, g50t, wa30, sp80, ka59, re86.
+
+70-80 means making the right-tail trajectories typical, on lottery levels the model demonstrably can solve.
+
+**Model-free explorer on the levels the model fails. Benched; not worth building (+0.6).**
+- **Setup.** `kaggle_submission_franzen/explorer_bench.py` runs Richard Csaky's graph explorer (his runtime's
+  `explorer.py`, unchanged) on the real local engine. It reaches each level's start by replaying a recorded prefix
+  and checks `levels_completed` before exploring.
+- **Coverage.** All 70 frontier levels (the model clears them < 85% once it reaches them), at 20k actions or 80 s
+  each, plus 21 levels at 5k.
+- **Clears.** **Two: level 1 of m0r0 and of tn36.** Everything deeper held after 1k-14k distinct boards, including
+  cn04 2/5/6, sp80 2-5, su15 2-8, s5i5 2-8, ka59, wa30, ls20, re86, sk48 and g50t.
+- **Value.** `explorer_projection.py` chains the model's measured per-level clear rates with the explorer's clears
+  (an explorer-cleared level scores ~0 itself): **+0.60** on the public 25.
+- **Caveats.** Rerun budgets could be larger than 20k, but the state counts show the search space exploding. Csaky
+  ran it on level 1 only, for the same reason.
+
+## schedidx repeat run -- pushed 2026-10-05 23:2x UTC, pre-registered
+
+`franzen-solvedmem-truth-sched-rerun` **v2**: the v1 notebook pulled back from Kaggle and pushed unchanged, so its code
+cells are byte-identical to the 53.84 run. The local build differs only by a 3-line comment. It was staged from
+`kaggle_submission_franzen/_repeat_sched_v2/`. GPU quota at push: 64,092 of 21,600 s; this run adds ~15,300 s.
+
+**Read.** Pool the six schedidx-code passes (v1: 57.12 / 50.56; the assay run, inert in 47/50 game-runs: 47.35 /
+48.80; plus v2's two) against the 6-pass reference of 46.71 (sd 0.97). With a per-pass sd of ~4.3, the se of the
+difference is ~1.8.
+- **Gain confirmed** if the pooled difference is >= +3.6 (2 se).
+- **Not established** if it is < +1.8.
+- Between the two: probable, still unconfirmed.
+
+**Result (COMPLETE 2026-10-06, 4h05m; trace `franzen_solvedmem_truth_sched_rerun_v2`).**
+- The repeat scored 50.54 and 49.86 (mean 50.20) with 109 and 106 levels. The lever fired (6,000 priced, 0
+  fallbacks), and serving was healthy (prefix reuse 93.5%, 642 tok/s).
+- **Pooled six schedidx passes: 50.71 (sd 3.37) and 108.0 levels, against 46.71 (sd 0.97) and 104.3. That is
+  +4.00 points (se 1.43, 2.8 se) and +3.7 levels. CONFIRMED on the public 25** by the pre-registered bar (+3.6).
+- Per game over six passes each: 6-level games +16.1, 8-10-level games -4.2. Gains: sc25 +42, ka59 +23, sp80 +23,
+  m0r0 +21, r11l +17. Losses: tn36 -38, su15 -20, tu93 -15, re86 -9.
+
+**But the leaderboard draw of schedidx (ref 56862736) is 25.70.** It is the lowest of our five draws on this stack;
+the four without schedidx scored 27.94, 30.17, 26.87 and 28.86 (mean 28.46, sd 1.4). That is -2.8, about 2 sd on
+our own draws or 0.7 sd on the field's copies (3.93). Inconclusive, but it does not support the public gain.
+- **Ruled out: "the hidden games are harder, so the public-fitted table starves them".** `scheduler_replay.py
+  --harder` scales every level's cost 1.5x / 2x / 3x with the table fitted on unscaled costs. The index still beats
+  Franzen's by +1.7 to +2.2 at 50 and at 100 in flight. At 2x, Franzen's simulated score is 27.7-28.4, the LB's
+  level, which fits a hidden set about twice as hard.
+- **Not ruled out:**
+  - (a) Noise: schedidx's per-pass sd is 3.4 against 1.0, so its LB draws should scatter more too.
+  - (b) The level-count mix: the whole public gain comes from 6-level games, and longer games lose ~4 points each.
+    A hidden set with fewer 6-level games would shrink or reverse it, and we cannot see that mix.
+- **Next:** a second LB draw of the same code costs no GPU. For the final selection, hedge: one schedidx submission
+  and one without it.
+
+## Allocation signals -- can anything observable predict a level's remaining cost? No. 2026-10-05 (no GPU)
+
+**Setup.**
+- `kaggle_submission_franzen/signal_study.py` takes every level attempt in 7 Franzen-stack runs and makes checkpoints
+  at 10k / 20k / 40k / 60k / 90k tokens into the level.
+- Target: does the level clear within the next 20k tokens? Censored attempts are dropped.
+- Models: game-grouped 5-fold logistic regression.
+- `frame_features.py` adds board facts from `intermediate_states.pkl` (changed / new-state / game-over per action,
+  peak 246 MB) for three runs. The pickles were deleted after extraction; `frame_features.json` is kept.
+
+| features | CV AUC |
+|---|---|
+| base: level, level count, tokens on level (what the index knows) | 0.51 |
+| + action-history signals (turns, actions per turn, tokens per turn, prior pace, clicks, repeats, resets) | 0.61 |
+| + board signals (change rate, new-state rate, distinct states, actions since a new state) | 0.62 |
+
+The strongest are a slow game so far, long thinking turns with few actions, and recent board change (positive).
+
+**What an AUC is worth** (`scheduler_replay.py --signal-value`). A noisy oracle tilts the index, calibrated to a given
+AUC, 50 in flight, paired against schedidx:
+
+| AUC | 0.97 | 0.91 | 0.87 | 0.83 | 0.76 | 0.72 | 0.69 |
+|---|---|---|---|---|---|---|---|
+| score vs index | +5.6 | +5.4 | +5.1 | +3.9 | +2.0 | +0.5 | -1.6 |
+
+**Verdict.**
+- Break-even needs AUC ~0.72, and a +2 needs ~0.76. Our best observable predictor is 0.62. A weak predictor
+  misdirects more than it helps, so a signal-tilted scheduler would LOSE points.
+- schedidx already sits at the allocation frontier that observable information allows. The remaining oracle headroom
+  (+5 to +6) is not reachable from the harness.
+- Untested: deaths (the game-over state came through the pickle as a stub). It is unlikely to lift 0.62 to 0.72.
+
+## A second idea list (persistent workspace, verification, bounded planning, evidence memory, contradiction recovery, temporal perception) -- priced 2026-10-05, no GPU
+
+Five of the six have already been run in some form here:
+- Verification and bounded planning: assay. The model wrote a step() in 5/50 game-runs, and HUD cells break the
+  check.
+- Evidence memory: solvedmem (neutral).
+- Contradiction feedback: F20 / F27 (neutral / -8).
+- Temporal perception: Franzen's animation frames and our motion channel (delivered, outcomes worse).
+
+The untested one is the **persistent workspace**. Measured on 150 final-context transcripts (881 python calls, three
+rerun-regime runs):
+- Code is **10.9%** of the model's output; reasoning is 89%.
+- Lines repeated verbatim from an earlier call are 36% of the code, which is **3.9% of all output**: the most a
+  persistent workspace could save.
+- NameErrors are 2.2% of calls; 10 of the 19 name a variable assigned earlier.
+
+A ~4% token saving is worth roughly +1 point. One rerun-profile run of a schedidx-family arm has sd ~4.3 per pass, so
+no single run can see it.
+
+**Verdict:** no GPU for these, singly or stacked. None changes which levels get tokens, and none can cut a level's
+cost by more than ~4% (see "Why our levers don't move the score").
+
+## Lever `assay` -- simulator-checked plans on stuck levels (the user's ideas 1 + 2). Pre-registered 2026-10-05
+
+**Why, measured first.** On the schedidx run cap efficiency is 100.1%: actions over the baseline pace cost 0
+points, and all 1,156 lost points are levels never reached. 23% of tokens go to a level the game never clears
+(30% before schedidx). In 236 python calls of the 10-game run, the model defined a simulator twice and never
+replayed history through one. Ideas 3 (UI masking / diffs) and 4 (CNN click prior) target action efficiency or
+observation. Both were measured worthless here, and `frame_diff` already exists.
+
+My own follow-ups were priced in replay first and rejected: the game's own pace (-1.7 / -2.1 score) and
+preemption of collapsed games (-0.1 to -1.3). `scheduler_replay.py --ideas` reproduces both.
+
+**What** (`levers/assay_sandbox.snippet`, `patches/assay.patch`; the patch is the switch):
+- `assay(step)` replays every recorded move of the current level through the model's `step(board, action)` and
+  returns the accuracy and the first wrong cells. It costs no model tokens.
+- After 60 moves on one level, a multi-action plan needs a `step()` that explains >= 90% of the level's moves
+  (at least 3). The plan then runs one move per host call and stops at the first board `step()` did not predict.
+- Single actions always run.
+- The gate's refusal message teaches the protocol. No prompt text changes, so unstuck games see nothing new.
+- `_local_validate.py` drives a fake corridor through the REAL sandbox: the assay, the refusal, single actions
+  still running, the move-by-move plan, the stop at the unpredicted wall, and no change below 60 moves.
+
+**The cost, stated before the run.** The 60-move trigger reaches 54% of never-cleared levels. It also reaches 18%
+of the levels that were cleared, before they cleared: 155 such levels against 72 stuck ones in the rerun-regime
+data. Every gated level pays in tokens or in single-move turns. Text and tool levers in this family have gone
+neutral or negative (F20, F26, F27, compact). **Prediction: neutral to negative.** A gain needs the model to write
+working simulators on stuck levels.
+
+**Arm.** `franzen-solvedmem-truth-sched-assay-rerun` = schedidx's arm + assay, rerun profile. Control: schedidx
+(53.84; passes 57.12 / 50.56; 113 levels).
+
+**Decision rule.**
+- *Mechanism.* From the per-game prompt logs: the gate refused a plan (AssayGateError) in >= 10 game-runs, and a
+  `step()` was assayed in >= 5. Otherwise the run did not test the idea.
+- **KEEP** if the score is >= 55.8 (+2) with levels >= 110 per pass and the mechanism fired.
+- **KILL** if the score is <= 51.8 (-2) or the levels are <= 108 per pass.
+- Between the two: not adopted. schedidx stays the leaderboard candidate.
+
+**Pushed 2026-10-05** (`franzen-solvedmem-truth-sched-assay-rerun` v1, run only, not submitted). The single-notebook
+`_local_validate.py` PASSed with all 8 real-sandbox assay checks. The full 18-notebook revalidation was cut off
+by low memory on the PC after 3 notebooks, but this arm's patches and build are exactly the generator's output.
+QUEUED at push; GPU quota was already ~48.6k of 21.6k s.
+
+**Result (COMPLETE 2026-10-05, 4h05m; trace `data/run_traces/franzen_solvedmem_truth_sched_assay_rerun_v1`,
+with the per-game prompt logs): the mechanism gate FAILED, so the run did not test the idea. Not adopted.**
+
+| | levels per pass | score per pass |
+|---|---|---|
+| assay (schedidx + assay) | 100, 107 (103.5) | 47.35, 48.80 (48.08) |
+| schedidx | 115, 111 (113.0) | 57.12, 50.56 (53.84) |
+| control (no schedidx) | 105, 104 (104.5) | 46.28, 48.01 (47.15) |
+
+- **Mechanism.** The gate refused a plan in 3 game-runs (rule: >= 10). A `step()` was written in 5 and assayed in 4
+  (rule: >= 5). 5 of 22 assay reports reached 90%, the median was 0.61, and no plan was stopped mid-way.
+  - When it fired it worked as built: "explains 3 of 62 recorded moves".
+  - The first mismatch was cell (63,63), a counter or HUD cell that changes on every move. The model's mechanics
+    simulator never predicts it, so 90% is nearly unreachable on games with an on-screen counter. The user's idea 3
+    (mask UI elements) is the fix: assay should ignore cells that change on every move.
+- **The score drop is not the lever's.** The biggest losses vs schedidx are in games where the gate never fired:
+  cn04 -45, m0r0 -43, s5i5 -41, vc33 -39, dc22 -20. Below the trigger the patched `action()` is the plain one, so
+  in 47 of 50 game-runs this run is in effect **a second draw of schedidx**.
+- **The bigger finding: schedidx's draws vary far more than Franzen's.**
+  - Its four passes: 57.12, 50.56, 47.35, 48.80 (sd ~4.3; Franzen's policy sd ~1.0). Levels: 115, 111, 100, 107.
+  - Pooled: **~51.0 and ~108 levels against the reference 46.7 and 104.3: +4.3 points, +4 levels**, not the +7.1 of
+    the first draw, which was lucky.
+- **schedidx submitted 2026-10-05 22:19 UTC** at the user's request: `franzen-solvedmem-truth-sched-rerun` v1, ref
+  **56862736**. Read it against 28.86 / 30.17 / 26.87 / 27.94 (the same stack without schedidx) and the field's
+  25.77 ± 3.93. At the ~1.7:1 public-to-LB ratio, +4.5 on the public 25 is about +2.5 on the LB, inside one
+  draw's noise, and schedidx draws scatter more than Franzen's.
+  - Concentrating tokens on the best-paying games makes outcomes swingier. The expected gain still looks real, but
+    single draws, on the leaderboard too, will scatter.
+
+## sheetu12b — adopted as the baseline; what it does, what its runs expose, two arms pre-registered. 2026-09-27
+
+**What it is.** `scottlegrand/taaf-flashnext-sheetu12b-0922` (public, LB 5.19; forum 743723, where its
+author says "most enhancements to the harness were net negative", that 10–15 public ≈ 3–5 hidden, and
+that he is moving to fine-tuning). Tufa's Duck on keithtyser's NVFP4 Flash-Next stack, unchanged
+source bundle, plus runtime patches in cell 10 ("agentfix"). Switched **on**: F1 (history keeps the 2
+newest board images; images estimated at a flat 120 tokens; 6144-token reply reserve), F3 (tolerant
+`World model (revised):` parser; game-over no longer wipes the world model), F9 timing lines, F13
+(intermediate animation frames exposed in the sandbox), F19 (one contact-sheet image of the last
+action's frames), ARM P (board image upscale 4 → **12**). Switched **off** by its author: DEDUP,
+LEDGER, LOOP, ACTION7, STALL, RESULT, NOIMPACT, ANIM_SUMMARY. None of the "on" set had ever been in
+one of our arms. Built reproducibly in `kaggle_submission_sheet/` (upstream pinned by sha256); keith's
+shipped Duck files and `serving_setup.py` hash-compare identical to `notebooks/taaf-source-stock` and
+`notebooks/nvfp4-serving-stock`.
+
+**Findings from its two runs** (`run_report.py`, `gate_from_events.py`):
+
+1. **Its "ctx16k" never took effect.** Cell 3 sets `LOCAL_ANALYZER_CONTEXT_WINDOW=16384`, but
+   `serving_setup.py:2935` persists 32768 into `taaf_setup_env.json` and cell 9 copies that over
+   `os.environ` before `tool_agent.py:138` reads it at import. Both runs' setup env say 32768 and KV
+   holds ~26.7 k tokens per running request. Good thing: `nvfp4_v5` really ran 16 K and lost 43% of its
+   levels. Our arms delete the dead line and assert 32768 in-cell.
+2. **Same starvation as `nvfp4_v4`:** 105,202 KV tokens, running **3.2** / waiting **21.6**, 250–256 gen
+   tok/s, prefill 11× decode. A turn costs ~4.5 min of wall clock; a game gets a median 23–26 analysis
+   steps in 2 h. Within these logs, aggregate decode is nearly flat from 3 to 5 running (and v4 → v5
+   bought +6% tokens for +23% running), so more slots is a modest lever on this MoE stack.
+3. **Stuck levels** (4 NVFP4-family runs, 197 level attempts): 115/122 cleared levels cleared within
+   **16 analysis steps** of reaching the level; a step spent past 16 on one level clears **2.9 levels per
+   100 steps against 7.5** in a level's first 16; 25/75 unfinished levels ran past 16. That matches
+   743723's controlled study: stuck and successful runs diverge within a level's first moves, the goal
+   judgement formed early and then defended.
+4. Its F10 stall throttle (off anyway) triggers at 40 steps on one level; no game plays more than 44
+   steps in total, so it could never fire.
+5. 43–45% of `analyze()` calls end in `Yielded control to solver: turn_time_budget` (the 60 s yield;
+   Tufa's own default in `kaggle.py`). Left alone -- `mtpspec_v1` already showed turns are time-boxed.
+
+**Pre-registration, written before either push.** Both are Save & Run on `nancyadhiambo`, 2 h cap.
+
+* **Arm A `sheetu12b-kvfp8`** -- `TAAF_VLLM_KV_CACHE_DTYPE=fp8`, KV bytes pinned at 5,368,709,120.
+  Serving-only: the model sees byte-identical prompts. Mechanism gate, all required: KV ≥ 1.6 × 105,202
+  tokens; mean running ≥ 4.5; generated tokens ≥ +15% over the baselines' 1.82 M; MTP acceptance ≥ 2.5;
+  0 watchdog restarts; 25/25 finalized. PASS → submit. Predicted: KV ≈ 2×, running ≈ 5–7, tokens
+  +10–30%, levels inside the 41–43 band (the lever is too small to read on levels at n=1).
+  **Pushed 2026-09-27** as `nancyadhiambo/sheetu12b-kvfp8` version 1 (all four sources probed readable).
+  **RESULT: dead at model init, ~5 min in, before weights loaded** (archived `data/run_traces/sheet_kvfp8_v1`):
+  `NotImplementedError: Qwen3.8-Flash-Next QSA requires a BF16 main KV cache` (`models/qwen3_8_flash_next/
+  nvidia/qsa.py:187`). FP8 KV is structurally impossible on this model -- which is also why upstream's
+  profile is named `kv5-bf16`. The lever is deleted; `build_notebook.py` now asserts `auto` for every arm.
+  Per the pre-registered contingency, arm B runs without it.
+* **Arm B `sheetu12b-refresh`** (renamed from `kvfp8-refresh` once fp8 died; serving is upstream's,
+  byte for byte) -- upstream + F20 (`kaggle_submission_sheet/agentfix_refresh.py`): after
+  16 analysis steps on one level (and every 16 after), empty the chat history and the six per-level
+  world-model keys (cross-level notes kept; sandbox `history` untouched) and tell the model so in one
+  factual line. Mechanism: refresh fires on ≥ 5 games, 0 `refresh_error` events. Outcome: levels ≥ 41 →
+  submit; < 38 → kill F20; in between → one repeat before deciding (per-run level sd ~2). Health gates
+  (`run_report.py --arm refresh`): bf16 KV at 105,202 tokens, generated tokens within 15% of the
+  baselines' 1.82 M, 0 watchdog restarts, 25/25 finalized. **Pushed 2026-09-27** as version 1.
+
+**Arm B result, 2026-09-27** (`data/run_traces/sheet_refresh_v1`, 2 h validation): **41 levels** (controls
+41 / 43), beyond each game's first 20 (controls 19 / 21), non-zero 21/25, dead-action 32.9%, level-ups/100
+1.45 (more actions: 2,823 vs 2,445). Health gates all PASS. F20 fired on **9 games, once each, 0 errors**;
+**2 of the 9 refreshed levels were later cleared** -- the same ~20–25% late-clear rate as the controls. Three
+refreshed games ended below both controls (ka59 1 vs 2/2, re86 2 vs 3/3, sc25 0 vs 3/3 -- sc25 was stuck
+before its refresh). Pre-registered rule: ≥ 41 → submit; the submission was blocked by the auto-mode
+classifier and is left to the user. **Reading: F20 is neutral at n=1; it goes off in every later arm.**
+Measurement bug found and fixed: every game's state file sits in `artifacts/`, so F20's and upstream's
+AGENTFIX tags read `artifacts` for all 25 games (the note in the events proves 9 games).
+
+**First real prompt measurements** (the tee'd `stdout.log`; upstream's own runs lost theirs): 1,069 model
+requests in 1,025 `analyze()` calls -- the 60 s yield makes almost every call one request. Prompt tokens
+p50 **21,151**, p90 23,781, **max 29,054 against a 26,112 budget**; reply tokens p50 1,296, p90 3,628, max
+15,672; **6 replies cut at `finish=length`**. Request wall time p50 **177 s**, p90 232 s, 98% of each call
+spent waiting on the model. The over-budget prompts fit the estimator: it charges a flat 120 tokens per
+image, while a 768 px board (upscale 12) costs several hundred.
+
+## sheetu12b round 2 — the user's experiment order, pre-registered 2026-09-27, before any push
+
+The user's order: (1) repair memory loss, (2) chronological animation sheets, (3) control visual context
+cost and measure it, (4) serving changes separately (8 vs 16 sequences), (5) GEPA only after demonstrated
+gains. Each is one lever against the instrumented control, built in `kaggle_submission_sheet/` and validated
+by `_local_validate.py --all` (cells 3 + 10 executed against the real Duck classes; every lever exercised).
+Every arm now carries F22 (trim events), per-game timing tags and the stdout tee; F20 is off.
+
+| arm | lever | mechanism gate (all required) | outcome |
+|---|---|---|---|
+| `sheetu12b-baseline` | none -- the control, now with timing logs | health | recorded; also a draw |
+| `sheetu12b-memory` | F21: on a level-up the **action model only** survives, tagged `[carried from level N; re-test on this level]`; one system line separates mechanics from coordinates. GAME_OVER keeps everything (F3, unchanged) | carried on ≥ 5 games, 0 errors | **kill if levels beyond each game's first fall below every control** (`levelmemory_v24` lost exactly there, 40 → 21) |
+| `sheetu12b-chrono` | F23: the sheet covers the whole last step -- `0` (before), `a.i` (original frame i of action a), `a.E` (after action a), final board black-bordered; actions listed verbatim with original coordinates; no narration. F13 keeps frames for 8 entries (was 3) | ≥ 10 multi-action sheets, 0 errors | levels |
+| `sheetu12b-img1` | history keeps 1 board image instead of 2 | prompt tokens p50 ≥ 400 below the timed control | levels; `finish=length` count; request time |
+| `sheetu12b-seqs8` | vLLM `max_num_seqs` 16 → 8 | running unchanged ±0.3 | **predicted identical**: running never exceeded 6 in any NVFP4 log, so neither setting binds |
+
+Shared verdict rule (`run_report.py`): SUBMIT if levels ≥ every control; KILL if more than 3 below every
+control; otherwise one repeat before deciding (per-run sd ~2 levels, so n=1 resolves only large effects).
+Budget: ~2.6 GPU-h each, ~13 h for all five against ~15 h left; order = control, memory, chrono, img1,
+seqs8 (the last is expected to confirm a no-op and is the first to drop if time runs short).
+
+**Control result, 2026-09-27** (`sheetu12b-baseline` v1, `data/run_traces/sheet_baseline_v1`; compare with
+`kaggle_submission_sheet/compare_runs.py`):
+
+| run | public-25 | levels | complete games | zero-score games | actions | dead | level-ups/100 |
+|---|---|---|---|---|---|---|---|
+| **`sheet_baseline_v1` (control)** | **10.35** | **43** | 0 | 4 | 2,367 | 31.9% | **1.82** |
+| `sheet_refresh_v1` (F20) | 9.56 | 41 | 0 | 4 | 2,823 | 32.9% | 1.45 |
+| `sheetu12b_ours_0926` | 9.05 | 41 | 0 | 3 | 2,445 | 34.6% | 1.68 |
+| `sheetu12b_scott_0922` | 10.02 | 43 | 0 | 3 | 2,453 | 24.7% | 1.75 |
+
+Zero-score games are the same core every run: `g50t` and `sk48` always, plus one or two of `cd82 / cn04 /
+sc25 / bp35` (sc25 cleared 3 levels in both earlier runs and 0 in the last two). No game has ever been
+completed. Health gates all PASS. First timing for the control: prompt tokens p50 21,277, max 27,681;
+**817 of 1,105 requests trimmed history** (median 3 messages dropped) -- the 26 K budget binds on 74% of
+requests; 4 replies cut at `finish=length`; request wall p50 174 s. Three upstream-equivalent runs now
+read 41 / 43 / 43 levels: the control band for the round-2 arms.
+
+**Diagnosis toward "public 20 / 70 levels", 2026-09-27** (4 upstream-equivalent runs, 100 game-runs, 268
+level attempts; `kaggle_submission_sheet/diagnose.py`, `diagnose_levels.py`, `steps_curve.py`,
+`token_budget.py`):
+
+* **The target = one more level on every game.** Adding one level to each game of the control gives 68
+  levels and public ~19.4. It is beyond this harness's luck ceiling: each game's best-of-4 depth sums to
+  **53 levels / public 13.75**. So the target needs levels this harness has never cleared, not consistency.
+* **Efficiency is not the gap.** Cleared levels earn 91–96% of the depth ceiling; the median cleared level
+  scores the capped 1.15 (at or under baseline actions); only 5% took > 2x baseline. The score is depth.
+* **Two levers, quantified.** A Kaplan-Meier fit (final levels censored) reproduces reality (41.4 levels at
+  the current ~23 steps/game). 70 levels needs **~46 steps/game** at today's clearing rate, or the
+  per-step clearing hazard **x1.6** at 23 steps, or about 30 steps x 1.3. P(clear | reached) is 34% by 5
+  steps, 51% by 8, 69% by 15, and plateaus at 79%: ~21% of levels are never cleared by this model.
+* **Deep games are clock-bound.** The level a game dies on, after it has progressed, got a median of only
+  **8 steps** (clears need 5–6). 26/100 game-runs levelled in the final 30 min. Level-ups by half hour:
+  68 / 34 / 39 / 27. Later levels clear faster (L1 median 5 steps, L3–L5 median 4).
+* **Hopeless steps.** 13% of all steps are past step 16 on one level, where the clear rate is 2.2% per
+  step against ~7% early. 14/100 game-runs never clear level 1 (g50t and sk48 in every run) and burn a
+  median 24 steps and 85 actions on it. F20 showed these are hard levels (a mixture), not stale context:
+  refreshed levels kept clearing at the late rate.
+* **Tokens are the currency.** The GPU is decode-bound (~250 tok/s whatever the concurrency; fp8 KV is
+  impossible; `max_num_seqs` never binds; prefix cache has no room). **48% of generated tokens go to
+  analyze() calls that do not act.** Replies > 4 K carry only 6% of tokens. Prompts are 21 K and 74% of
+  requests trim history.
+
+## sheetu12b round 3 — the stacked Milestone-2 submission, pre-registered 2026-09-27, before the push
+
+**Target (user): public-25 score 17 by 2026-09-30.** ≈ 59–60 levels (+40% over the control's 43). The
+Kaplan-Meier model puts that at ~38 steps/game, or a x1.45 per-step clearing rate, or about x1.2 of each.
+**Honest projection for the stack: ~12.5–14.5 public (≈50–56 levels); 17 is well under even odds.**
+Excluded on purpose: public-game-specific hints or ACTION6 bypasses (they inflate public-25 and do not
+transfer to the hidden set).
+
+`stack` = four levers, each aimed at a measured gap, each with its own mechanism event:
+
+| lever | gap | what | mechanism gate |
+|---|---|---|---|
+| throttle (upstream F10, re-armed) | 13% of steps on levels past step 16 (2.2%/step) | at 16 steps on one level the game naps 2x its last step (≤ 600 s), handing its queue share to young levels; upstream's 40 never fires | naps on ≥ 5 games |
+| images (F24) | the "previous" board image is usually a copy of the current one (yield re-entries) | persist 4, send the 2 newest DISTINCT previous boards, never a copy of the current board | dedupes > 0, 0 errors |
+| reentry (F25) | 44% of calls are re-entries that restate the whole prompt | a re-entry's text is one continuation line + valid actions (2,717 → 278 chars); image and sheet still attached | 20–60% of calls slimmed |
+| chrono (F23) | multi-action steps show only the last action's animation | the sheet covers the whole step, chronologically, final board bordered | ≥ 10 multi-action sheets, 0 errors |
+
+`stack-mem` adds F21 if `sheetu12b-memory` clears its own gate (levels beyond each game's first ≥ 19 and
+levels ≥ 40). `stack-lite` = throttle + images + chrono is the fallback. Health gates as before.
+
+**Decision rule** (`run_report.py --arm stack`): **≥ 50 levels → submit** (control max 43, ~+3.5 sd);
+44–49 → repeat once and submit if the two-run mean ≥ 46; ≤ 43 → run `stack-lite` and submit the better by
+2026-09-30. The submission itself needs the user (the auto-mode classifier blocks it).
+**Pushed 2026-09-27** as `nancyadhiambo/sheetu12b-stack` v1, concurrently with `sheetu12b-memory` v1.
+**Submitted 2026-09-27 21:07 UTC** (user request): `sheetu12b-baseline` v1, the control (public-25 10.35 /
+43 levels), submission ref 56619360. **LB 3.06.** The same policy has now drawn 3.06, 4.55 and (Scott) 5.19:
+a ~2-point spread on identical code. A single leaderboard draw cannot rank these arms; public-25 offline
+(9.05–10.35 across four control-equivalent runs) is the steadier instrument.
+
+**Round-3 results, 2026-09-28** (`sheet_memory_v1`, `sheet_stack_v1`; `diagnose_stack.py`,
+`diagnose_reentry.py`):
+
+| run | public-25 | levels | beyond first | zero-score | dead | level-ups/100 | requests |
+|---|---|---|---|---|---|---|---|
+| **`sheet_memory_v1` (F21)** | **11.20** | **45** | **24** | 4 | **30.9%** | 1.67 | 1,115 |
+| `sheet_stack_v1` | 8.83 | 39 | 19 | 5 | 33.8% | 1.48 | 1,007 |
+| control band (3 runs) | 10.02–10.35 | 41–43 | 19–22 | 3–4 | 24.7–34.6% | 1.68–1.82 | 1,080–1,105 |
+
+* **memory passes its pre-registered gate → SUBMIT** (≥ every control). 17 carries on 8 games, 0 errors.
+  The gain concentrates in sb26: 7 of 8 levels (1–2 in every other run), with a carry at 6 of its 7
+  level-ups -- the mechanism the lever was built for, on a game whose mechanics persist across levels.
+  n=1 and one game: suggestive, not proven.
+* **stack fell to 39 (verdict: fall back).** Every mechanism fired (naps on 8 games, duplicate boards
+  dropped on 741 requests, 41% of calls slimmed, 472 chronological sheets / 315 multi-action, 0 errors),
+  so the loss is the levers, not plumbing. Diagnosis:
+  * **F25 is the culprit.** Re-entry replies grew **mean 1,905 → 2,367 tokens (+24%)**; first-call
+    replies did not move (1,512 → 1,492). Without the restated prompt the model re-derives context in
+    its thinking, so the same tokens bought 9% fewer requests (1,007 vs 1,105). F25 is off from here.
+  * **The throttle bought nothing and cost ~2 levels.** 0 of the 8 throttled levels cleared afterwards
+    (the controls' late-clear rate predicts ~2), and the requests it freed never reached other games
+    (requests per game fell, 41 vs 44, under F25's longer replies). Off from here.
+  * chrono (F23) and images (F24) fired as designed and did not lengthen first-call replies; their level
+    effect is not separable at n=1.
+* **Pre-registered fallback is superseded by the diagnosis.** `stack-lite` carries the throttle this run
+  just indicted; the evidence-led next run is memory + chrono + images (no throttle, no F25).
+
+## Phase 1 — the level atlas: why each game stops where it stops, 2026-09-28
+
+Plan: reliability first (the model has cleared 63 levels at least once across six runs = public ≈ 17.5; the
+target of 20 ≈ 68 levels). Offline, zero GPU, over `sheet_memory_v1`, `sheet_baseline_v1`, `sheet_stack_v1`,
+`sheet_refresh_v1`, `sheetu12b_ours_0926`, `sheetu12b_scott_0922`. Tools in `kaggle_submission_sheet/`:
+`level_atlas.py` (→ `data/run_traces/level_atlas.json`), `stall_split.py`, `pair_diff.py`, `noop_audit.py`,
+`noop_counterfactual.py`, `target_list.py`, `idle_turns.py`. Memory v1 was submitted for Milestone 2 (ref 56635852).
+
+**The atlas.** 33 (game, level) pairs are ALWAYS cleared when reached, 30 are LOTTERY (won in some runs,
+lost in others), 25 are the NEVER frontier (one per game). A clear needs a median 5 analysis steps (p75 8,
+p90 13).
+
+**Three measured causes, with the public-25 value of always winning their targets** (55 targets, +16.6
+total):
+
+| cause | definition | value | where |
+|---|---|---|---|
+| **CLOCK** | the level got ≤ 8 steps before time ran out | **10.96** | 66 stalls; the top of the list: ft09 L5, sc25 L4, sp80 L4, lp85 L6, ar25 L5, m0r0/dc22/r11l/tr87 L3 |
+| **NOOP** | a losing run repeated an action that changed nothing outside the 2-cell border | 2.85 | sb26 L2, sc25 L1, g50t L1, sk48 L1, vc33 L4, lf52 L2, s5i5 L2, dc22 L2 |
+| **GOAL** | lost after ≥ 9 steps with no repeated no-op | 2.83 | r11l L2, su15 L2, ls20 L2, bp35 L2, wa30 L2 |
+
+**NOOP, measured.** On lottery levels, losing runs repeat no-op actions far more than winners: exact no-ops
+7.7% vs 1.0% of actions, border-masked 14.6% vs 5.2%. A no-op warning would have fired in 45/73 losing runs
+(35/88 winning), and **69% of those losing levels' steps and 58% of their actions came after its first
+repeat**. Worked example, from the game source: sc25's click pad is rows 49–59 (`sc25.py:1892`,
+`(y-49)//5`). Three of four losers repeated a 4-click pattern whose last click was row 60 -- outside the pad,
+a silent no-op -- for 20–30 steps; both winners clicked row 59. Every sb26 L2 loser clicked
+`MOUSE(row=22, col=34)` 7–12 times with no effect; both winners clicked it once and moved on (and the
+memory run then took L3–L7 at 2 steps each).
+
+**CLOCK, measured.** Games that end on a CLOCK stall spend a mean **33–37% of their time in streaks of ≥ 3
+consecutive analyze() calls that do not act** (games ending on competence stalls: 4–18%). Across all runs
+those streaks are 26–28% of game time, up to 20–22 calls (~1 h) in one step. **95% of those idle calls are
+a single investigation request ended by the 60 s yield** -- not errors (7–10%), not repeated snippets
+(≤ 1%). Steps with 5+ calls precede a level-up no more often than 1-call steps (22–23% vs 19% within 3
+steps), so per unit of clock they yield ~5x less.
+
+**GOAL** losses have no no-op signature. The actions change the board, just not toward the goal. This is
+the forum's "goal judgement formed early and defended", and the hardest class for a harness.
+
+## Phase 3 — two levers from the atlas, pre-registered 2026-09-28, before either push
+
+Control: `sheet_memory_v1` (45 levels, public 11.20, reliability 71% of the 63 best-observed levels; target
+rows won: CLOCK 4/27, NOOP 7/17, GOAL 4/11). One lever per arm on top of memory; both validated by
+`_local_validate.py --all` (11 arms PASS) and dry-run as nancyadhiambo.
+
+| arm | lever | cause it answers | mechanism gate | watch |
+|---|---|---|---|---|
+| `sheetu12b-mem-noop` | F26 `agentfix_noop.py`: every executed action judged alone (border-masked, RESETs and level completions excepted); the first prompt after a step with no-ops gets one factual line naming them and how often each has done nothing on this level | NOOP (2.85) + the steps losing levels waste | lines sent on ≥ 5 games, 0 errors | NOOP target rows won; dead-action rate |
+| `sheetu12b-mem-idle` | F27 `agentfix_idle.py`: after 3 consecutive non-acting calls in one step, one line asks for the best current candidate, once per step | CLOCK (10.96) | notes sent on ≥ 5 games | CLOCK target rows won; level-ups/100 and dead-action rate (the `reasoning_low_v1` risk: acting sooner can spend actions worse) |
+
+**Decision rule** (`run_report.py --arm mem-noop|mem-idle`): versus memory's 45 levels, **≥ +4 → keep**;
++1 to +3 → one repeat before deciding; ≤ 0 → kill. The lever must also win more of its own target rows than
+memory did; a level gain elsewhere with its rows unchanged is noise until repeated. Offline prediction:
+F26's line fires in ~60% of losing runs on lottery levels; F27's note on roughly 1 step in 10 (~60 per run).
+**Pushed 2026-09-28**: `nancyadhiambo/sheetu12b-mem-noop` v1 and `sheetu12b-mem-idle` v1, concurrently.
+
+**Results, 2026-09-28** (`sheet_mem-noop_v1`, `sheet_mem-idle_v1`; downloaded by the user while the auto-mode
+safety service was failing; figures read from `benchmark.json` / `score.json` / `stdout.log`):
+
+| run | public-25 | levels | vs memory (45) | mechanism | verdict |
+|---|---|---|---|---|---|
+| `sheet_mem-noop_v1` (F26) | 10.08 | 42 | −3 | no-op lines on 22 games | **KILL** by the rule (≤ 0), inside the noise |
+| `sheet_mem-idle_v1` (F27) | 8.29 | 37 | **−8** | idle notes sent | **KILL**, clearly harmful |
+
+* **F27 hurt, as its named risk said it might.** lp85 3 → 5 and su15 1 → 3, but ar25 4 → 2, re86 3 → 2,
+  sb26 7 → 1, dc22 and tr87 → 0. Same shape as `reasoning_low_v1`: acting sooner spends actions worse. The
+  idle time in clock-bound games is thinking the model needs. Do not retry an act-now nudge.
+* **F26 is inside the noise.** 42 levels is within the control band (41–45).
+  - Won some NOOP rows: sc25 0 → 2 levels, wa30 0 → 1, s5i5 1 → 2; sb26 held at 6.
+  - Lost others: sk48 1 → 0, ka59 2 → 1.
+  - One run cannot separate that from luck, and the strategy (2026-09-28) gives it a second run.
+* Nine runs of this harness family now span 37–45 levels.
+
+**What is NOT being tested, and why.** Carrying the world/goal model across level-ups (`levelmemory_v24`:
+−22%). A narrated animation summary (F13b: 2.57 vs 3.71 on the LB). Stripping all history images
+(Scott's v3: +51% reasoning per request, −29% actions). FP8 KV (the model refuses it). GEPA: no
+demonstrated gain to optimise around yet, and no GEPA code exists in this repo.
+
+**Expectation, stated so it can be checked:** nothing here is evidence for LB 10. The realistic band
+for these arms is ~5–6.5 plus noise-floor draws; the 13–19 teams are training (see "Why the top teams
+score 13–19").
+
+## Phase 4 — sandbox helpers (F28), pre-registered 2026-09-28, before any push
+
+**Why.** Every `python` tool call runs in a fresh process, so the model re-writes anything it needs each
+call. What the model writes in `sheet_memory_v1` (analysis transcripts; F22 keeps ~43 steps per game):
+
+- **Share of output.** Tool code is **15.2%** of everything it writes (857k of 5.65M chars; thinking is 80%).
+- **What the calls do.**
+  - 65% re-parse `.ascii`.
+  - 34% diff two frames.
+  - 13% derive a tile lattice: wa30 28 calls, lp85 17, ft09 15, cn04 13, m0r0 12, tr87 12.
+  - 4% write a search. These are state-space BFS with hand-rolled path reconstruction (wa30's push/carry
+    search, m0r0's two-body search), and wa30's reconstruction was wrong.
+
+Deep levels are lost to the clock (CLOCK 10.96 of the 16.6 target points), so rewritten scaffolding is
+thinking the game does not get.
+
+**What.** `kaggle_submission_sheet/agentfix_tools.py`, lever `tools`, arm `sheetu12b-mem-tools` =
+memory + F28. It pastes four helpers into the sandbox bootstrap (exactly-once anchors, after F13's edits;
+bootstrap 34.8k chars against Linux's 128 KiB per-argv limit) and adds one system-prompt line naming them:
+
+| helper | what it does |
+|---|---|
+| `changes(before, after, border=2)` | cell count, bbox, 8-connected regions with colour transitions |
+| `tiles(pitch=p, origin=None)` | one character per tile plus the pixel↔tile mapping |
+| `search(start, step, goal)` | BFS over any hashable state |
+| `path(grid, start, goal, passable)` | the same BFS on a grid of strings |
+
+No game is described; the helpers compute from the board the model already has.
+
+**Offline evidence, before any GPU.**
+
+- **Single-frame lattice detection is unreliable.**
+  - g50t, m0r0 and wa30 show no visual lattice at all: their pitch (6/5/4 px) is how far things *move*.
+  - On a loose rule, ft09's 6 px sub-pitch beat its true 8 px tiles.
+  - So `tiles()` claims a lattice unaided only when colour edges recur ≥ 0.75 on both axes (1 of 25 first
+    boards: tu93, 3 px). Otherwise it lists candidates and asks for `pitch=`.
+- **Given the pitch, it reproduces what the model derived by hand.**
+  - m0r0 5 px: origin (4,4), the model's `5*i+4`, with the two bodies at tiles (9,3) and (9,7), exactly its
+    A and B.
+  - wa30 4 px: its 16×16 grid at (0,0).
+  - g50t 6 px: phase (1,1) ≡ its (7,13).
+  - The phase is a vote of object corners, excluding objects that touch the frame edge (backgrounds, HUD bars).
+- **`changes`** summarises sp80's move as two 16-cell regions `b>O` / `O>b`.
+- **`_local_validate.py`** (12 arms PASS) runs all four in the **real spawned Duck sandbox** on real frames
+  and checks the line is in the real system prompt. On Windows it runs the same bootstrap from a file,
+  because the Windows command line caps at 32,767 chars.
+
+**Targets.** 9 games (wa30, m0r0, lp85, g50t, ft09, tu93, ls20, cn04, tr87), 19 target rows, **5.54 of the
+16.63** target points, almost all CLOCK. Memory v1 cleared 15 levels on them.
+
+**Decision rule** (`run_report.py --arm mem-tools`, control `sheet_memory_v1`):
+
+- **Mechanism gate.** Helpers in ≥ 10% of tool calls on ≥ 5 games. The false-positive floor on memory v1
+  (the model naming its own `tiles`) is 2% on 2 games.
+- **Levels vs memory's 45.** ≥ +4 → keep; +1 to +3 → one repeat; ≤ 0 → kill.
+- **Its own rows.** It must beat memory's 15 levels on the 9 target games, and the tool-code share must fall
+  below 15.2%. A level gain elsewhere with those unchanged is noise until repeated.
+
+**Prediction, stated so it can be checked.**
+
+- The helpers can remove at most the ~9% of output that is lattice/diff/search code: a few percent more
+  steps, not a new capability.
+- The most likely outcome is **inside the noise band** (+1 to +3, or 0). A +4 would have to come from
+  correctness (searches that are right the first time) on the lattice games, and the target-game line of the
+  report is where that would show.
+
+**Not pushed.** The week's GPU quota (~15.8 of 18 h used) is held for the memory confirmation run, which
+comes first in the strategy's order.
+
+**Memory confirmation — result, 2026-09-28: 34 levels, public 6.79, on code identical to v1's 45 / 11.20.**
+Memory's win was one lucky draw.
+
+- **sb26 is most of the gap.** It went 7/8 in v1 and 1/8 in v2: 6 of the 11 levels and ~3 of the 4.4
+  public points.
+  - Across the nine family runs sb26 alone carries 34% of the per-game level variance; sc25 carries 11% and
+    ar25 7%.
+  - With F21 on, sb26 reached 7, 1, 6, 1. With F21 off it reached 1, 1, 1, 1, 2.
+  - So the action-model carry plausibly enables sb26's deep run *when L2 falls*.
+- **F21 does not raise the average.**
+  - With F21 on, the four runs average 39.5 levels (public 9.09). The five runs without it average 41.4
+    (9.56).
+  - Without sb26, the F21 runs average 35.8 against 40.2 for the rest. That comparison is post hoc and about
+    2 sd, so it is a warning, not a verdict.
+- **The noise, measured on nine runs of this family.**
+
+  | measure | sd | range |
+  |---|---|---|
+  | levels | 3.4 | 34–45 |
+  | public-25 | 1.3 | 6.79–11.20 |
+
+  The run report assumed an sd of ~2. The difference between two arms has sd 4.8 levels at one run each and
+  3.4 at two each.
+- **What an effect must be to show at 2 sd:** ≥ 9.6 levels at one run per arm, ≥ 6.8 at two, ≥ 4.8 at four,
+  ≥ 3.9 at six. Every lever so far is at or under ~4 levels.
+
+**So every single-run verdict in this family is inside the noise.** That covers F20 (41), F26 (42), F27 (37:
+not "clearly harmful", only ~1 sd under the family mean), stack (39) and memory itself. The Phase 3/4 rule
+(keep at +4 on one run, measured against memory's 45) was built on a lucky draw and cannot resolve a lever of
+the size we build. `mem-noop` v2 and `mem-tools` v1 are **not pushed**, because single runs of them cannot
+answer their question.
+
+**Memory confirmation pushed 2026-09-28**: `nancyadhiambo/sheetu12b-memory` v2, code cells byte-identical
+to v1 (pulled and compared). It was pushed alone: this week's runs total ~16–17 GPU-h with setup, and a
+full run (~2.5 h) will not fit what is left, so a run cut short by the quota costs nothing that could have
+been used. Then `mem-noop` v2 (byte-identical to v1) and `mem-tools` v1.
+
+**The two-hypotheses rule (strategy item 4) fails its offline premise and is dropped, no GPU spent.**
+
+- **The rule.** After 8 stuck steps, ask for two competing goal hypotheses and the action that separates
+  them. It assumes losers hold one goal while winners revise.
+- **The measurement.** Every lottery and frontier level in the six runs (88 winning level-runs, 84 losing
+  ones with ≥ 9 steps). A goal statement is read wherever the model writes one; it almost never uses the
+  `Goal model:` block (9% of prompts) and puts goals inside `World model:` as `Goal hypothesis: ...`.
+- **Goals are rarely written down at all.** They appear in 8% of winners' steps and 13% of losers'.
+- **Losers revise about as often as winners.** New goal hypotheses come at 0.48 per 10 steps for losers and
+  0.56 for winners.
+- **No signal to act on.** 70% of long losses show no new goal after step 8, but that is mostly an absence
+  of written goals, not a defended one.
+
+There is no winner/loser difference for the nudge to act on. Text nudges in this family have gone neutral
+(F20), noise (F26) and −8 (F27).
 
 ## Serving was never the constraint — the NVFP4 pair closes it directly
 
