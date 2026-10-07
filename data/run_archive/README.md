@@ -88,6 +88,120 @@ versions are unrecoverable via the API (`kernels pull <k>/<version>` 403s even o
 `kernels output` silently ignores the version and returns the latest run). Its only offline
 validation was a 6-game probe that scored 0.00 on every game.
 
+## Can Flash-Next be fine-tuned on Kaggle's own card? Training probe, pre-registered 2026-10-07, before the run
+
+**Why.** `STAGE1_PLAN.md` assumed a rented 8-GPU node, and none is available. `HARNESS_AND_MODEL.md` found that
+the Intel W4A16 checkpoint we serve leaves everything but the routed experts in BF16 (~74 GB on the GPU). It also
+found that transformers ≥ 5.19 ships `qwen4_exp`: it keeps the 95 GiB n-gram table off the GPU and supports
+gradient checkpointing. And auto-round's `tritonv2_zp` kernel (the one that reads this checkpoint's
+`auto_round:auto_gptq` packing) has a backward. If all of that holds on the card:
+- Stage 1 runs on Kaggle.
+- A LoRA on `self_attn` / `linear_attn` / `shared_expert` merges into BF16 tensors with no re-quantization.
+
+**Already settled offline.** `kaggle_train_probe/render.py` reproduces SGLang's `prompt_tokens` exactly on 192/192
+logged requests, which fixes the training rendering contract.
+
+**The probe** (`kaggle_train_probe/`, `nancyadhiambo/arc3-train-probe`; wheels in `nancyadhiambo/arc3-train-wheels`):
+1. The `solvedmem-truth-sched` arm is cut after the SGLang launch. SGLang answers three real requests (5.5K,
+   16K and 25K tokens): its prompt length, then 128 greedy tokens with log-probs.
+2. SGLang is stopped, and the training wheels are unpacked on PYTHONPATH.
+3. transformers 5.19 loads the same checkpoint. The probe then runs:
+   - the reference match;
+   - no-grad forwards at 16K / 32K / 64K;
+   - LoRA (r=16) train steps at 4K / 8K / 16K / 32K;
+   - one multimodal step;
+   - a merge check.
+- Validator: `kaggle_train_probe/_local_validate.py`, 52/52, including the stub-server run of the reference
+  capture.
+
+**Decision rule.**
+
+| read | pass |
+|---|---|
+| load | the checkpoint loads on one card with the experts INT4, the n-gram table on CPU, and no decoder layer offloaded |
+| reference | the HF prompt length equals SGLang's, on all three; HF argmax equals SGLang's greedy token on ≥ 90% of positions |
+| train | a step completes at **≥ 16K tokens** within the card, with every LoRA tensor getting a gradient |
+| merge | the merged BF16 output matches the adapter forward (max abs diff ≤ 1e-2) |
+
+- **All pass:** Stage 1 moves to Kaggle. `STAGE1_PLAN.md` §4 is rewritten from the measured s/step, and no node
+  is rented.
+- **Load or train fails:** a rented node stays the only route, and the failure says which part (loader, kernel or
+  memory) a node would have to solve.
+- **Reference fails:** the HF forward is not the served model, so nothing trained through it can be trusted.
+  Stage 1 stops until that is fixed.
+
+**Pushed 2026-10-07 ~10:00 UTC.** `nancyadhiambo/arc3-train-probe` v1, Save & Run only. Its private dataset
+`nancyadhiambo/arc3-train-wheels` holds 8 wheels. Read `probe/probe_result.json` and `probe/train_probe.log` from
+the output.
+
+**v1 result (2026-10-07, 25 min of GPU, `data/run_traces/train_probe_v1`): NO READ.** v1 was a harness failure, not
+a verdict on the model.
+- **What worked.** SGLang captured all 3 references in 17 s, and stopping it freed the card (0 MiB). transformers 5.19
+  loaded the checkpoint in 685 s with `auto_round:tritonv2_zp` on the first try. The experts stayed INT4: 73,728
+  `QuantLinear`, 58.45 GiB of buffers. The n-gram table (95.4 GiB) stayed in host RAM. **HF prompt length = SGLang =
+  render on all three** (5480 / 16177 / 25419), which is the first half of the reference read.
+- **What failed.** `device_map="auto"` with `max_memory={0: 88GiB}` warned "62757274280 bytes of buffer for offloaded
+  layers ... does not fit" and dispatched nothing. Every parameter stayed on CPU (GPU 0.55 GB, `hf_device_map` empty),
+  so every forward died at `embed_tokens` on a cuda/cpu mismatch. argmax agreement, forward timing, the train step
+  and the multimodal step were never measured. The merge read (diff 0.0) is vacuous, because no step ran and LoRA B is
+  still zero.
+- **v2 (validated 53/53; pushed 2026-10-07 as kernel version 2, Save & Run only).** It loads with `device_map=None` to host RAM, pops the n-gram weight,
+  calls `model.to("cuda")`, then puts the table back. This was checked against the wheels:
+  - qwen4_exp's n-gram embedding looks up on its weight's device and returns on the ids' device (`modeling_qwen4_exp.py:1169-1172`);
+  - `PreTrainedModel.to` only refuses dtype casts for this quantization type;
+  - the tritonv2_zp `QuantLinear` keeps everything in buffers, `post_init` is a no-op, and `g_idx` is created lazily
+    on `qweight`'s device;
+  - SDPA is supported.
+  - Expected on the card: ~10 GiB of BF16 params plus 58.5 GiB of INT4 buffers, so ~68.5 of 95 GiB, leaving ~26 GiB
+    for activations. The decision rule above is unchanged.
+
+**v2 result (2026-10-07, 14 min of GPU, `data/run_traces/train_probe_v2`): NO READ, died in load after 2.1 min
+(rc=255).** auto-round chooses its kernels from the `device_map` it is given. `infer_target_device(None)` returns
+`"cpu"` (`auto_round/inference/convert_model.py:616`), and `tritonv2_zp` is declared for `["cuda", "xpu"]` only
+(`backend.py:459`). So auto-round fell back to a CPU kernel, logged "requires `auto-round-lib`", and called `exit(-1)`.
+That is a `SystemExit`, which slipped past the probe's `except Exception`, so not even the failed attempt was recorded.
+In v1, `"auto"` mapped to `"cuda"`, which is why v1 got the right kernel and the wrong placement.
+- **v3 (validated 56/56; pushed 2026-10-07 as kernel version 3, Save & Run only).** It patches `auto_round.inference.convert_model.infer_target_device` to return `"cuda"`
+  before `from_pretrained`. This takes effect because transformers' quantizer imports it at call time. Loading stays
+  `device_map=None` to host RAM, with manual placement, and every backend attempt now catches `SystemExit` too. The
+  validator checks all three facts against the unpacked wheels. The probe's 3 h timeout still caps the run.
+
+**v3 result (2026-10-07, 45 min of GPU, `data/run_traces/train_probe_v3`): TRAIN FAILS on memory, and speed rules
+Kaggle out regardless.**
+
+| read | measured | verdict |
+|---|---|---|
+| load | `tritonv2_zp`, 491 s plus 545 s to place. On the card: 5.40B BF16 params and 58.45 GiB of INT4 buffers, **68.5 GiB**. The n-gram table (51.2B params, 95.4 GiB) is on CPU. No layer offloaded. | **pass** |
+| reference | Prompt length HF = SGLang on 3/3. Greedy agreement 97.9% / 88.3% / 89.1% (5.5K / 16K / 25K), **pooled 318/349 = 91.1%**. Log-prob MAE 0.04-0.10 nats. | **pass, narrowly** (two of three requests are under 90% on their own) |
+| train | 4K step 106 s (peak 76.7 GiB), 8K step 154 s (peak 83.1 GiB). **16K: OOM.** All 744 LoRA tensors got a gradient by step 2; step 1 had 372, the B matrices only, because B starts at zero. So the backward through the INT4 experts works. | **FAIL (memory)** |
+| merge | Base is a plain BF16 tensor. max abs diff **0.015625** against a 1e-2 bar. | **fails as written, but is not a merge error:** 0.015625 = 2^-6 is exactly one BF16 step for values in [2, 4). The bar was too tight for a BF16 comparison. |
+
+- **The reference read is noise-limited, not a mismatch.**
+  - SGLang does not reproduce its own greedy output. The three captures of each request (v1/v2/v3, same server and
+    prompt) diverge after **9-25 tokens**.
+  - The misses track SGLang's own uncertainty. On wa30, SGLang's chosen token had p < 0.5 at 0% of positions, and HF
+    agreed on 97.9%. On sc25 and ka59 that rate was 21% and 15%, and HF agreed on 88-89%.
+  - The served stack also runs an FP8 KV cache. The HF forward is the served model within serving noise.
+- **Memory.** Training costs ~1.6 GiB per 1K tokens on top of a 69.3 GiB base, so 16K extrapolates to ~96 GiB on a
+  95 GiB card.
+  - No-grad forward: 16K (73.5 GiB) and 32K (78.7 GiB) fit; 64K is OOM.
+  - Offloading the checkpointed activations to host RAM (~76 GB free) might buy 16K, but it would not change the
+    speed verdict below.
+- **Speed is the binding fact.**
+  - Training runs at **~53 tok/s** (8K step: 154 s); no-grad forward at ~260 tok/s. That is two orders below SGLang
+    prefill on the same card.
+  - Likely causes, unprofiled: auto-round's per-expert loop (73,728 `QuantLinear`), the GPTQ triton matmul at large
+    M, and `causal_conv1d` falling back to its PyTorch reference (logged).
+  - The plan's 3 cycles x 2,000 states at 8K is ~185 s per state (step plus teacher forward), ~**310 GPU-h**.
+    Kaggle's 6 GPU-h/week buys ~115 states.
+- **Decision (pre-registered branch "load or train fails").**
+  - **Stage 1 cannot run on Kaggle.** A rented node stays the only route, and the part it must solve is memory (and
+    throughput).
+  - What the probe does settle for a node: the INT4 base trains as-is. There is no BF16 download, no FSDP and no
+    re-quantization (the LoRA targets are BF16).
+  - It also sizes the GPU: 80 GB H100s are out, because the base alone is 69.3 GiB and an 8K step needs 83 GiB.
+    141 GB H200s leave ~60 GiB of headroom, ~35K tokens.
+
 ## Serving was never the constraint — the NVFP4 pair closes it directly
 
 `nvfp4_v4` and `nvfp4_v5` are the cleanest test this project has run of "the GPU is holding the
