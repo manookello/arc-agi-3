@@ -91,6 +91,73 @@ versions are unrecoverable via the API (`kernels pull <k>/<version>` 403s even o
 `kernels output` silently ignores the version and returns the latest run). Its only offline
 validation was a 6-game probe that scored 0.00 on every game.
 
+## 2026-10-08: the 35-40 band is luck, `longhist` fails on the KV pool, and winners vs losers gives no lever
+
+**The leaderboard.** `franzen-solvedmem-eval` v1 has now drawn 30.17, 26.87 and 31.83 (mean 29.6) on the same
+code. Our best draw is 31.83, but 30 to 31 is noise, not progress.
+
+The full LB has 3,973 teams, and 1,046 of them sit between 20 and 45 (median team-best 28.2). Simulating each
+team's best of min(subs, 7) draws reproduces the 34-37 group as lucky copies. Only Majkel1337 (42.66) and the top
+two (~55.8) are clearly real. For our code, P(one draw >= 35) is ~1.5% at an sd of 2.5.
+
+The new public notebooks were pulled to `notebooks/public_1008/`:
+- the Fable & Astra handbook: an unchanged copy drew 31.73, plus a text layer;
+- m2-top-submission: Franzen plus a D' scheduler;
+- Lord Han Solo: 36.61 was his best of 86.
+
+None shows a repeatable gain.
+
+**Lever `longhist` (rerun profile, 2 passes): DROP.** The harness window went 128K -> 144K and the trim kept ~79K
+instead of ~57K (server context 152K). The premise came from free traces:
+- 11 of 12 logged frontier levels were trimmed mid-level, and 56% of their tokens came after the first trim
+  (`eviction_levels.py`).
+- The KV pool averaged 63% full (`pool_usage.py`).
+
+| | `longhist` | control `franzen_solvedmem_truth_rerun_v1` |
+|---|---|---|
+| levels per pass | **93 / 89** | 105 / 104 |
+| mean score | **40.96** | 47.15 |
+| generated tokens | 5.83 M | 8.71 M |
+| prefix reuse | **72.1%** | 93.4% |
+| uncached prompt tokens | ~72 M | ~21 M |
+| pool > 90% full | 27.5% of samples | 2% |
+
+Decode speed while decoding was unchanged (640 vs 662 tok/s). The time went to re-prefilling. The pool's spare
+third holds the cached prefixes of games paused for a tool call or waiting at the gate. Fill it and SGLang evicts
+them, and every returning game re-prefills ~100K tokens. Mean pool usage was the wrong precondition.
+
+At equal tokens per game (`equal_tokens.py`) longhist cleared 73.0 levels against 71.5: +1.5, noise. So more
+history barely helps per token either. **Do not add resident context or raise `ARC3_MAX_ACTIVE_STREAMS` on this
+stack.** Judge anything that touches context, streams or the pool on prefix reuse first (~93% is healthy).
+
+**Winners vs losers on the same level (`winners_losers.py`, no GPU).** The data is 250 game-runs: 4 eval runs, plus
+3 rerun-profile runs whose `events.jsonl` was pulled to `<run>/events_dl/`. With HUD cells masked, level starts
+match across runs in 156 of 156 levels. There are 46 lottery levels, with 274 wins and 103 fair losses (losses
+that spent at least the median winning cost).
+
+- **Not near misses.** 54 losses got less than halfway along any winner's path and 7 never touched one. 29 got
+  50-80% and 13 got at least 80%. The closest fail in different ways:
+  - sc25 L4 was one action from a win with the step budget already spent;
+  - cd82 L1 deliberated its budget away in 25 actions;
+  - tn36 L2 clicked the wrong bank.
+- **Losers deliberate instead of acting.** Within level, at matched spend, with winners' clearing turn excluded:
+  - actions per 1k tokens: 1.65 vs 0.87 (37/46 levels);
+  - new states per action: 0.905 vs 0.778;
+  - no-op share: 2.6% vs 7.0%;
+  - tokens per turn: 2,546 vs 2,858;
+  - first-turn tokens: 937 vs 668 (winners think up front, then act).
+
+  All have p <= 0.005 on a sign test. Tool errors, frame_diff use and deaths do not separate them.
+- **Not usable early.** Within-level AUC is 0.67 at 30% and 0.70 at 60% of the median winning cost, below the
+  stream gate's ~0.72 break-even. That is the same verdict as `signal_study.py`.
+
+It is a symptom of not understanding the level, and every lever it suggests is already closed:
+- act more: `reasoning_low_v1`, `batching_v1`;
+- restart stuck levels: F20, rellik13;
+- reallocate on a stuck signal: below break-even.
+
+The limit is the model.
+
 ## Franzen baseline + `solvedmem` — pre-registered 2026-10-02, before either push
 
 **The baseline moved.** Our copy of Daniel Franzen's public Milestone 2 notebook drew **27.94** (10-01).
