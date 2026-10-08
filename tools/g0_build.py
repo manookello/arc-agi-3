@@ -42,7 +42,8 @@ HISTORY_KEEP = 40          # the harness sends the whole history; the tail is wh
 HUD = 3                    # interior border, as everywhere else (observation.HUD_BORDER)
 
 MODEL_TO_ENGINE = {"UP": "ACTION1", "DOWN": "ACTION2", "LEFT": "ACTION3", "RIGHT": "ACTION4",
-                   "SPACE": "ACTION5", "MOUSE": "ACTION6", "RESET": "RESET"}
+                   "SPACE": "ACTION5", "MOUSE": "ACTION6", "UNDO": "ACTION7", "RESET": "RESET"}
+# UNDO: Franzen's harness exposes ACTION7 under that name (G0-F, tools/g0f_build.py)
 ENGINE_TO_MODEL = {v: k for k, v in MODEL_TO_ENGINE.items()}
 
 

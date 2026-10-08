@@ -1,0 +1,265 @@
+
+
+######## TOPIC 742477
+
+--- 2026-09-22T08:07 | votes 3
+What exactly is ACTION7?
+The ARC-AGI-3 overview describes it as UNDO, but most agents forked from Duck seem to encounter an index error when they query or try to use this action.
+Should we actually keep ACTION7 enabled and treat it as UNDO, or would it be safer to remove/disable it? Is there any evidence that ACTION7 has another role or behavior beyond simply undoing the previous action?
+
+--- 2026-09-22T11:55 | votes 1
+In the Public games it does not, but reading the documentation it seems to indicate that it can do more than undo.
+"ACTION7    Additional simple action"
+The issue is that at least from observable traces in the public games the model often hallucinates this action to be something that its not. E.g. in bp35 it often assumes its a jump. 
+I got my highest score by clearly naming this action "UNDO" but im not sure if it's the correct path or that was just variance luck. 
+
+  --- 2026-09-22T15:29 | votes 1
+  According to the official documentation at https://docs.arcprize.org/actions, ACTION7 is described as a “Simple undo action.”
+
+    --- 2026-09-22T20:23 | votes 1
+    Good catch thank you then my change is maybe really helpful. And this should either be named "UNDO" or alternatively completely removed
+
+
+######## TOPIC 734677
+
+--- 2026-09-02T14:15 | votes None
+i think not 
+
+--- 2026-09-02T02:37 | votes None
+I think it's the game engine ^^! I read it somewhere in the rules.
+
+--- 2026-08-12T11:24 | votes None
+For the hidden evaluation set, does my agent get the environment files in the container, or only a connection to the game engine?
+I ask because I want to run my own local copies of the environment to plan a move sequence before playing it on the scored game.
+
+
+######## TOPIC 738762
+
+--- 2026-09-01T16:14 | votes 2
+Two host answers already cover part of this, so I am only asking about the piece that still looks open.
+Already answered:
+
+"Submissions run on all 110 tasks." — inversion (Kaggle staff): https://www.kaggle.com/competitions/arc-prize-2026-arc-agi-3/discussion/684852
+"Yes, the submission plays both datasets" — Greg Kamradt: https://www.kaggle.com/competitions/arc-prize-2026-arc-agi-3/discussion/729985
+"No, a seed is used for each one … there are stable seeds" — Greg Kamradt: https://www.kaggle.com/competitions/arc-prize-2026-arc-agi-3/discussion/694153 (with the black-noise animation in lf52-271a04aa noted there as the exception)
+
+Still open, asked two months ago without a host reply: https://www.kaggle.com/competitions/arc-prize-2026-arc-agi-3/discussion/726552
+
+Are those stable seeds identical across scored runs? If I fix every seed on my side and submit an identical notebook twice, do the 110 environments initialize to the same states both times?
+Is the public/private split of the 110 fixed — the same 55 games behind the public leaderboard for every submission — or can it vary run to run?
+
+Why it matters: with one submission per day, this decides whether a repeated submission is a repeated measurement of the same thing, so runs can be averaged, or a draw from a different sample. That the effect is not small is already public — yw8837 published a ledger of 11 official submissions of a single harness scoring 1.29, 1.05, 0.71, 0.73, 0.68, 0.75, 0.55, 1.11, 1.17, 0.90 and 0.94, a 2.3x gap between the lowest and the highest: https://www.kaggle.com/competitions/arc-prize-2026-arc-agi-3/discussion/731522
+We see a comparable spread between identical local runs.
+A one-line yes/no on each would be enough. Thank you.
+
+--- 2026-09-01T16:36 | votes None
+Yeah. One of my notebook first time 9 hours ran and got 0.93, rerun it again, this time in 2hrs and got 0.00??? Same identical notebook. Unblievable!!!!
+
+
+######## TOPIC 743723
+
+--- 2026-09-27T17:16 | votes 1
+A short follow-up with two numbers behind the claims in the post, since a few people asked how large the effects actually are.
+Noise. Two runs of an identical build, one right after the other on the same server, with a 30-minute cap per game: 2.60 and 1.45, with the first level cleared in 15 games vs 9. Nothing differed between them except sampling. Over full-length runs of the same build we have seen a spread of roughly 4.5 to 9.4 on the public games. So a single run of a harness change tells you almost nothing unless the effect is very large. We now compare against the mean of several control runs, and we look at mechanism counters (requests per game, moves per request, calls that only inspect the board) before we look at the score.
+The early fork. Aligning stuck runs with successful runs of the same game state by state, in 83% of the forks the stuck run had already tried the action type that later turned out to be decisive. It had the evidence; it drew the wrong conclusion about the goal and kept defending it. That is why we read the remaining gap as a judgement problem rather than an exploration or memory problem.
+
+--- 2026-09-26T15:35 | votes 5
+Setting. Over the past week we ran a series of controlled experiments on a public Duck-based harness. The model, the serving stack and the time budget stayed fixed. Each change was added as a single isolated layer and compared against the same baseline on the public games. We deliberately avoided stacking changes: when several layers ship together, a gain from one can hide a loss from another, and the combined result says little about either.
+Measurement.The first result concerns the metric itself. Repeated runs of an identical build produce a wide spread of scores. The per-game outcome is close to bimodal: a game is either understood early or yields almost nothing. A single lucky or unlucky game can therefore move the aggregate noticeably. As a consequence, one run resolves only large effects. Reliable comparison requires the mean of several baseline runs, and many single-run "improvements" fall within the noise. We also found it useful to read the verdict on all games together and separately on the subset of games whose outcome is most stable. A change that only moves the volatile games is much harder to trust.
+Harness layers. Almost every added layer scored at or below the baseline: consensus between sampled answers, a reasoning-discipline block, higher-resolution board images, and an executable world model with replay validation and search-based planning. Before reading any score, we checked that each layer had actually been active: its markers in the logs, and its traces in the model's tool calls. This step turned out to matter. The world-model scaffold is the clearest example: the model largely ignored it, so that run measured the presence of an unused instruction rather than the method. Offline, the model rarely produced a simulator that predicted unseen transitions better than a trivial "nothing changes" baseline. The comparison against that trivial baseline was important too: several simulators that looked exact on the observed transitions were no better than it on new ones.
+Where runs fail.The most informative analysis compared stuck runs with successful runs of the same game. Replaying recorded runs on the local engine makes it possible to align them state by state. Both pass through the same states and diverge within the first few moves of a level. At most of these forks, the stuck run had already tried the action type that later proved decisive. The failure is therefore neither memory nor coverage of the action space. It is a judgement about t
+
+--- 2026-09-26T15:39 | votes 4
+Funny, I just released my harness for many of the same reasons as this study. And yes, solutions happen rapidly. But I failed to find any discriminant that can truncate or reset a solver on the way to wasting everyone's time. Most enhancements to the harness were net negative, but some stood out and they are all here and free to anyone interested. My heuristic has been the best of 3 runs to judge impact and I know it's imperfect, but it's better than a single draw. I released my harness both to see better sampling of it given it's current position of 43 and because my path in the remaining month is finding a way to fine tune.
+https://www.kaggle.com/code/scottlegrand/taaf-flashnext-sheetu12b-0922
+
+  --- 2026-09-26T16:11 | votes 1
+  Thank you, Scott. This is very generous, and the write-up inside the notebook is as useful as the code itself. Each fix comes with the defect it targets and how it was measured, which is exactly what makes a harness change trustworthy. Several of your observations match what we found independently, most of all the absence of a reliable early signal for stopping or resetting a stuck run.
+  We'll extend this study as our next round of experiments completes.
+  Good luck in this competition!
+
+  --- 2026-09-26T19:03 | votes None
+  i guess im just insanely unlucky, check my selfplay logs, i made some changes in the harness, got this:  
+  but havent been able to score even above 4 with this submission
+  (also thank you for sharing your leaderboard submission)
+
+    --- 2026-09-26T20:01 | votes 1
+    I think FT09 and a few other simple games might be outliers. I’d also suggest doing more runs.
+
+    --- 2026-09-26T20:32 | votes 1
+    That and sb26. But 10 to 15 on the public is about what I'd expect from this notebook. That translates to three to five on the hidden. You should be able to hit at least 40 levels on the public and my record was 52.
+
+    --- 2026-09-27T03:27 | votes None
+    I have something around 60+ versions each with small changes in the harness, nothing have worked yet
+    and the gpu time is the biggest constraint
+
+    --- 2026-09-27T14:10 | votes 1
+    Very similar to my experience but occasionally something worked. I have a single RTX Pro 6000 and it's not enough to train the fp4-flash model that I suspect is being fine tuned for the gains, but we will find out shortly.
+
+    --- 2026-09-27T14:22 | votes 1
+    Same here: dozens of small harness variants, and most of the signal drowns in run-to-run noise. One thing that has helped us with the GPU-time constraint is RunPod. It isn't free, but an RTX PRO 6000 (the same 96 GB card as the competition) is about 2.1/hour, and the Kaggle setup reproduces on it almost one-to-one: the same vLLM runtime dataset and model weights, the notebook cells executed as they are, and the public games played offline from the competition files.
+    A few things that saved us time, in case you try it:
+    Kaggle throttles downloads to roughly 40 MB/s per connection, so pulling the 119 GB model archive with several parallel range requests (and streaming it straight into the extractor) cuts the setup to about 15 minutes.
+    Start the vLLM server once and keep it alive between variants. Each 30-minute arm then costs ~32 minutes instead of ~45, and you can queue a whole batch of variants back to back.
+    Because every arm on the same pod shares the same server, the comparisons are cleaner than across separate Kaggle sessions. Even so, two identical control runs still differed a lot for us, so repeats are needed either way.
+    It's not a replacement for the real submission environment, but as extra "quota" for screening harness changes it has been well worth the cost for us.
+
+
+######## TOPIC 742788
+
+--- 2026-09-23T13:01 | votes 3
+I tried it, the token efficiency just was that great for Deep Seek Flash
+To fit it in RTX 6000 PRO, you have to do a lot of shenanigans like quantization and pruning of experts, and by theh end of it, the token efficiency just wasn't equal to Flash Next.
+But I would not be surprised if top teams figured out that there are better models that can make this token speed / reasoning quality trade off though
+
+  --- 2026-09-23T14:43 | votes None
+  Thanks! I’ve been following your progress closely as well. It feels like there haven’t been many new ideas or interesting discussions lately.
+
+    --- 2026-09-24T14:38 | votes None
+    Not sure whether it's more promising to distill into a smaller Qwen or just fine-tune the 120B-fp4 variant. But unless every fine tuner declines to disclose for the 2nd milestone, we'll soon find out.
+    What will be fun is if the Qwen 4 family is released shortly before the end of the competition.
+
+--- 2026-09-23T12:54 | votes 2
+The teams scoring above 10.x might be using a completely new model.
+Has anyone tried any of the DeepSeek V4 Flash models yet?
+
+--- 2026-09-24T06:38 | votes None
+I got it to load with FreeToken but it didn't seem promising (as others have mentioned too).   
+
+--- 2026-09-24T05:56 | votes None
+I tried, but not very promising. The decoding speed is low. And the vision not work.
+
+
+######## TOPIC 740812
+
+--- 2026-09-11T12:52 | votes 3
+It took me 6 months, 77+ submissions, and at least 5 times when I wanted to give up on this competition (because the LB feels so much like a lottery 😅) just to reach #4 last week and now #6.
+So I honestly couldn’t believe it when I saw a team with only 6 submissions (or even 3, if I remember correctly) make it into the top 3.
+How do you guys think they did it? What’s their secret??? 👀
+
+
+--- 2026-09-12T13:38 | votes 1
+I have a theory. And it explains the public/hidden variance/divergence. I made changes to the harness that would have given more time to games that hit L2 or higher. It got me to ~13 (up from 7.6) on the public data, it works. But it was a slight digression on the hidden data. The best explanation I have for this is that if your solver is at ~3.5 or less, you're mostly not solving any level 2 or up of the hidden games. The arc people have said the hidden games are harder so we don't truly have any representative training data (beyond subsetting the hardest of the open 25). 
+I am guessing going forward, I need to focus harness development on synthetic games designed to be "harder than the public games" in the remaining month and a half. And I'm sharing this because in the spirit of competition, it's about the only thing that makes any sense to me at this point.
+
+--- 2026-09-11T12:58 | votes 1
+The number of submissions doesn’t really tell us much. They could be developing and testing many versions locally, then only submitting the best-performing one. So we can’t really know how many trial-and-error iterations they go through each day.
+
+--- 2026-09-11T13:19 | votes 2
+a team with top quality talent (kgmon) plus access to gpus at scale
+
+  --- 2026-09-11T13:21 | votes 2
+  NvARC3 = Nvidia Arc3. I Just noticed it :)))
+
+  --- 2026-09-11T18:04 | votes -5
+  
+    access to gpus at scale
+  
+  I wish this was true. Granted, we have more GPUs than many, but we are not the teams using most GPUs on Kaggle. You can check past competitions writeups to check for that if you wish.
+
+    --- 2026-09-11T18:14 | votes 4
+    In a report from Nvidia team's writeup on the AI Mathematical Olympiad, Nvidia team members reported using 512 H100 GPUs in parallel for 48 hours in their final training run
+
+    --- 2026-09-11T19:26 | votes 1
+    Wow, that's huge ^^ 
+
+    --- 2026-09-11T19:53 | votes -7
+    It is huge indeed. That training was for a Nemotron model NVIDIA released. This is the outlier in all competitions we ever entered.  I wish we had similar resources for every comp, but we don't.
+    A more realistic example is orbit wars. Winner used four 8xB200 nodes  Second place from NVIDIA used 1 8xH100 node iirc.
+
+    --- 2026-09-12T14:07 | votes 2
+    
+      I wish this was true.
+    
+    Uses so much compute that 99% of the participants doesn't have it. 
+
+    --- 2026-09-16T14:16 | votes 1
+    That is forbidden by rules, isnt it? So if its true they will be disqualificated?  
+    
+      The Host will employ an assessment of whether or not the following criteria can exclude the use of the particular LLM, data set(s), or tool(s):
+    
+    Are Participants being excluded from a competition because of the "excessive" costs for access to certain LLMs, external data, or tools that might be used by other Participants. The Host will assess the excessive cost concern by applying a “Reasonableness” standard (the “Reasonableness Standard”). The Reasonableness Standard will be determined and applied by the Host in light of things like cost thresholds and accessibility.
+
+    --- 2026-09-17T10:12 | votes 2
+    I don't get the downvotes. 8xH100 is actually a reasonable spending from top Kagglers.
+
+--- 2026-09-11T18:08 | votes -2
+You're solo. It is much harder to be solo than in a team.
+
+
+######## TOPIC 737617
+
+--- 2026-09-10T01:06 | votes 1
+I think they might have a finetuned model. Current public notebooks strategy are like lottery. Same code can bring you from 2.5-5.5 (5+ must be very lucky)
+
+  --- 2026-09-10T02:22 | votes 2
+  That means, unless you have a very strong model, the final results will be strongly shaked—it’ll basically be a lottery.🤣
+
+    --- 2026-09-10T12:59 | votes 2
+    I made it to position 19 back in the ancient times of Qwen 3.6, got booted to 160 or so with the advent of Qwen 3.8, and now I'm in the nosebleed bleachers with Qwen 3.8-Flash-next-nvfp4. I'm trying some new ideas now, but the cray cray variance between public and hidden plus the once daily cadence of submissions is nerve-wracking.
+
+    --- 2026-09-11T05:38 | votes None
+    Same and also am struggling to decide if any of my enhancements have any effect cuz of this heavy variance. Everything falls inside the variance.
+
+--- 2026-09-07T11:57 | votes 3
+Again, whenever one team moves up, the others quickly follow. Quite strange.
+
+  --- 2026-09-07T15:21 | votes None
+  yes looks fishy
+
+--- 2026-09-07T16:09 | votes 2
+Just remind that one of the top teams is a start-up that hire 12 PhDs and lock them in a meeting room to solve this competition. Meanwhile 95% of the other teams simply copy the best score public notebook and straightly click 'submit' with literally 0 line changes for 5 days in a row to negate the high variance.
+Nah I won't call it 'fishy', it's just most of the teams are out of resources and clueless as well.
+
+--- 2026-08-26T13:42 | votes 7
+I also noticed this score increase recently. Though I can't tell for sure of course, I suspect that it has to be through a public new harness or idea which performs very well. This is the only explanation I have for three teams achieving a much better score almost simultaneously. I couldn't find a specific paper or release which was published recently and brought a significant score increase with small open source models (else i would have implemented it already and be up there as well) but I found a couple of interesting ideas mainly on the community leaderboard: https://arcprize.org/leaderboard/community. The one that stands out to me is the Polyphony Agent - ARC (Ruiyang Yu et al.) because it also uses a 27b model under relatively similar circumstances. However this harness was already  presented in the beginning of July, so it might also have nothing to do with the score increase. Hope this helps and if you or anyone else finds anything else which could be the cause i would love to hear about it too.
+
+--- 2026-08-26T11:51 | votes 7
+Like almost simultaneously, the top 3-5 teams have increased by a very good amount. What do you think this might be due to? Some new release, or is this entirely random?
+
+--- 2026-08-26T18:14 | votes 1
+perhaps some ideas derived from this nvidia post https://developer.nvidia.com/blog/nvidia-avo-reaches-100-on-arc-agi-3-demonstrating-a-frontier-level-general-purpose-architecture-for-long-horizon-autonomous-agents/
+
+  --- 2026-08-27T12:24 | votes None
+  Can be the reason but cant say anything. As they didn't shared any code
+
+  --- 2026-09-07T12:38 | votes 1
+  We tried AVO style ideas and haven't seen them beat our current harness yet.
+
+    --- 2026-09-10T13:01 | votes None
+    I get my best results starting with a public notebook and then deconstructing its flaws with agents and by hand. That got me to position 19 a month ago. But it hasn't panned out in the era of Qwen 3.8 at all.
+
+--- 2026-09-08T00:21 | votes -1
+
+
+
+######## TOPIC 736578
+
+--- 2026-09-01T16:38 | votes 1
+For me, the noise band around 0.8-1.8, 1.5x-2x 
+
+  --- 2026-09-04T08:03 | votes None
+  Congrats on making it to the top! There seems to be a lot of variance in this competition, right?
+
+    --- 2026-09-10T01:09 | votes None
+    Yeah. It's like lottery. 2.5-5.5 same code :))) I must be very lucky … and do not know why :)))
+
+--- 2026-08-21T16:08 | votes 3
+It is always gonna be the case because:
+
+Public set is often easier.
+Public set being public for a while often means that other models can train on it, in a way "overfitting" the challenge.
+
+
+  --- 2026-08-21T16:24 | votes None
+  That makes sense, I'm not expecting to see no drop, I just assumed the size of the drop would be a bit more consistent between duck's harness and my harness (which are admittedly similar).
+
+--- 2026-08-21T15:56 | votes 4
+I know a few posts about this topic have already been made, but I wanted to share what I've been seeing and hopefully someone may have some advice for me.
+So I tried running the Tufa Duck harness with qwen 3.8, and got local scores on the 25 public games of around 2.1%, with a public leaderboard score of around 1.4%. The public notebook shows a high score of 2.2% on the leaderboard. So I think the gap between 1.4% and 2.2% is likely just the randomness from the sampling.
+I then tried out my own harness with qwen 3.8, and got local scores around 5.0-5.4%, but my public leaderboard score is still around 1.4%. I guess it's possible that I'm overfitting, but I don't have any game-specific directions for the 25 public games so I'm not sure where my overfitting could be coming from.
+I understand that the public games are easier than the private games, but I would think that the drop between public and private would be relatively constant, right? So if Tufa goes from 2.1% -&gt; 1.4%, then I would expect my harness that scores 5.4% locally to do much better than 1.4% on the leaderboard. 
+I also understand that with the sampling mechanisms with qwen that some variance in score is expected, but I don't think sampling alone could explain the gap I'm seeing with my own harness. Is this just a case of overfitting, or is there potentially a submission bug in my code? Has anyone found any common bugs that could cause you to see larger gaps in public vs. private scores?
+
+--- 2026-08-30T02:29 | votes None
+There's a lot of variance, so the best you can do is to try to mitigate that. Submit that harness multiple times, increase sampling, etc

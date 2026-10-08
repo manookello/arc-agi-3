@@ -1,0 +1,600 @@
+
+
+######## TOPIC 742801
+
+--- None | 2026-09-26T19:28 | votes 5
+<p>27.29 is a crazy score!</p>
+
+  --- None | 2026-09-29T06:52 | votes 1
+  <p>45.33 is even crazier, a stunning result</p>
+
+    --- None | 2026-09-29T08:55 | votes None
+    <p>Tomorrow we will see 64.70😂</p>
+
+    --- None | 2026-09-29T09:08 | votes None
+    <p>Yeah 20+ to 35+ to 45+ 
+    this is some crazy achievement by all the teams at the top of the leaderboard (given the runtime constraints here).
+    I was saving the tiny little amount of resources that I have to try and get a good solution after the second Milestone, but now it's a completely different game.</p>
+
+--- None | 2026-09-26T05:04 | votes 8
+<p>Thanks for letting us know.</p>
+<p>I’ll share my solution publicly if I make the top 3 in Milestone 2 among participants who have indicated their willingness to share their solutions.</p>
+
+  --- None | 2026-09-26T05:16 | votes None
+  <p>That's a surprising decision. Hopefully teams can still find large enough improvements to separate themselves from the noise.</p>
+
+    --- None | 2026-09-26T20:35 | votes 4
+    <p>It looks like Tufa Labs just found a big improvement ;)</p>
+
+    --- None | 2026-09-26T20:49 | votes None
+    
+
+    --- None | 2026-09-27T15:07 | votes None
+    <p>Do you think the teams scoring above 10.x are using the same base model?</p>
+
+    --- None | 2026-09-27T15:09 | votes None
+    <p>What I don’t understand is that whenever one team reaches the top, the leaderboard seems to reshuffle almost immediately. It feels like the top teams may share some common base, framework, or source of improvements, while each team adds its own private techniques on top of it.</p>
+
+    --- None | 2026-09-27T15:15 | votes 1
+    <p>I think the more likely scenario is -- when they see a big "upset" they seriously revisit some assumptions -- like for example, how many people have spent time discussing test time compute allocation under the given rubric? Once you start passing the first levels, there's definitely a best way to spend your remaining time over the 110 games.  I just now started to consider it, because it seems a plausible explanation for  what the leaderboard currently reflects. </p>
+
+    --- None | 2026-09-27T16:50 | votes None
+    
+
+    --- None | 2026-09-28T13:06 | votes None
+    <p>I tried a bunch of ways to drop L0 games to give L1+ and L2+ games more time and I thought it would be quite a lever myself, but no dice for me at least. But you're right that solving more higher levels is a win. But it's also a lottery as to whether the method does as well on the validation hidden vs the hidden hidden given the huge variance of independent attempts with the same approach.</p>
+    <p>My one attempt at fine-tuning with a LORA got me +2 on the public games, but it was a paltry effort compared to what someone could do with a DGX with 8 GPUs. Also, that was right around the time flash-nvfp4 was released and that's too big for that approach on my RTX 6000.</p>
+
+--- None | 2026-09-23T15:16 | votes 33
+<p><strong>TLDR</strong>: We, Tufa Labs, will not be sharing our solution on September 30 for the second milestone prize, since we worry it may not be possible to beat the best of 4000 copies of that solution. We still plan to release our final solution when the competition ends. We encourage other top teams to share their intentions ahead of the milestone as well.</p>
+<p>On June 30, we open-sourced our duck harness, claiming the first ARC-AGI3 milestone prize. Apart from the prize itself, part of our motivation was that we believed this would increase the quality of the competition by providing everyone with a good baseline to build on. This has worked out well, with all high-scoring public notebooks now building on this harness. We were not worried that further improvement wasn't possible; we knew that our harness was just the beginning.</p>
+<p>With the second milestone on September 30 coming up, we are faced with a similar choice. This time, however, it is not so obvious that big improvements are still possible in the limited time that remains. We worry that if we (or another top ranked team) share our solution there will be 4000 submissions copying this solution, with the winner simply being the luckiest. Minor improvements would not help you; your score would need to beat the best of 4000, and variance is high. This has happened before, such as in this year's AIMO competition.</p>
+<p>So we've come to the conclusion that we will not be participating in the second milestone prize, and so will not open-source our solution. We remain fully committed to sharing our final solution when the competition ends.</p>
+<p>We understand that other top teams may choose differently. Either way, we'd like to encourage all top teams to clarify their plans; this also helps lower-ranked teams to know whether to share or not.</p>
+
+--- None | 2026-09-24T01:56 | votes 13
+<p>Thanks for being transparent about it.</p>
+<p>I don't think we will share either. Reason maybe be different as we value medals and ranking way more than money prize. we donate all money prize to charity.</p>
+<p>Where I fully agree with you is that the risk of 4000 near identical solutions is very high. We see it in arc agi2 with all public notebooks being tiny variations on our last year solution, and a massive cluster on the leaderboard around these notebooks.</p>
+<p>We will open source our code at the end of competition if we end up in gold. As usual for NVIDIA teams.</p>
+
+  --- None | 2026-09-24T03:32 | votes None
+  
+
+--- None | 2026-09-23T18:20 | votes 1
+<p>From Game Theory perspective I don't think it is worth it.</p>
+<p>The team basically sacrifices $25k for a better chance of gaining $40k. Tufa still has competition-winning talents and resource levels (which then can further re-invests the $25k on if they feel they are in danger of losing the spot).</p>
+<p>There is also the risk that other 18-score competitors will also share and take that $25k and bolster their own chance instead. So this only makes sense to do if Tufa is really certain that they have a further secret sauce, but not enough to the point breaking over the potential variance coming from introducing this solution. But that is further the case to just get the $25k.</p>
+
+  --- None | 2026-09-23T20:34 | votes 2
+  <p>I don't think they are focused on exact prize money, i think it has more to do with risk of being milestone winner but not competition winner because of the noise introduced by 4000 copies.  </p>
+
+  --- None | 2026-09-23T22:08 | votes 1
+  <p>Between</p>
+  <ul>
+  <li>Skipping Milestone 2 prize, 75% probability of winning 1st place in ARC-AGI-3 </li>
+  <li>100% probability of winning 1st place in Milestone 2 prize, 50% probability of winning 1st place in ARC-AGI-3</li>
+  </ul>
+  <p>Tufa Labs might stronger prefer the first option over the second option even though the expected value is lower (30k vs 25k + 20k).</p>
+  <p>The achievement of "1st place in ARC-AGI-3" is much more meaningful than "1st place in Milestone 2 prize".</p>
+
+    --- None | 2026-09-24T01:52 | votes 1
+    <p>This is a fair point :)). if none of the top 5 shares the solution, then you might be 3rd my friend lol</p>
+
+  --- None | 2026-09-24T01:11 | votes None
+  <p>I also think doing this carries quite a bit of risk, unless none of the current top 5 teams share their solution. Otherwise, Tufa’s concern would still materialize, and they would also miss out on the Milestone 2 prize money.</p>
+
+    --- None | 2026-09-24T11:48 | votes None
+    <p>I agree. There is a case someone might fork the #3 or #4 notebook and become #1</p>
+
+--- None | 2026-09-23T23:59 | votes 2
+<p>Would this be an appropriate time to also ask if the host should ask for new model freeze X days before the end of competition because new models cause step-changes in the leaderboard?  (Similar to AIMO)</p>
+
+  --- None | 2026-09-26T15:43 | votes None
+  <p>Nope. Fortune favors the bold IMO.</p>
+
+--- None | 2026-09-23T16:56 | votes 2
+<p>You have a commanding lead. My guess is part of that is some fine tuning, but I just got to #38 on harness fixes alone (5.19) so there's still room for many to climb.</p>
+
+--- None | 2026-09-28T11:13 | votes None
+<p>if current first place were to open source would you also?</p>
+
+  --- None | 2026-09-28T11:25 | votes 4
+  <p>No, we'd just hope their solution is very different from ours, and that we can learn from it…</p>
+  <p>I guess we could look at their solution, then choose to open-source if it's similar to ours. But we won't.</p>
+
+    --- None | 2026-09-29T08:13 | votes None
+    <p>crazy that you could have waited and claim prize then submitted your leading solution… or is the variance really that strong!</p>
+
+--- None | 2026-09-24T01:04 | votes None
+<p>Fair decision given how many teams could copy the solution so close to the deadline. I’m also looking forward to seeing the final solution after the competition ends.</p>
+
+--- None | 2026-09-24T00:14 | votes None
+<p>Thanks for the transparency. What are they feeding you guys at Tufa? You guys are cracked!</p>
+
+  --- None | 2026-09-24T15:22 | votes 2
+  <p>I think the major advantage is of gpus, they have 10s of TB of gpu vram, allowing continuous testing of different harnesses, and if they need to test new models it wont take much time for them</p>
+
+    --- None | 2026-09-27T11:21 | votes 1
+    <p>Compute is definitely an advantage, but I think that’s only a small part of it. Unlimited GPUs and tokens don’t mean much if you don’t know what to test or how to use them effectively. Tufa clearly has both the resources and the talent to make very good use of them.</p>
+
+    --- None | 2026-09-27T15:57 | votes None
+    <p>I agree with that, but talent is wasted when gpu is unavailable</p>
+
+--- None | 2026-09-23T22:53 | votes None
+<p>Just gonna say, congrats to Lord Han Solo, life comes at you fast.</p>
+
+--- None | 2026-09-23T17:38 | votes None
+<p>Absolutely fair. The second milestone prize is a bit too far to the deadline I guess!</p>
+
+--- None | 2026-09-23T16:33 | votes None
+<p>That is a very interesting take . Really appreciate your solution from the first milestone as well as the transparency in advance . Excited to see what you have been cooking when you finally release your solution . </p>
+
+  --- None | 2026-09-23T16:57 | votes None
+  <p>Absolutely, my original agent scored zero despite 36% on the public set. Without the duck agent, I would never have gotten my start attacking the hidden set. Thank you!</p>
+
+--- None | 2026-09-23T16:29 | votes None
+<p>Does the milestone prize move down the ladder or it has to be top 3?</p>
+
+  --- None | 2026-09-23T17:28 | votes 1
+  <p>It moves down the ladder, so if the highest scoring open-sourced notebook is actually in 15th place on the leaderboard, but the teams paced 14th - 1st don't open source, then the 15th place open source solution becomes the "1st" place prize winner for the milestone.</p>
+
+--- None | 2026-09-23T15:18 | votes None
+<p>Thanks for sharing your intention early!</p>
+<p>I also want to ask regarding the <a href="http://www.kaggle.com/competitions/arc-prize-2026-arc-agi-3/overview/prizes" target="_blank">rules</a></p>
+<blockquote>
+  <p>Notebooks must be made public under an open source license by the corresponding milestone dates to qualify for these prizes.</p>
+</blockquote>
+<p>Based on precedent (Milestone 1), it seems that</p>
+<ul>
+<li>Top teams will publish their notebook (together with all the dependencies needed to run the notebook) one or two hours before the deadline</li>
+<li>Other teams that simply clone and submit the notebook will not be able to get the full score within the one or two hours</li>
+<li>The ranking priority is based on the snapshot at the deadline (submissions that are in progress will not be considered)</li>
+<li>If a fine-tuned model is used, the model has to be published before the deadline (because it is part of the dependency to the notebook)</li>
+</ul>
+<p>There is something I want to clarify</p>
+<ul>
+<li>If you fine-tune a model, to be considered for the milestone prize, do you need to publish (1) the dataset and (2) the fine-tuning script?</li>
+</ul>
+
+  --- None | 2026-09-26T03:43 | votes 1
+  <p>Congrats on 1st place! Could anyone help clarify this for you?</p>
+  <p>Also, if I use reasoning traces generated by a proprietary model like Astra to train my public model, would that be okay as well?</p>
+
+
+######## TOPIC 743952
+
+--- None | 2026-09-28T12:51 | votes None
+<p>It's literally designed to have a lottery component by forcing you to guess your two best submissions on the truly hidden data based on hidden but effectively validation set performance. I don't see why they can't unmask the hidden set numbers at the end of the competition since they've already been calculated. And I doubly don't see how that would be benchmaxxing when there is no opportunity to improve peformance based on them if the competition is already over, but, silly me I know. I plan to give away whatever fine-tuned model I have mid-month to deliver some democratization to attempts at gold and silver. It's striking that this has become a GPU poor vs GPU rich standoff. </p>
+
+  --- None | 2026-09-28T12:57 | votes 1
+  <p>The hidden set numbers are usually revealed for <em>all</em> submissions at the end of the competition.</p>
+
+    --- None | 2026-09-28T15:22 | votes None
+    <p>So then why not automatically submit the two highest truly hidden scores instead of adding a layer of guesswork?</p>
+
+    --- None | 2026-09-28T15:31 | votes 3
+    <p>Having a separate test set is basic ML. Your solution supposes to generalize to unseen datasets.</p>
+
+    --- None | 2026-09-28T16:36 | votes 1
+    <p>Oh I get ML. And I get the difference between a training set, a validation set, and a hidden set.</p>
+    <p>I just don't get the added hoop of trying to guess which validation set number is the best predictor of hidden set number instead of just rewarding whoever has already scored the highest on the hidden set at the end of the competition.  It reminds me a bit of the electoral college versus the popular vote in US elections.</p>
+    <p>In my experience deploying deep learning for recommendations at Amazon back in the day, we didn't have to worry about this too much because we had a fire hose of new data 24/7 so yesterday's hidden set became part of today's training set. In the case of this competition, the moderators already know who has the highest test score. And I get why they're hiding it until the end of the competition. I just don't get why the contestants have to do the guesswork.</p>
+
+    --- None | 2026-09-28T17:03 | votes 1
+    <p>If you are referring to the variance of the same solution then it shouldn't make any difference which one you pick. Maybe a higher public LB score would indicate better hardware condition. Automatically selecting the highest would reward the number of submissions made. </p>
+
+    --- None | 2026-09-28T17:27 | votes 2
+    <blockquote>
+      <p>I get the difference between a training set, a validation set, and a hidden set.</p>
+    </blockquote>
+    <p>Then you get that the hidden test set must be used only after you selected your final model.</p>
+
+    --- None | 2026-09-28T18:34 | votes None
+    <p>As a pedant and a purist, you are 100% correct. But in the real world, competitions like CASP and ImageNet IMO were run in a much more straightforward and practical manner. Whoever got the highest score on the true hidden set won.</p>
+
+--- None | 2026-09-28T09:57 | votes 1
+<p>i think much of the boost on the leaderboard is due correct <code>vllm</code> installation and using <code>nvidia/qwen3.8-flash-next-nvfp4</code>. i imagine there will be some small boost around configuring compaction correctly rather than conversation truncation.</p>
+
+--- None | 2026-09-28T05:22 | votes 2
+<p>it probably will (in silver and bronze medal zone)</p>
+
+--- None | 2026-09-27T23:31 | votes 3
+<p>Please don't turn this into another AIMO3. </p>
+
+--- None | 2026-09-29T05:58 | votes None
+<p>It feels almost like a drama , or maybe a very deliberate strategy.</p>
+<p>Looking at the history, there’s a strange pattern. It seems almost impossible to optimize everything so quickly and consistently enough to overtake others again and again.</p>
+<p>So I keep wondering: do some teams already have stronger solutions prepared and only submit them when someone else takes the lead?</p>
+<p>What makes me most curious is how the scores keep improving day by day within such a short period of time.</p>
+<p>What’s really happening behind the scenes?</p>
+
+  --- None | 2026-09-29T06:01 | votes None
+  <p>The existence of a large jump previously thought impossible is itself a clue and people figured out quickly. It is what happens in many kaggle competitions.</p>
+
+--- None | 2026-09-28T00:38 | votes None
+<p>What happens in AIMO3?</p>
+
+  --- None | 2026-09-28T00:43 | votes 1
+  <p>It was basically a lottery.</p>
+
+    --- None | 2026-09-28T10:47 | votes 1
+    <p>The lottery should also be based on strength.</p>
+
+
+######## TOPIC 742935
+
+--- None | 2026-09-28T04:49 | votes 12
+<p>I haven’t decided yet whether I’ll open-source my solution for the second milestone, but I’ll let everyone know my final decision here by September 29, 23:59 Taiwan time (UTC+8).</p>
+
+  --- None | 2026-09-29T01:42 | votes None
+  <p>Congratulations on scoring an impressive 36 points—this is another huge leap forward！ At this point, I think that even if you don’t make your highest-scoring version public, you can still secure the Milestone 2 prize without compromising your competitiveness in the later stages of the competition.</p>
+
+    --- None | 2026-09-29T02:05 | votes None
+    <blockquote>
+      <p>I think that even if you don’t make your highest-scoring version public, you can still secure the Milestone 2 prize without compromising your competitiveness in the later stages of the competition</p>
+    </blockquote>
+    <p>I do not think that you can win a milestone prize if the notebook you published (e.g. 28.34) does not belong to your best score (e.g. 36.73). Please do alert me if my interpretation of the rules is wrong.</p>
+
+    --- None | 2026-09-29T02:28 | votes None
+    
+
+    --- None | 2026-09-29T02:31 | votes 1
+    <p>My understanding is that only the score on the leaderboard matters, and there is no requirement that it has to be the team’s best score. If no other teams are currently close to that level of performance, then open-sourcing the 36-point version would not be very worthwhile. If the organizers allow an open-sourced 28-point version to compete for the milestone prize, then the top-ranked team could earn an additional $25,000 while also opening up new directions for the broader community, without sacrificing its competitiveness in the final. Of course, I’m not entirely sure whether my understanding is correct, so this may need to be clarified by the organizers or someone with more experience.</p>
+
+    --- None | 2026-09-29T02:34 | votes None
+    <p>That's not how it works. What she could had done is withholding today's solution and open-source the 28-point one. Once it is submitted, it cannot be reverted. Plus I don't think it is worth it since the 28-point solution would have already given away the idea.</p>
+
+    --- None | 2026-09-29T02:47 | votes 1
+    <p>I think sharing is part of the fun of Kaggle. If you can both secure the win and share your work, wouldn’t that be the best of both worlds? Otherwise, if you’re always way out in front, you might even lose the motivation to push for an even better result, haha. Just my personal opinion though — I’m not trying to persuade anyone to open-source their work.</p>
+
+  --- None | 2026-09-29T01:49 | votes 1
+  
+
+    --- None | 2026-09-29T02:05 | votes None
+    
+
+--- None | 2026-09-27T17:17 | votes 14
+<p>Hi y’all!</p>
+<p>After my unexpected jump to second place today, I thought I’d share my intentions on publishing too.</p>
+<p>[Sep 27, 19:10 CEST] If I finish Milestone 2 in first place among teams willing to open-source their solution, I’ll definitely share mine. If I’m second or third among those teams, I probably will too. Otherwise, I’ll wait until the end of the competition.</p>
+<p>(For those who also want to open-source: I'll keep you updated here.)</p>
+
+--- None | 2026-09-26T15:28 | votes 5
+<p><a href="https://www.kaggle.com/code/scottlegrand/taaf-flashnext-sheetu12b-0922" target="_blank">https://www.kaggle.com/code/scottlegrand/taaf-flashnext-sheetu12b-0922</a></p>
+<p>Until the milestone, I think I just published the highest scoring notebook (5.19). It's descended from the duck with extensive agentic and a little hand-tuning. Enjoy. I'd rather see better sampling of its distribution of outcomes and there are about 3200 competitors in this thing who can significantly boost their standing with it in exchange. Enjoy! And if you pull ahead of me with it, drop me a note so I can high-five you for doing so.</p>
+
+--- None | 2026-09-26T05:01 | votes 11
+<p>I’ll share my solution publicly if I make the top 3 in Milestone 2 among participants who have indicated their willingness to share their solutions.</p>
+
+--- None | 2026-09-24T17:37 | votes 10
+<p>I also encourage other top teams to share their intentions ahead of the milestone as well, especially if you do not intend to share your solution.</p>
+<p>[Sep 24 1100 PST] I am 8th place currently. Tentatively, I will share my solution if I manage to make it into top 3 who intend to share their solution.</p>
+<p>[Sep 24 2000 PST] I am 5th place currently. Tentatively, I will very likely to share my solution if no higher placed teams is sharing their solution. If I only make it into top 3, I might not share my solution.</p>
+<p>[Sep 25 2000 PST] I am 1st place currently. Tentatively, I am very surprised.</p>
+<p>[Sep 26 0200 PST] Same statement in another <a href="https://www.kaggle.com/competitions/arc-prize-2026-arc-agi-3/discussion/743624#3528665" target="_blank">thread</a></p>
+<p>(I will keep my intention updated)</p>
+
+  --- None | 2026-09-26T03:52 | votes -1
+  
+
+  --- None | 2026-09-26T10:40 | votes None
+  <p>Hope to see your solution ^^</p>
+
+--- None | 2026-09-24T08:08 | votes 8
+<p>Tufa said they will not, how about you? </p>
+<p>As I understand, if no one in the top team publish their solution, then the progress prize will go to the other team follow the ladder at the milestone, even their rank is #14 or who know, maybe… #99?</p>
+
+--- None | 2026-09-28T05:06 | votes None
+<p>For what it's worth, this is really fun to watch. 🍿</p>
+
+--- None | 2026-09-24T08:41 | votes None
+<p>Nobody really knows, but for teams currently scoring below 10, I don’t think they have the same concern as Tufa. They can probably open-source their solution without much worry and go for the milestone prize money.</p>
+
+--- None | 2026-09-24T08:30 | votes None
+
+
+--- None | 2026-09-28T04:54 | votes None
+<p>Interesting</p>
+
+
+######## TOPIC 743624
+
+--- None | 2026-09-26T09:34 | votes 6
+<p>My statement was</p>
+<blockquote>
+  <p>Tentatively, I will very likely to share my solution if no higher placed teams is sharing their solution. If I only make it into top 3, I might not share my solution.</p>
+</blockquote>
+<p>To make it clearer, tentatively (Sep 26 0200 PST)</p>
+<ul>
+<li>if I am indeed first place, I intend to share my solution.</li>
+<li>if I am in second or third place, I do not intend to share my solution.</li>
+</ul>
+<p>I open-sourced my progress prize <a href="https://www.kaggle.com/competitions/nvidia-nemotron-model-reasoning-challenge/discussion/689915" target="_blank">solution</a> for Nemotron Model Reasoning Challenge.
+I really liked seeing how people built on top of my approach.</p>
+<p>When I shared my solution I really had no idea to improve on my solution. At the end of the competition, I still did not have good ideas to improve my solution further.</p>
+<p>But the competitors are smart and hardworking (and sometimes, rich). The gold medal winners deserved their medals.</p>
+
+  --- None | 2026-09-26T10:04 | votes 1
+  <p>Congratulations <a href="/huikang" target="_blank">@huikang</a>. Well done, you must have developed a really innovative solution. Looking forward to reading it. I would be happy to see you win this milestone again (after Nemotron reasoning). I'm sure you can further push the current score higher to get to a safer zone.</p>
+
+    --- None | 2026-09-26T10:05 | votes 9
+    <p>I need money</p>
+
+    --- None | 2026-09-26T17:05 | votes None
+    <p>Everyone needs money)</p>
+
+  --- None | 2026-09-26T12:27 | votes None
+  <p>Great job 👍</p>
+
+--- None | 2026-09-26T13:57 | votes 4
+<p>I think everyone has been very candid in sharing their thoughts on whether they’re willing to open-source their work. There’s no backstabbing here; sharing this information helps more teams make informed decisions. Some students need funding, while other teams don’t. Each team has different criteria for making their decision, and I believe they’ll all follow through on what they’ve said. </p>
+
+--- None | 2026-09-26T09:23 | votes 4
+<p>The top-ranked LB said he would NOT open-source his solution only if he IS in the top three places.</p>
+<p>The second-ranked LB said he would open source his solution only if he IS in the top three places.</p>
+<p>The third-ranked LB said they would not open source their solution anyway, since it would turn the final month of this competition into a lottery. This was the truth for a while, until it was not. With a high chance that one of the top 2 will open source their solution, this competition is already on the verge of becoming a lottery.</p>
+<p>Oh, did I mention that there is also the possibility that someone is simply bluffing? I can clearly see that anyone who keeps their solution closed has a huge advantage because they can blend those open-soucrce solutions with their own. I really miss those "good" old days when ppl blended like 20 CatBoost seeds and 20 LightBGM seeds for "robustness" and called it a day.</p>
+
+--- None | 2026-09-26T18:11 | votes None
+<p>I don't think the leaderboard will change much if the best solution is released. Most people just copy and paste, but the solution could also show which direction to take for those of us who are stuck.</p>
+
+--- None | 2026-09-26T14:41 | votes None
+<p>I think this is a textbook game-theory setup, and the hosts designed it this way on purpose.</p>
+<p>The top places are very close. Whoever open-sources gets the milestone money, and gets competition along with it: everyone else starts building on their work. Whoever keeps it closed gets no milestone money, and still faces the same competition the moment someone else publishes. Staying closed doesn't protect you if another top team can open up anyway.</p>
+<p>For everyone below the prize places it makes no difference at all: as soon as an open solution appears, the whole leaderboard moves up at once, for everybody equally.</p>
+<p>So as I see it, this is exactly what the milestone is for: the spirit of the competition and shared progress. The milestone prize is the price the hosts pay to make the best ideas public while the competition is still running.</p>
+
+--- None | 2026-09-26T09:32 | votes None
+<p>I wouldn't worry too much.   Worst case, if you're in the position to win, you or someone on your team has to be attentive for a ~4 hours to win money.   I think it's unfair to ask other people to commit and be upset when they're not sure yet.   I don't think asking is a problem because no one is being forced to commit, nor do I think people being unsure (and being open about being unsure) should be seen as bad or a source of drama. I also don't think we should try to pressure people into not sharing if they want to share.    </p>
+<p>Lottery concern is valid though. </p>
+
+  --- None | 2026-09-26T10:19 | votes None
+  <p>Kaggle has its own policy of shutting off the public notebook section during the final week of a 3 month competition. If there were a 2-month grace period after the final milestone, I would say it's safer. A 1 month grace period (with 1 submission per day instead of the normal 5) of a 7-month competiton is just too dangerous.</p>
+  <p>I sincerely hope we have a reasonable and skillful setting from the host because ARC is the most interesting as well as challenging competition on Kaggle in a long time. More importantly, the high variance has been a major concern for most teams for quite a while and it has only been a month since the top teams actually made noticeable progress. I hope we don't turn this into a lottery again.</p>
+
+    --- None | 2026-09-26T16:38 | votes None
+    <p>The final submission of your perceived 2 best submissions guarantees the end is a lottery. They could just expose all the hidden test set scores and determine the winner that way, but nooooooo……</p>
+
+
+######## TOPIC 732854
+
+--- None | 2026-09-19T13:27 | votes 3
+<p>15.7 local and 7.37 LB, up until now I do not believe in scores anymore :))</p>
+
+--- None | 2026-09-18T04:45 | votes 2
+<p>Recently:
+Public 7.6%   (solving 35 levels total) -&gt; 3.35% Private LB,
+Public 10.2% (solving 44 levels total) -&gt; 3.05% Private LB,
+Public 7.7%   (solving 37 levels total) -&gt; 4.42% Private LB</p>
+<p>It almost feels like doing better on the public set (even without any game-specific stuff) correlates to weaker private scores.</p>
+<p>Also all those above scores were different harness variations. It feels almost impossible to experiment because you need to submit at least like 5 times to get a good feel for how a notebook version scores (to account for the variation), but with only 1 submission a day the progress is so slow.</p>
+
+  --- None | 2026-09-19T17:09 | votes None
+  <p>I agree. The host should consider allow 5 submissions per day like before there was a time I saw 5 slot, then the host changed it to 1. </p>
+
+    --- None | 2026-09-19T20:08 | votes None
+    <p>I think the reason it is 1 per day is because of the compute limitations but don't know for sure. I remember when the competition first opened they offered H100's but that didn't last long. </p>
+
+    --- None | 2026-09-21T10:53 | votes None
+    <p>Yes most likely to avoid the excessive costs. I also agree that having one submission makes progress feel slow. For most people, being clever and finding a good local proxy are the ways to make some progress. </p>
+
+--- None | 2026-09-16T10:05 | votes 1
+<p>Anyone can explain?
+Today public I got 22.26, submit -&gt; LB got 5.37 :(
+Another day I got 17.34, submit -&gt; LB got 6.91 :)))</p>
+
+  --- None | 2026-09-20T11:25 | votes None
+  <p>the leaderboard problems are completely unseen so doing well on the public problems does not guarantee a high score on the hidden games.</p>
+
+    --- None | 2026-09-20T15:56 | votes None
+    <p>It's worse than that. They are both unseen and you have to choose two of your seen hidden scores to guess which ones scored the best on the unseen hidden scores that determine the winner. How is that a good idea?</p>
+
+    --- None | 2026-09-20T17:32 | votes 5
+    <blockquote>
+      <p>you have to choose two of your seen hidden scores to guess which ones scored the best on the unseen hidden scores that determine the winner. How is that a good idea?</p>
+    </blockquote>
+    <p>It is THE GOOD IDEA of Kaggle. </p>
+    <p>It is set this way to test how well your pipeline generalizes to new, unseen data. </p>
+    <p>The purpose of machine learning is to build models that perform well on new data.</p>
+    <p>If you don't have a hidden test set, then you might build a model or pipeline that works great on the public test data but that would perform badly on new data. Your model would look good when it is useless. This bad outcome is called overfitting in ML. The hidden test set purpose is to check for overfitting.</p>
+    <p>The real issue is that most benchmark out there have only public test data. People report awesome numbers on these for their LLMs, only for people to be disappointed when they apply these LLMs to new data.</p>
+    <p>In LLM folklore this is known as benchmaxing, but it is the same as overfitting.</p>
+
+    --- None | 2026-09-20T19:14 | votes None
+    <p>It is a good idea tho, isnt it basically the core of this competition? To see how well we can make a model can generalize on unseen tasks, given limited resources? And anyways, competitions like these are how we can actually evaluate how good a model does, ppl have been benchmaxxing a lot. </p>
+
+    --- None | 2026-09-27T17:41 | votes 1
+    <p>How is this better than revealing the winner on the last day by revealing the hidden scores on the hidden half?</p>
+    <p>Given the huge variance of submissions, the highest scoring submission on the truly hidden games is not necessarily the winner if you have to pick 2 lottery tickets for the judging. I see no point to that whatsoever. You seem to think I want the winner to be the one who benchmaxxed on the visible scores and I would agree with you on that. Nope. I want the winner to be whoever scores the highest on those scores we currently can't see.. But ya know, whatevs.</p>
+
+    --- None | 2026-09-28T03:01 | votes None
+    <p>I understand your point, but having participants choose the two submissions they believe will perform best on the hidden test set is itself part of the challenge. Of course, it would be even better if Kaggle could also offer an award for the highest-scoring submission among all submitted solutions, including those that were not selected as the final two.</p>
+
+    --- None | 2026-09-28T11:53 | votes 2
+    <p><a href="/scottlegrand" target="_blank">@scottlegrand</a> , </p>
+    <p>the difficulty you have is what ML engineers face all the time. They have to train models so that they will fare well on new data. Without having access to this new data, by definition. Kaggle teaches people how important it is to evaluate models properly. It is hard, and it requires some practice.</p>
+    <p>for ML models, people have developed techniques to get sensible evaluation, like cross validation.</p>
+    <p>For agentic workflow, there is little work AFAIK. A reason is that most benchmarks reward over fitting. Kaggle is the one exception, an dit is why it is valuable.</p>
+    <p>TL;DR If your submission scores are very unstable, then try to reduce that instability. Don't break the thermometer when you have fever.</p>
+
+--- None | 2026-09-16T09:22 | votes 1
+<p>started:   2026-09-14 23:08:10
+ended:     2026-09-15 01:21:58
+duration:  2h 13m 48s
+mean score:    9.91
+median score:  4.76</p>
+<p>then LB 6.23, I don't know if it's sheer luck.</p>
+<p>The notebook is based on the public flash-next one, but I did make significant changes to the harness structure. The original runs from 6 to 12 on the local 25 set, while my modified version runs from around from 9 to 14 (can't afford too many seeds). I've also noticed that the original runs from 1.96 to 4.33 on the public LB (see <a href="https://www.kaggle.com/code/wuliao0/duck-qwen3-8-anim-base)" target="_blank">https://www.kaggle.com/code/wuliao0/duck-qwen3-8-anim-base)</a>, but my version has been running  a stable 4.0+ for a while.</p>
+<p>Hope this helps everyone understand the variance better, or worse, I have no idea. I don't think this aligns well with the local-lb consistency pattern of the others.</p>
+<p><img src="https://www.googleapis.com/download/storage/v1/b/kaggle-forum-message-attachments/o/inbox%2F3101419%2F1fb09988790efaeaad4a4696a63fac61%2F2026-09-16%20-%2017_11_17%20-%20ARC%20Prize%202026%20-%20ARC-AGI-3%20_%20Kaggle.png?generation=1789550533364902&amp;alt=media" alt=""></p>
+
+  --- None | 2026-09-16T10:07 | votes None
+  <p>It's mere luck. Today public I got 22.26, submit -&gt; LB got 5.37 :( Another day I got 17.34, submit -&gt; LB got 6.91 :)))</p>
+
+    --- None | 2026-09-16T10:26 | votes None
+    <blockquote>
+      <p>It's mere luck. Today public I got 22.26, submit -&gt; LB got 5.37 :( Another day I got 17.34, submit -&gt; LB got 6.91 :)))</p>
+    </blockquote>
+    <p>I've noticed that my local-lb alignment is significantly different from others'. Like you guys can easily get a 20.0+ locally but I almost never get 14.0+. I'm wondering if it's because of the difference in harness strategy, like game-specific rules against more general rules.</p>
+
+    --- None | 2026-09-16T10:54 | votes None
+    <p>I don't know, but I feel the more I mess with the harness, the messy it becomes :))</p>
+
+    --- None | 2026-09-19T12:44 | votes None
+    <p>As of today, the highest I've hit locally without fine tuning the model is 11.04, 12.97 with (behavioral cloning not spoonfed solutions and you have to use reasoning traces from the same model or it's a regression in my experience so it's in line with what others have said).</p>
+    <p>While I finally made some headway this week, I was scoring 2.2ish on the LB for quite a while. I'll probably get to 5 or so if the trend continues by the 30th, but I'm hoping to up my fine-tuning game in the homestretch now that I have a ton of runs.</p>
+
+    --- None | 2026-09-19T13:26 | votes None
+    <p>How do you fine-tune? Qwen 3.8 is so big.</p>
+
+--- None | 2026-09-10T00:43 | votes 4
+<p>runs:      25 (won: 2)
+started:   2026-09-08 20:49:42
+ended:     2026-09-08 23:07:44
+duration:  2h 18m 2s
+mean score:    17.34
+median score:  8.33
+Then 5.19 on LB ^^</p>
+
+--- None | 2026-09-08T00:54 | votes 2
+<p>score  12.4    <img src="https://www.googleapis.com/download/storage/v1/b/kaggle-forum-message-attachments/o/inbox%2F383865%2F5f0d12d4cc09683cf60e1db8efb11cb3%2F_20260908085305_215_300.png?generation=1788828845195458&amp;alt=media" alt="12.40"></p>
+
+--- None | 2026-09-03T17:47 | votes 1
+<p><img src="https://www.googleapis.com/download/storage/v1/b/kaggle-forum-message-attachments/o/inbox%2F33714352%2Fc7ee817746bfc6a9a11e7e3d1adf5d5b%2FScreenshot%202026-09-03%20230943.png?generation=1788457623324306&amp;alt=media" alt="">
+<br>
+Havent been able to make any progress on bp35, would love some suggestions</p>
+
+  --- None | 2026-09-03T18:17 | votes 2
+  <p>I can got Mean 16.x</p>
+
+    --- None | 2026-09-03T21:22 | votes None
+    <p>can u share ur offline play score that shows per game score, like the one above?</p>
+
+    --- None | 2026-09-09T20:06 | votes 1
+    <p>My agent can actually reach 24.x, with a median score around 16.x. However, there are still a few things I need to improve before I can properly showcase it on the leaderboard, so I can’t share too many details at this point.</p>
+
+    --- None | 2026-09-16T10:09 | votes None
+    <p>Did you try submit that 24.x??? Me 22.x, got 5.37 on LB while 17.x got 6.91 :))</p>
+
+    --- None | 2026-09-16T11:35 | votes None
+    <p>No, I haven’t submitted my best notebook yet. I think there are still a few issues that need to be fixed. I’ll submit it in the final days if the other options don’t turn out to be viable.</p>
+
+    --- None | 2026-09-17T10:39 | votes None
+    <p>I'm very curious about 24.x, and wonder how much point it will convert to LB.</p>
+
+--- None | 2026-08-27T19:52 | votes 1
+<p>I'm getting around 5.0-5.4 on public and 1.4-1.8 on LB.</p>
+
+--- None | 2026-08-26T11:03 | votes 1
+<p>Got 2.8 on 25 games and 2.4 on lb</p>
+
+  --- None | 2026-09-21T11:33 | votes None
+  <p>that's a good validation/LB gap, good for you!</p>
+
+--- None | 2026-08-26T01:40 | votes 1
+<p>I got 6.8 locally, then 1.19 public 🥲</p>
+
+  --- None | 2026-08-27T19:43 | votes None
+  <p>might be noise</p>
+
+--- None | 2026-08-24T12:12 | votes 1
+<p>3.8 local, then 0.9-1.8 LB ^^!</p>
+
+--- None | 2026-08-04T19:51 | votes 14
+<p>Hi all,</p>
+<p>I'm curious how everyone's agents are doing on the 25 public demo games, and I think it would help all of us to have a rough community baseline in one place. Local public-game results aren't a perfect leaderboard proxy, but they're still the fastest signal most of us have while iterating.</p>
+<p>If you're willing to share, here's a format that would make comparison easy:</p>
+<p>Overall: average score across the 25 games (and how many games you score &gt; 0 on)
+Per game: which games you clear, and roughly what score — even a rough "solved / partially solved / zero" breakdown is useful
+Setup: base model, harness style (coding agent in a REPL, orchestrator + subagents, RL, hand-written search, etc.)
+Budget: actions per game and wall-clock/compute per game
+Gap: how your local public-game numbers compare to your leaderboard submission</p>
+<p>A few things I'd love to hear discussion on:</p>
+<p>Which of the 25 games are the "wall" games that almost nothing clears? Are they hard for a shared reason (long horizons? hidden state? unclear win conditions?), or hard in different ways?
+Are people's scores mostly limited by not beating levels, or by beating them with far more actions than humans? Those point to very different fixes.
+How much variance do you see across repeated runs on the same game with the same agent? I want to know how much of a score delta is signal vs. noise.
+Has anyone found a small subset of the public games that predicts leaderboard performance well? Running all 25 every iteration is expensive.</p>
+<p>I'll share my own numbers in the comments to get things started. Thanks!</p>
+
+--- None | 2026-08-11T03:31 | votes 1
+<p>Got 2.8 locally so far</p>
+
+  --- None | 2026-09-17T10:44 | votes None
+  <p>how about now?</p>
+
+--- None | 2026-09-09T19:58 | votes None
+<p>11.95 locally, 3.99 public 😭, but for only 3 days of work this is p good tho, since i just leave fable doing whatever it wants and me only checking up on it every hour or so</p>
+
+--- None | 2026-08-27T01:43 | votes None
+<p>between 3.5-7.5</p>
+
+--- None | 2026-08-19T08:38 | votes None
+<p>Anyone who broke the bottlenecks of won games: 0/25 so far.</p>
+
+  --- None | 2026-08-19T13:23 | votes None
+  <p>I had an alternative approach based on using Claude Fable to build game-specific solvers that solved 7 of the 25 public games and hit ~38% RHAE overall at 116/183 levels. That really worked, but it's utterly impractical here because it needed Claude access and it took 5 days to slog through the 25 games, not two hours and an RTX Pro 6000.</p>
+  <p>The second approach was to build a general solver using what it learned from the previous effort. That got to 8 levels out of 183 but it kept overfitting so it has been discarded as well.</p>
+
+  --- None | 2026-09-09T14:00 | votes 1
+  <p>So yesterday I hit 11.04 on the public games with a win of ft09. Yay me I guess. So I submitted it last night with great hope…</p>
+  <p>Sadly, 2.71. WTFF? This was based entirely on game-independent harness changes and Qwen 3.8 flash next nvfp4.</p>
+  <p>The variance on submissions is insane. I can't even at this point. The final test on the final data is likely anything goes for anyone in the top 50 or so IMO. Getting close to having better things to do with my GPU.</p>
+
+--- None | 2026-08-04T19:53 | votes None
+<p><img src="https://www.googleapis.com/download/storage/v1/b/kaggle-forum-message-attachments/o/inbox%2F13918144%2F2f22af2f60cbd1d1020c5020833a08c2%2F40a4e1e6c79648c35e8ec53b4301772b.png?generation=1785873187250718&amp;alt=media" alt=""></p>
+
+  --- None | 2026-08-18T22:05 | votes None
+  <p>My highest is 3.8, but the same agent submitted gets 0.9 or so. It's a general LLM agent descended from duck.</p>
+
+--- None | 2026-08-20T15:49 | votes 1
+
+
+  --- None | 2026-08-20T16:51 | votes 1
+  <p>Our harness looks stable at 5.0+ on 25 games and 1.6 on the 110 games after submission</p>
+
+    --- None | 2026-08-27T18:15 | votes None
+    <p>Did you make any fundamental changes to your harness to jump to your current score, or just tweaks and a good scoring run?</p>
+
+    --- None | 2026-08-27T18:19 | votes None
+    
+
+    --- None | 2026-08-27T18:20 | votes None
+    <p>I am not gonna share something very important but was a very different  approach in the harness + model achieving 5.0+ stable on public 25 games. We completely redesigned it leading to a good stable increase.</p>
+
+    --- None | 2026-09-17T18:33 | votes None
+    <p>I've scored as high as 12 on the public games. The best I have seen is 3.2 on the hidden. I am beginning to think the only path forward is a winning recipe for SFT/RL on an existing model. And because I am out of you know whats, most of what I have done is just take the stock duck client for nvp4 and increase the sequence concurrency to 16. Anything else I have done, and it's a lot, amounted to jack</p>
+    <p>That will get you to the brink of the top 10%, but all of my harness engineering beyond that has been utterly useless. And now I learned that the winner isn't going to be who scored highest on the 55 truly hidden games, but your best lottery ticket based on how it did on the other 55.</p>
+    <p>To that end, I tasked Astra, the supposed AGI according who absolutely know better, to build a new harness. After 2 days, it scores about as well as duck. And that is where I am starting to conclude that any further progress requires SFT/RL on an existing model or maybe training a jev-like alternative. Starting to not care honestly. The score here is more resource constrained than anything else and that's really not that much fun.</p>
+
+    --- None | 2026-09-18T04:31 | votes None
+    <blockquote>
+      <p>I've scored as high as 12 on the public games. The best I have seen is 3.2 on the hidden. I am beginning to think the only path forward is a winning recipe for SFT/RL on an existing model. And because I am out of you know whats, most of what I have done is just take the stock duck client for nvp4 and increase the sequence concurrency to 16. Anything else I have done, and it's a lot, amounted to jack</p>
+      <p>That will get you to the brink of the top 10%, but all of my harness engineering beyond that has been utterly useless. And now I learned that the winner isn't going to be who scored highest on the 55 truly hidden games, but your best lottery ticket based on how it did on the other 55.</p>
+      <p>To that end, I tasked Astra, the supposed AGI according who absolutely know better, to build a new harness. After 2 days, it scores about as well as duck. And that is where I am starting to conclude that any further progress requires SFT/RL on an existing model or maybe training a jev-like alternative. Starting to not care honestly. The score here is more resource constrained than anything else and that's really not that much fun.</p>
+    </blockquote>
+    <p>yeah but SFT on flash-next nvfp4 is nearly impossible with 96g RTX PRO 6000, at least for most of us</p>
+
+    --- None | 2026-09-20T06:01 | votes 1
+    <p>RL is possible for the qwen 3.8 27b after high quantization (still need good compute) but on the flash next model its impossible unless you are an nvidia guy😂</p>
+
+
+######## TOPIC 743785
+
+--- None | 2026-09-28T18:08 | votes 2
+<blockquote>
+  <p>Is there an official recommended workflow or template for packaging a larger model (e.g. Qwen 27B or Gemma 31B), tokenizer, and dependencies so everything can be loaded completely offline during evaluation?</p>
+</blockquote>
+<p>No official way, but plenty of templates you can pick from. You can see a bunch here
+<a href="https://www.kaggle.com/competitions/arc-prize-2026-arc-agi-3/code?competitionId=133468&amp;sortBy=voteCount&amp;excludeNonAccessedDatasources=true" target="_blank">https://www.kaggle.com/competitions/arc-prize-2026-arc-agi-3/code?competitionId=133468&amp;sortBy=voteCount&amp;excludeNonAccessedDatasources=true</a></p>
+<blockquote>
+  <p>If there are additional requirements for minors, could someone point me to the relevant rules?</p>
+</blockquote>
+<p>Yes, minors can participate but must get parental consent, please see form below. Kaggle (not arc) runs this process so they questions will need to be directed towards them.
+<a href="https://www.kaggle.com/consent-minors-process" target="_blank">https://www.kaggle.com/consent-minors-process</a></p>
+
+--- None | 2026-09-27T03:11 | votes 3
+<p>Hi everyone! I’m getting started with ARC-AGI-3 and had a couple of questions about the competition.</p>
+<p>First, since evaluation has no internet access, I understand that models and dependencies need to be prepared beforehand and attached as Kaggle Datasets. I’ve seen submissions using local Qwen/Gemma models. Is there an official recommended workflow or template for packaging a larger model (e.g. Qwen 27B or Gemma 31B), tokenizer, and dependencies so everything can be loaded completely offline during evaluation? Also, what are the exact GPU and runtime limits available for each submission?</p>
+<p>Second, I’m 13 years old. Are participants aged 13–17 allowed to participate in ARC-AGI-3 and be eligible for prizes, assuming any required parent/guardian consent is provided? If there are additional requirements for minors, could someone point me to the relevant rules?</p>
+<p>Thanks!</p>

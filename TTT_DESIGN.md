@@ -1,5 +1,9 @@
 # Test-time training — design (2026-09-24)
 
+> **Update 2026-10-06:** G0 re-run on Qwen3.8-Flash-Next in Franzen's harness (G0-F) **PASSED**. c2 level
+> hindsight gave +13.9 pp progress against a 12.1 floor. The Flash-Next version of Stage 1 is in `STAGE1_PLAN.md`.
+> The 27B verdict below stands for the 27B.
+
 **Status: CLOSED at G0, 2026-09-24.** The gate ran (`data/run_archive/README.md`, "TTT gate G0 —
 result"): neither test-time context cleared its pre-registered floor, and even a literal level solution
 improved the model's moves by only +4.3 pp on progress (CI includes zero). OPSD's ceiling is the

@@ -1,0 +1,1276 @@
+diff --git a/ARC3-Inference/inference/agent/solved_levels.py b/ARC3-Inference/inference/agent/solved_levels.py
+new file mode 100644
+--- /dev/null
++++ b/ARC3-Inference/inference/agent/solved_levels.py
+@@ -0,0 +1,283 @@
++"""Solved-level memory: the facts of every cleared level, and the model's own rule for it, stay in the prompt.
++
++kaggle_submission_franzen lever `solvedmem`. A port of rellik13's M85 (Milestone 2 write-up: the one text
++addition that helped him, 7.14 -> 9.96 on the leaderboard), which in turn answers his transcript finding that
++the agent "entered the level without the rule that solved the previous one and spent 60-100+ minutes
++re-deriving it".
++
++Two changes for Franzen's stack:
++  1. The block reaches the system prompt only when the history trimmer evicts, never at the level-up. Franzen
++     reuses ~93% of prompt tokens from the prefix cache, and editing the system prompt re-prefills the whole
++     conversation. An eviction re-prefills it anyway, and until the first eviction after a level-up the turns
++     that cleared it are still in context. So the pin costs no extra prefill.
++  2. The winning tail is the attempt that cleared the level (its actions after the level's last RESET), not
++     a raw last-30 that can straddle a failed attempt.
++
++Inert unless ARC3_SOLVED_LEVEL_MEMORY is on; tool_agent.py calls install() at import when it is.
++"""
++from __future__ import annotations
++
++import json
++import re
++import threading
++from typing import Any
++
++ACTIONS_KEPT = 30
++REASONING_CHARS = 900
++RULE_CHARS = 600
++FULL_LEVELS = 3
++ASK_TURNS = 2
++HEADER = "=== SOLVED LEVELS (facts from this game + your own conclusions; kept for the whole game) ==="
++FOOTER = "=== END SOLVED LEVELS ==="
++ASK = ("\n\nLEVEL {level} SOLVED. In your reply this turn, before acting, write one short paragraph that starts "
++       "exactly with 'Rule for level {level}:' -- the goal, what each control/action did, and the plan that won "
++       "(at most 5 lines). It is kept for the rest of the game.")
++# Every game's runtime state shares one artifacts dir, so the file is named per game. franzen_solvedmem_eval_v1
++# wrote one shared `solved_levels.json` that each game overwrote, losing the per-game picture.
++RECORDS_SUFFIX = "_solved_levels.json"
++STATE_SUFFIX = "_tool_runtime_state.json"
++
++
++def records_file_name(state_path: Any) -> str:
++    name = getattr(state_path, "name", str(state_path))
++    return (name[:-len(STATE_SUFFIX)] if name.endswith(STATE_SUFFIX) else name.rsplit(".", 1)[0]) + RECORDS_SUFFIX
++
++_LOCK = threading.Lock()
++STATS = {"levels_recorded": 0, "rules_captured": 0, "rules_missing": 0, "asks": 0, "applied": 0,
++         "block_chars_max": 0, "errors": 0, "last_error": ""}
++
++
++def _bump(key: str, value: int = 1) -> None:
++    with _LOCK:
++        STATS[key] += value
++
++
++def message_text(msg: Any) -> str:
++    """Visible text plus stored reasoning of one chat message (either reasoning key spelling)."""
++    if not isinstance(msg, dict):
++        return ""
++    parts: list[str] = []
++    for key in ("content", "reasoning_content", "reasoning"):
++        value = msg.get(key)
++        if isinstance(value, str):
++            parts.append(value)
++        elif isinstance(value, list):
++            parts += [p.get("text", "") for p in value if isinstance(p, dict) and isinstance(p.get("text"), str)]
++    return "\n".join(p for p in parts if p)
++
++
++def level_actions(history_entries: list[Any], level: int) -> tuple[int, list[str]]:
++    """(all actions spent on `level`, the attempt that ended it). history[i].frame is the board AFTER
++    history[i].action, so an action belongs to the level of the frame before it; the seeded first entry has
++    no action. A RESET starts a new attempt, so the winning attempt is what follows the level's last RESET."""
++    total, attempt, prev = 0, [], None
++    for entry in history_entries or []:
++        action = str(getattr(entry, "action", "") or "").strip()
++        if action and prev == level:
++            total += 1
++            if action.upper() == "RESET":
++                attempt = []
++            else:
++                attempt.append(action)
++        frame_level = getattr(getattr(entry, "frame", None), "level", None)
++        if isinstance(frame_level, int):
++            prev = frame_level
++    return total, attempt
++
++
++def find_rule(text: str, level: int) -> str | None:
++    """The model's 'Rule for level N:' statement: its own line if that carries >= 40 chars, else up to five
++    following non-empty lines (a bulleted rule), stopping at a blank line."""
++    match = re.search(r"Rule for level\s*%d\s*:[ \t]*" % int(level), text or "", re.I)
++    if not match:
++        return None
++    lines = text[match.end():].split("\n")
++    first = lines[0].strip()
++    if len(first) >= 40:
++        rule = first
++    else:
++        out = [first] if first else []
++        for line in lines[1:6]:
++            if not line.strip():
++                if out:
++                    break
++                continue
++            out.append(line.strip())
++        rule = " ".join(out)
++    rule = " ".join(rule.split())[:RULE_CHARS]
++    return rule if len(rule) >= 20 else None
++
++
++def render_block(records: list[dict[str, Any]]) -> str:
++    if not records:
++        return ""
++    lines = [HEADER]
++    full_from = max(0, len(records) - FULL_LEVELS)
++    for i, rec in enumerate(records):
++        lines.append(f"Level {rec['level']} - cleared after {rec['n_actions']} actions.")
++        lines.append(f"  Your rule: {rec['rule'] if rec.get('rule') else 'not stated'}")
++        if i >= full_from:
++            tail = rec["attempt"][-ACTIONS_KEPT:]
++            skipped = len(rec["attempt"]) - len(tail)
++            lines.append("  The attempt that cleared it" + (f" (last {len(tail)}; {skipped} earlier omitted)" if skipped else "")
++                         + ": " + (", ".join(tail) if tail else "none recorded"))
++            if rec.get("reasoning"):
++                lines.append("  Your reasoning in the turn that cleared it: " + rec["reasoning"])
++    lines.append("Reuse these where the new level has the same controls; verify with one probe before relying on them.")
++    lines.append(FOOTER)
++    return "\n".join(lines)
++
++
++# ------------------------------------------------------------------------------------------- wiring
++
++def _state(agent: Any) -> dict[str, Any]:
++    state = agent.__dict__.get("_solved_levels")
++    if state is None:
++        state = {"records": [], "base_prompt": None, "applied": "", "file": None}
++        agent.__dict__["_solved_levels"] = state
++    return state
++
++
++def _capture_rules(agent: Any, records: list[dict[str, Any]]) -> bool:
++    """Look for 'Rule for level N:' in the assistant messages (reply text or reasoning) since the ask."""
++    pending = [r for r in records if not r["rule"] and r["asks"] > r["checks"]]
++    if not pending:
++        return False
++    texts = [message_text(m) for m in (getattr(agent, "_history_messages", None) or [])
++             if isinstance(m, dict) and m.get("role") == "assistant"]
++    captured = False
++    for rec in pending:
++        rec["checks"] += 1
++        for text in reversed(texts):
++            rule = find_rule(text, rec["level"])
++            if rule:
++                rec["rule"] = rule
++                captured = True
++                _bump("rules_captured")
++                break
++        if not rec["rule"] and rec["checks"] >= ASK_TURNS:
++            _bump("rules_missing")
++    return captured
++
++
++def _save(agent: Any, state: dict[str, Any]) -> None:
++    runtime_dir = getattr(agent, "_session_runtime_dir", None)
++    if runtime_dir is None or not state.get("file"):
++        return
++    try:
++        doc = {"records": state["records"], "applied": state.get("applied_count", 0),
++               "applied_block_chars": len(state["applied"]), "stats": dict(STATS)}
++        (runtime_dir / state["file"]).write_text(json.dumps(doc, indent=1), encoding="utf-8")
++    except Exception:            # an artifact, never worth interrupting a game for
++        pass
++
++
++def on_prompt(agent: Any, prompt: str, kwargs: dict[str, Any]) -> str:
++    """After the harness builds a turn's opening prompt: record a level just cleared, capture a rule the model
++    has written since it was asked for, and ask (at most ASK_TURNS times) when the newest rule is missing."""
++    state = _state(agent)
++    records = state["records"]
++    changed = _capture_rules(agent, records)
++    summary = kwargs.get("previous_step_summary") or {}
++    level_now = getattr(kwargs.get("current_frame"), "level", None)
++    if summary.get("level_transition") and not summary.get("run_complete") and isinstance(level_now, int):
++        solved = level_now - 1
++        if solved >= 1 and all(r["level"] != solved for r in records):
++            total, attempt = level_actions(kwargs.get("history_entries") or [], solved)
++            reasoning = ""
++            for msg in reversed(getattr(agent, "_history_messages", None) or []):
++                if isinstance(msg, dict) and msg.get("role") == "assistant":
++                    text = " ".join(message_text(msg).split())
++                    if text:
++                        reasoning = text[-REASONING_CHARS:]
++                        break
++            records.append({"level": solved, "n_actions": total, "attempt": attempt, "reasoning": reasoning,
++                            "rule": None, "asks": 0, "checks": 0})
++            _bump("levels_recorded")
++            changed = True
++    last = records[-1] if records else None
++    if last is not None and not last["rule"] and last["asks"] < ASK_TURNS:
++        last["asks"] += 1
++        _bump("asks")
++        prompt += ASK.format(level=last["level"])
++        changed = True
++    if changed:
++        _save(agent, state)
++    return prompt
++
++
++def refresh_system_prompt(agent: Any) -> bool:
++    """Splice the current block into the system prompt if it changed. Only called when an eviction has just
++    invalidated the prefix anyway."""
++    state = _state(agent)
++    block = render_block(state["records"])
++    if block == state["applied"]:
++        return False
++    if state["base_prompt"] is None:
++        state["base_prompt"] = agent._system_prompt
++    agent._system_prompt = state["base_prompt"].rstrip("\n") + ("\n\n" + block if block else "")
++    state["applied"] = block
++    state["applied_count"] = state.get("applied_count", 0) + 1
++    _bump("applied")
++    with _LOCK:
++        STATS["block_chars_max"] = max(STATS["block_chars_max"], len(block))
++    _save(agent, state)
++    return True
++
++
++def install(cls: type, log: Any = None) -> None:
++    """Wrap ToolAgent's prompt builder, trimmer and session reset. Idempotent per class."""
++    if getattr(cls, "_solved_levels_installed", False):
++        return
++    inner_prompt = cls._build_user_prompt
++    inner_trim = cls._trim_messages_for_context
++    inner_session = cls._ensure_session
++
++    def _build_user_prompt(self, action_num, *args, **kwargs):
++        prompt = inner_prompt(self, action_num, *args, **kwargs)
++        try:
++            return on_prompt(self, prompt, kwargs)
++        except Exception as exc:
++            _bump("errors")
++            STATS["last_error"] = f"{type(exc).__name__}: {exc}"[:200]
++            return prompt
++
++    def _trim_messages_for_context(self, messages, *args, **kwargs):
++        result = inner_trim(self, messages, *args, **kwargs)
++        try:
++            # the original's own eviction test: anything dropped invalidates the cached prefix. With compaction
++            # installed underneath, an eviction can also rewrite messages without dropping any, hence `!=`.
++            evicted = len(result) != len(messages) or any(a is not b for a, b in zip(result, messages))
++            if evicted and result and result[0].get("role") == "system" and refresh_system_prompt(self):
++                # re-run the budget with the longer system prompt; it drops more only if it no longer fits
++                result = inner_trim(self, [{**result[0], "content": self._system_prompt}, *result[1:]], *args, **kwargs)
++                if log is not None:
++                    log.info("solved-levels: pinned %d level(s) into the system prompt (%d chars)",
++                             len(_state(self)["records"]), len(_state(self)["applied"]))
++        except Exception as exc:
++            _bump("errors")
++            STATS["last_error"] = f"{type(exc).__name__}: {exc}"[:200]
++        return result
++
++    def _ensure_session(self, state_path):
++        before = getattr(self, "_session_runtime_dir", None)
++        inner_session(self, state_path)
++        if getattr(self, "_session_runtime_dir", None) != before:
++            state = _state(self)
++            if state["base_prompt"] is not None:
++                self._system_prompt = state["base_prompt"]
++            self.__dict__["_solved_levels"] = {"records": [], "base_prompt": None, "applied": "", "file": None}
++        state = _state(self)
++        if not state["file"]:
++            state["file"] = records_file_name(state_path)
++
++    _build_user_prompt.__qualname__ = "solved_levels._build_user_prompt"
++    _trim_messages_for_context.__qualname__ = "solved_levels._trim_messages_for_context"
++    _trim_messages_for_context.__wrapped__ = inner_trim
++    _ensure_session.__qualname__ = "solved_levels._ensure_session"
++    cls._build_user_prompt = _build_user_prompt
++    cls._trim_messages_for_context = _trim_messages_for_context
++    cls._ensure_session = _ensure_session
++    cls._solved_levels_installed = True
++    if log is not None:
++        log.info("solved-levels: installed (ARC3_SOLVED_LEVEL_MEMORY on)")
+diff --git a/ARC3-Inference/inference/agent/compaction.py b/ARC3-Inference/inference/agent/compaction.py
+new file mode 100644
+--- /dev/null
++++ b/ARC3-Inference/inference/agent/compaction.py
+@@ -0,0 +1,214 @@
++"""Eviction-time compaction: when history must be cut, cut the oldest turns' thinking before the turns.
++
++kaggle_submission_franzen lever `compact`. Franzen's trimmer waits until the context passes ~118K tokens, then
++drops the oldest messages whole until ~59K remain. In franzen_baseline_eval_v1 (dc22) that happened 6 times
++in 2 h, 110K -> 50K each time, and the model's own reasoning was 53% of the context. So each eviction throws
++away whole turns -- what was tried, what the code printed -- to make room, mostly, for old thinking.
++
++At an eviction, and only then (the cached prefix is lost anyway, so this costs no extra prefill), this
++lever compacts the history first:
++  * the newest KEEP_REASONING_TOKENS of reasoning, and the newest KEEP_IMAGES board images, stay verbatim;
++  * older assistant turns keep their tool calls (the code the model ran) and lose their thinking; a turn
++    left with nothing gets a one-line stub;
++  * older user openers keep their text and lose their images;
++  * tool results are untouched;
++then drains to the trimmer's own post-eviction target, so evictions do not become more frequent. The same
++token budget then holds several times as many turns of facts. It is the compaction that OpenAI and ARC's
++Astra write-up credit for large gains, done without a model-written summary (Franzen found summaries no
++better). Recent reasoning stays, which Franzen found load-bearing.
++
++Inert unless ARC3_EVICTION_COMPACTION is on; tool_agent.py calls install() at import when it is.
++"""
++from __future__ import annotations
++
++import json
++import threading
++from typing import Any
++
++KEEP_REASONING_TOKENS = 24_000
++KEEP_IMAGES = 4
++KEEP_FULL_OPENERS = 4
++BOILERPLATE_SHARE = 0.5      # an opener line repeated in at least this share of openers is boilerplate
++CHARS_PER_TOKEN = 3.3
++STUB = "[thinking from this earlier turn omitted at a context eviction; its tool calls and results are kept]"
++IMAGE_NOTE = "[board image omitted at a context eviction]"
++BOILERPLATE_NOTE = "[standing instructions omitted here; they are unchanged in the newest messages]"
++REPORT_SUFFIX = "_compaction.json"
++STATE_SUFFIX = "_tool_runtime_state.json"
++
++_LOCK = threading.Lock()
++STATS = {"compactions": 0, "reasoning_chars_stripped": 0, "images_stripped": 0, "stubs": 0, "boilerplate_chars_stripped": 0,
++         "messages_kept_plain": 0, "messages_kept_compacted": 0, "errors": 0, "last_error": ""}
++
++
++def _is_image(part: Any) -> bool:
++    return isinstance(part, dict) and part.get("type") in ("image_url", "image", "input_image")
++
++
++def _reasoning(msg: dict) -> str:
++    for key in ("reasoning_content", "reasoning"):
++        value = msg.get(key)
++        if isinstance(value, str) and value:
++            return value
++    return ""
++
++
++def _text_lines(msg: dict) -> list[str]:
++    content = msg.get("content")
++    if isinstance(content, str):
++        return content.split("\n")
++    return [ln for p in content or [] if isinstance(p, dict) and p.get("type") == "text"
++            for ln in str(p.get("text", "")).split("\n")]
++
++
++def boilerplate_lines(messages: list[dict]) -> set[str]:
++    """Opener lines repeated verbatim in at least BOILERPLATE_SHARE of the user messages: the standing
++    instructions every turn restates. Lines that carry the turn's own facts (actions, outcomes, step) vary."""
++    users = [m for m in messages[1:] if m.get("role") == "user"]
++    if len(users) < 4:
++        return set()
++    seen: dict[str, int] = {}
++    for msg in users:
++        for line in set(_text_lines(msg)):
++            if len(line.strip()) >= 25:
++                seen[line] = seen.get(line, 0) + 1
++    return {line for line, n in seen.items() if n >= BOILERPLATE_SHARE * len(users)}
++
++
++def _strip_boilerplate(msg: dict, boiler: set[str]) -> tuple[dict, int]:
++    content = msg.get("content")
++    parts = [{"type": "text", "text": content}] if isinstance(content, str) else list(content or [])
++    removed, new_parts = 0, []
++    for p in parts:
++        if isinstance(p, dict) and p.get("type") == "text":
++            lines = str(p.get("text", "")).split("\n")
++            kept = [ln for ln in lines if ln not in boiler]
++            removed += sum(len(ln) + 1 for ln in lines if ln in boiler)
++            if len(kept) != len(lines):
++                kept.append(BOILERPLATE_NOTE)
++            new_parts.append({**p, "text": "\n".join(kept)})
++        else:
++            new_parts.append(p)
++    if not removed:
++        return msg, 0
++    return {**msg, "content": new_parts[0]["text"] if isinstance(content, str) else new_parts}, removed
++
++
++def compact(messages: list[dict], keep_reasoning_tokens: int = KEEP_REASONING_TOKENS,
++            keep_images: int = KEEP_IMAGES, keep_full_openers: int = KEEP_FULL_OPENERS) -> tuple[list[dict], dict[str, int]]:
++    """messages[0] is the system message. Returns a new list (inputs are not mutated) and what was stripped."""
++    out = list(messages)
++    budget = keep_reasoning_tokens * CHARS_PER_TOKEN
++    kept_chars, images_seen, stripping, openers_seen = 0, 0, False, 0
++    boiler = boilerplate_lines(messages)
++    stats = {"reasoning_chars_stripped": 0, "images_stripped": 0, "stubs": 0, "boilerplate_chars_stripped": 0}
++    for i in range(len(out) - 1, 0, -1):
++        msg = out[i]
++        role = msg.get("role")
++        if role == "assistant":
++            reasoning = _reasoning(msg)
++            if not reasoning:
++                continue
++            if not stripping and kept_chars + len(reasoning) <= budget:
++                kept_chars += len(reasoning)
++                continue
++            stripping = True          # everything older than the kept window loses its thinking
++            new = {k: v for k, v in msg.items() if k not in ("reasoning_content", "reasoning")}
++            if not new.get("tool_calls") and not new.get("content"):
++                new["content"] = STUB
++                stats["stubs"] += 1
++            stats["reasoning_chars_stripped"] += len(reasoning)
++            out[i] = new
++        elif role == "user":
++            openers_seen += 1
++            if openers_seen <= keep_full_openers:
++                # the newest openers stay exactly as the model last saw them; their images use up the budget
++                if isinstance(msg.get("content"), list):
++                    images_seen += sum(1 for p in msg["content"] if _is_image(p))
++                continue
++            if boiler:
++                msg, removed = _strip_boilerplate(msg, boiler)
++                stats["boilerplate_chars_stripped"] += removed
++            if isinstance(msg.get("content"), list):
++                images = [p for p in msg["content"] if _is_image(p)]
++                if images and images_seen + len(images) > keep_images:
++                    images_seen = keep_images
++                    msg = {**msg, "content": [p for p in msg["content"] if not _is_image(p)]
++                           + [{"type": "text", "text": IMAGE_NOTE}]}
++                    stats["images_stripped"] += len(images)
++                else:
++                    images_seen += len(images)
++            out[i] = msg
++    return out, stats
++
++
++def _report(agent: Any, entry: dict[str, Any]) -> None:
++    state = agent.__dict__.setdefault("_compaction", {"file": None, "events": []})
++    state["events"].append(entry)
++    runtime_dir = getattr(agent, "_session_runtime_dir", None)
++    if runtime_dir is None or not state["file"]:
++        return
++    try:
++        (runtime_dir / state["file"]).write_text(json.dumps({"events": state["events"], "stats": dict(STATS)}, indent=1),
++                                                encoding="utf-8")
++    except Exception:            # an artifact, never worth interrupting a game for
++        pass
++
++
++def install(cls: type, log: Any = None) -> None:
++    """Wrap ToolAgent's trimmer (and session start, for the per-game report). Idempotent per class."""
++    if getattr(cls, "_compaction_installed", False):
++        return
++    inner_trim = cls._trim_messages_for_context
++    inner_session = cls._ensure_session
++
++    def _trim_messages_for_context(self, messages, *args, **kwargs):
++        result = inner_trim(self, messages, *args, **kwargs)
++        if len(result) == len(messages) or len(messages) < 3:
++            return result                        # nothing evicted: the prefix is intact, leave it alone
++        try:
++            compacted, stats = compact(messages)
++            if not any(stats.values()):
++                return result
++            drained = inner_trim(self, compacted, *args, **{**kwargs, "force_drain": True})
++            if len(drained) < 2:
++                return result
++            with _LOCK:
++                STATS["compactions"] += 1
++                STATS["reasoning_chars_stripped"] += stats["reasoning_chars_stripped"]
++                STATS["images_stripped"] += stats["images_stripped"]
++                STATS["stubs"] += stats["stubs"]
++                STATS["boilerplate_chars_stripped"] += stats["boilerplate_chars_stripped"]
++                STATS["messages_kept_plain"] += len(result)
++                STATS["messages_kept_compacted"] += len(drained)
++            _report(self, {"before": len(messages), "plain_trim_kept": len(result), "compacted_kept": len(drained),
++                           **stats})
++            if log is not None:
++                log.info("compaction: eviction keeps %d messages (plain trim: %d)", len(drained), len(result))
++            return drained
++        except Exception as exc:
++            with _LOCK:
++                STATS["errors"] += 1
++                STATS["last_error"] = f"{type(exc).__name__}: {exc}"[:200]
++            return result
++
++    def _ensure_session(self, state_path):
++        before = getattr(self, "_session_runtime_dir", None)
++        inner_session(self, state_path)
++        state = self.__dict__.get("_compaction")
++        if state is None or getattr(self, "_session_runtime_dir", None) != before:
++            state = {"file": None, "events": []}
++            self.__dict__["_compaction"] = state
++        if not state["file"]:
++            name = getattr(state_path, "name", str(state_path))
++            stem = name[:-len(STATE_SUFFIX)] if name.endswith(STATE_SUFFIX) else name.rsplit(".", 1)[0]
++            state["file"] = stem + REPORT_SUFFIX
++
++    _trim_messages_for_context.__qualname__ = "compaction._trim_messages_for_context"
++    _trim_messages_for_context.__wrapped__ = inner_trim
++    _ensure_session.__qualname__ = "compaction._ensure_session"
++    cls._trim_messages_for_context = _trim_messages_for_context
++    cls._ensure_session = _ensure_session
++    cls._compaction_installed = True
++    if log is not None:
++        log.info("compaction: installed (ARC3_EVICTION_COMPACTION on)")
+diff --git a/ARC3-Inference/inference/agent/priority_index.py b/ARC3-Inference/inference/agent/priority_index.py
+new file mode 100644
+--- /dev/null
++++ b/ARC3-Inference/inference/agent/priority_index.py
+@@ -0,0 +1,110 @@
++"""Index scheduling: hand a free stream to the waiting game with the best expected score per token.
++
++kaggle_submission_franzen lever `schedidx`. Franzen's gate gives a freed slot to the waiting game with the highest
++priority_value(): (what this level banks + a fixed continuation value) x a heuristic chance that decays with the
++tokens already spent on the level. This lever replaces that value, at the gate only, with a Gittins-style index:
++the best expected score per token over horizons of 20k-320k tokens, given the level being played, the game's level
++count and the tokens spent on this level. It is computed offline (scheduler_replay.py --table-out) from the level
++costs of our logged Franzen-stack runs, pooled by level number with no game identity, as the 110 unseen games
++require. Horizons that cannot finish before the run's deadline are dropped, which takes the place of the tail fade.
++
++Unchanged: games that have not started still outrank every resumed game (the untrimmed band), handover still
++happens only at evictions, and the server-side request priority keeps its bands.
++
++Not adopted after replay (scheduler_replay.py --ideas, 2026-10-05): scaling by the game's own pace (-1.7 / -2.1
++score at 50 / 100 in flight) and taking a slot back from a collapsed game before its eviction (-0.1 to -1.3).
++
++Inert unless ARC3_PRIORITY_INDEX is on; tool_agent.py calls install() at import when it is.
++"""
++from __future__ import annotations
++
++import bisect
++import json
++import math
++import os
++import threading
++from pathlib import Path
++from typing import Any
++
++TABLE_FILE = "priority_index_table.json"
++# score per token is ~1e-4..1e-3; as an integer priority that is ~100..1000, the same range priority_value()
++# produces, far below the 500k endgame offset and the 1M bands
++SCALE = 1e6
++# tokens one admitted stream generates per second (measured 662 tok/s at 8.6 running in the 2-pass rerun)
++DEFAULT_STREAM_TPS = 75.0
++
++_LOCK = threading.Lock()
++STATS = {"priced": 0, "horizon_capped": 0, "errors": 0, "last_error": ""}
++# the counters live in this process only, so the run's log carries them: one line per LOG_EVERY prices
++LOG_EVERY = 500
++
++
++def _bump(key: str) -> int:
++    with _LOCK:
++        STATS[key] += 1
++        return STATS[key]
++
++
++class IndexTable:
++    def __init__(self, data: dict[str, Any]):
++        self.horizons = [float(h) for h in data["horizons"]]
++        self.buckets = [float(b) for b in data["buckets"]]
++        self.rate = {tuple(int(x) for x in key.split(",")): [float(r) for r in rates]
++                     for key, rates in data["rate"].items()}
++        bad = [k for k, r in self.rate.items() if len(r) != len(self.horizons) or not all(math.isfinite(x) and x >= 0 for x in r)]
++        if bad or not self.rate:
++            raise ValueError(f"priority index table is malformed ({len(bad)} bad cells)")
++
++    def value(self, level: int, total_levels: int, tokens_on_level: float, horizon_left: float = math.inf) -> float:
++        """Best expected score per token over the horizons that still fit before the deadline (the shortest
++        always counts), interpolated in the tokens already spent on this level."""
++        L = min(10, max(6, int(total_levels)))
++        lvl = min(max(1, int(level)), L)
++        usable = [k for k, h in enumerate(self.horizons) if h <= horizon_left] or [0]
++        s = max(0.0, float(tokens_on_level))
++        b = max(0, bisect.bisect_right(self.buckets, s) - 1)
++        lo = max(self.rate[L, lvl, b][k] for k in usable)
++        if b + 1 >= len(self.buckets):
++            return lo
++        hi = max(self.rate[L, lvl, b + 1][k] for k in usable)
++        x = (s - self.buckets[b]) / (self.buckets[b + 1] - self.buckets[b])
++        return lo + (hi - lo) * x
++
++
++def load_table(path: Path | None = None) -> IndexTable:
++    return IndexTable(json.loads((path or Path(__file__).with_name(TABLE_FILE)).read_text(encoding="utf-8")))
++
++
++def install(gate_cls: type, log: Any = None) -> None:
++    """Replace _PriorityGate._snapshot_priority. Idempotent per class. Any failure falls back to Franzen's value."""
++    if getattr(gate_cls, "_priority_index_installed", False):
++        return
++    table = load_table()
++    tps = float(os.environ.get("ARC3_PRIORITY_INDEX_STREAM_TPS", "") or DEFAULT_STREAM_TPS)
++    inner = gate_cls._snapshot_priority
++
++    def _snapshot_priority(self, snapshot, now):
++        try:
++            deadline = getattr(self, "_clock_deadline", None)
++            horizon = math.inf if deadline is None else max(0.0, deadline - now) * tps
++            if horizon < table.horizons[-1]:
++                _bump("horizon_capped")
++            total = getattr(snapshot, "total_levels", None) or 10
++            value = table.value(snapshot.level, total, snapshot.tokens, horizon)
++            if _bump("priced") % LOG_EVERY == 0 and log is not None:
++                log.warning("priority index: %d priced, %d horizon-capped, %d fell back (%s)", STATS["priced"],
++                            STATS["horizon_capped"], STATS["errors"], STATS["last_error"] or "no error")
++            return max(1, int(value * SCALE))
++        except Exception as exc:
++            if _bump("errors") == 1 and log is not None:
++                log.warning("priority index: first fallback to Franzen's value: %s: %s", type(exc).__name__, exc)
++            STATS["last_error"] = f"{type(exc).__name__}: {exc}"[:200]
++            return inner(self, snapshot, now)
++
++    _snapshot_priority.__qualname__ = "priority_index._snapshot_priority"
++    _snapshot_priority.__wrapped__ = inner
++    gate_cls._snapshot_priority = _snapshot_priority
++    gate_cls._priority_index_installed = True
++    if log is not None:
++        log.warning("priority index: installed (ARC3_PRIORITY_INDEX on, %d cells, %.0f tok/s per stream)",
++                    len(table.rate), tps)
+diff --git a/ARC3-Inference/inference/agent/priority_index_table.json b/ARC3-Inference/inference/agent/priority_index_table.json
+new file mode 100644
+--- /dev/null
++++ b/ARC3-Inference/inference/agent/priority_index_table.json
+@@ -0,0 +1,442 @@
++{"method": "max over horizons H of E[score gained in the next H tokens] / H, Monte Carlo over Kaplan-Meier level costs pooled by level number (kaggle_submission_franzen/scheduler_replay.py)", "horizons": [20000.0, 40000.0, 80000.0, 160000.0, 320000.0], "buckets": [0, 10000.0, 20000.0, 35000.0, 50000.0, 70000.0, 95000.0, 125000.0, 160000.0, 200000.0, 260000.0], "rate": {
++  "6,1,0": [0.00017821, 0.00021262, 0.00025519, 0.00030298, 0.00021274],
++  "6,1,1": [0.00019339, 0.0002161, 0.00026402, 0.00030813, 0.00021475],
++  "6,1,2": [0.00015167, 0.00018807, 0.00024662, 0.0002936, 0.00020897],
++  "6,1,3": [0.00015351, 0.00018887, 0.00025171, 0.00029477, 0.0002071],
++  "6,1,4": [0.00017744, 0.00021509, 0.00025847, 0.00029211, 0.000201],
++  "6,1,5": [0.00019988, 0.0002264, 0.00025476, 0.00027056, 0.00017885],
++  "6,1,6": [0.00017375, 0.00016676, 0.00017265, 0.0001771, 0.00011185],
++  "6,1,7": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "6,1,8": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "6,1,9": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "6,1,10": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "6,2,0": [0.00024619, 0.00028997, 0.00032421, 0.00033195, 0.00020557],
++  "6,2,1": [0.0002725, 0.00028256, 0.0003147, 0.00031253, 0.00019361],
++  "6,2,2": [0.00021982, 0.00023943, 0.0002886, 0.00029577, 0.00018398],
++  "6,2,3": [0.00014143, 0.00018414, 0.00023589, 0.00024905, 0.00015493],
++  "6,2,4": [0.00015464, 0.00020616, 0.00024488, 0.00024214, 0.00014641],
++  "6,2,5": [0.00020304, 0.00020807, 0.0002207, 0.00020262, 0.0001175],
++  "6,2,6": [5.6548e-05, 0.0001033, 0.00010848, 9.9107e-05, 5.6659e-05],
++  "6,2,7": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "6,2,8": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "6,2,9": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "6,2,10": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "6,3,0": [0.00042696, 0.00045613, 0.00045629, 0.00038556, 0.00021106],
++  "6,3,1": [0.00053881, 0.00051435, 0.00047432, 0.00038165, 0.00020532],
++  "6,3,2": [0.00042452, 0.00044664, 0.00043726, 0.00036086, 0.0001954],
++  "6,3,3": [0.00035577, 0.00035637, 0.00039121, 0.00032246, 0.00017432],
++  "6,3,4": [0.00025048, 0.00032485, 0.00034582, 0.00028301, 0.00015069],
++  "6,3,5": [0.00035315, 0.00036473, 0.00031464, 0.0002383, 0.00012469],
++  "6,3,6": [0.00018143, 0.00012869, 9.9271e-05, 6.7165e-05, 3.4531e-05],
++  "6,3,7": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "6,3,8": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "6,3,9": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "6,3,10": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "6,4,0": [0.00051869, 0.00050592, 0.00046725, 0.00034597, 0.00017909],
++  "6,4,1": [0.00054042, 0.00052051, 0.00049025, 0.00035101, 0.00018006],
++  "6,4,2": [0.00042423, 0.00045801, 0.00045354, 0.00033663, 0.00017291],
++  "6,4,3": [0.00051429, 0.00047223, 0.0004783, 0.00033085, 0.00016842],
++  "6,4,4": [0.00041405, 0.0004994, 0.00046738, 0.00031386, 0.00015878],
++  "6,4,5": [0.00061625, 0.00051265, 0.00044546, 0.00028018, 0.00014109],
++  "6,4,6": [0.0003194, 0.00025214, 0.00019545, 0.00012254, 6.1603e-05],
++  "6,4,7": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "6,4,8": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "6,4,9": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "6,4,10": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "6,5,0": [0.00043083, 0.00047342, 0.00043374, 0.0002558, 0.00012801],
++  "6,5,1": [0.00059036, 0.00048854, 0.00042314, 0.00024344, 0.00012172],
++  "6,5,2": [0.00054565, 0.00046845, 0.00041356, 0.00023272, 0.00011636],
++  "6,5,3": [0.00032696, 0.00046295, 0.0003422, 0.00018811, 9.4055e-05],
++  "6,5,4": [0.00050595, 0.00045527, 0.00030237, 0.00016266, 8.1328e-05],
++  "6,5,5": [0.00036589, 0.00023777, 0.00014174, 7.2656e-05, 3.6328e-05],
++  "6,5,6": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "6,5,7": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "6,5,8": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "6,5,9": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "6,5,10": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "6,6,0": [0.00047, 0.00046911, 0.00031723, 0.0001658, 8.2902e-05],
++  "6,6,1": [0.00051393, 0.00047429, 0.00031509, 0.00016246, 8.1228e-05],
++  "6,6,2": [0.000675, 0.00051036, 0.00032214, 0.00016107, 8.0536e-05],
++  "6,6,3": [0.00069036, 0.00050089, 0.00029821, 0.00014911, 7.4554e-05],
++  "6,6,4": [0.00059679, 0.000475, 0.00026714, 0.00013357, 6.6786e-05],
++  "6,6,5": [0.00061429, 0.00040607, 0.00020304, 0.00010152, 5.0759e-05],
++  "6,6,6": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "6,6,7": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "6,6,8": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "6,6,9": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "6,6,10": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "7,1,0": [0.00013446, 0.00015571, 0.00019204, 0.00024567, 0.00019922],
++  "7,1,1": [0.00014612, 0.00015585, 0.00019433, 0.00023959, 0.00019269],
++  "7,1,2": [0.00012188, 0.00014944, 0.00019058, 0.00024153, 0.00019487],
++  "7,1,3": [0.00011067, 0.00014225, 0.00018727, 0.00023494, 0.00018735],
++  "7,1,4": [0.00013424, 0.00016663, 0.00020088, 0.00023761, 0.00018451],
++  "7,1,5": [0.00014536, 0.00017268, 0.00019504, 0.00022561, 0.00016876],
++  "7,1,6": [0.00012911, 0.00012165, 0.00012855, 0.00014444, 0.00010208],
++  "7,1,7": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "7,1,8": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "7,1,9": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "7,1,10": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "7,2,0": [0.00017839, 0.00021402, 0.00024642, 0.00027893, 0.00019262],
++  "7,2,1": [0.00020893, 0.00022085, 0.0002492, 0.00027017, 0.00018525],
++  "7,2,2": [0.00017121, 0.00017935, 0.00021958, 0.00025117, 0.00017314],
++  "7,2,3": [0.00011036, 0.00014237, 0.00019298, 0.00022085, 0.00015176],
++  "7,2,4": [0.0001133, 0.0001608, 0.00018969, 0.00020814, 0.00014075],
++  "7,2,5": [0.00014879, 0.0001477, 0.00016225, 0.00016627, 0.00010773],
++  "7,2,6": [4.058e-05, 7.3214e-05, 7.8214e-05, 8.1512e-05, 5.2994e-05],
++  "7,2,7": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "7,2,8": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "7,2,9": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "7,2,10": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "7,3,0": [0.00033692, 0.00035627, 0.00036268, 0.00034401, 0.00020403],
++  "7,3,1": [0.00039862, 0.00037638, 0.00036377, 0.0003394, 0.00019804],
++  "7,3,2": [0.00031853, 0.00032884, 0.00034364, 0.00032176, 0.0001886],
++  "7,3,3": [0.00026728, 0.00027029, 0.00030188, 0.00028482, 0.00016777],
++  "7,3,4": [0.00019138, 0.00024516, 0.00026538, 0.00025125, 0.00014502],
++  "7,3,5": [0.00027438, 0.00027411, 0.00024807, 0.00021589, 0.00012063],
++  "7,3,6": [0.00012982, 9.4509e-05, 7.6897e-05, 6.0156e-05, 3.2193e-05],
++  "7,3,7": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "7,3,8": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "7,3,9": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "7,3,10": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "7,4,0": [0.00039018, 0.0003808, 0.00039172, 0.00034214, 0.00018628],
++  "7,4,1": [0.00042022, 0.00040368, 0.00040413, 0.00033609, 0.000181],
++  "7,4,2": [0.00032259, 0.00035971, 0.00039006, 0.00033086, 0.00017823],
++  "7,4,3": [0.00038254, 0.00036489, 0.00039382, 0.00032205, 0.00017141],
++  "7,4,4": [0.0003367, 0.00040359, 0.00039936, 0.00031526, 0.00016581],
++  "7,4,5": [0.00046808, 0.00039781, 0.00038169, 0.00028143, 0.00014545],
++  "7,4,6": [0.00024576, 0.00018712, 0.00016633, 0.00012321, 6.3616e-05],
++  "7,4,7": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "7,4,8": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "7,4,9": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "7,4,10": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "7,5,0": [0.00032558, 0.00039594, 0.00042026, 0.0002898, 0.0001475],
++  "7,5,1": [0.00046866, 0.00041478, 0.00041565, 0.00027872, 0.00014143],
++  "7,5,2": [0.00042121, 0.00039748, 0.00039952, 0.00026429, 0.00013371],
++  "7,5,3": [0.00024295, 0.00036781, 0.00033112, 0.00021391, 0.00010801],
++  "7,5,4": [0.00039558, 0.0003833, 0.00031612, 0.00019081, 9.5857e-05],
++  "7,5,5": [0.00028473, 0.00021228, 0.0001475, 8.3571e-05, 4.1942e-05],
++  "7,5,6": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "7,5,7": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "7,5,8": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "7,5,9": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "7,5,10": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "7,6,0": [0.00042563, 0.00049951, 0.00042627, 0.00025003, 0.00012521],
++  "7,6,1": [0.00050804, 0.00054243, 0.00042903, 0.00024703, 0.00012359],
++  "7,6,2": [0.00065214, 0.00058797, 0.00043559, 0.00023959, 0.0001198],
++  "7,6,3": [0.00065781, 0.00057855, 0.00041254, 0.0002253, 0.00011265],
++  "7,6,4": [0.00056781, 0.00056554, 0.00038347, 0.00020392, 0.00010196],
++  "7,6,5": [0.00062701, 0.00050991, 0.00029839, 0.00015498, 7.7489e-05],
++  "7,6,6": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "7,6,7": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "7,6,8": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "7,6,9": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "7,6,10": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "7,7,0": [0.00049313, 0.0004275, 0.00026891, 0.0001384, 6.9199e-05],
++  "7,7,1": [0.00041937, 0.00035547, 0.00025242, 0.00012621, 6.3105e-05],
++  "7,7,2": [0.000585, 0.00040078, 0.00024578, 0.00012289, 6.1445e-05],
++  "7,7,3": [0.00031687, 0.00028391, 0.00019844, 9.9219e-05, 4.9609e-05],
++  "7,7,4": [0.00031187, 0.00034109, 0.00017055, 8.5273e-05, 4.2637e-05],
++  "7,7,5": [0.00048562, 0.00024281, 0.00012141, 6.0703e-05, 3.0352e-05],
++  "7,7,6": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "7,7,7": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "7,7,8": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "7,7,9": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "7,7,10": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "8,1,0": [0.00010312, 0.00012227, 0.00015227, 0.00019905, 0.00018321],
++  "8,1,1": [0.00010965, 0.00012142, 0.00015145, 0.0001946, 0.00018259],
++  "8,1,2": [9.2569e-05, 0.00011411, 0.00014883, 0.00019514, 0.00018062],
++  "8,1,3": [8.7222e-05, 0.0001096, 0.00014401, 0.00018894, 0.00017429],
++  "8,1,4": [0.00010257, 0.00012663, 0.00015438, 0.00019606, 0.00017441],
++  "8,1,5": [0.00011396, 0.00013134, 0.00015134, 0.00018297, 0.00015695],
++  "8,1,6": [0.00010181, 9.5417e-05, 9.8828e-05, 0.00011464, 9.4208e-05],
++  "8,1,7": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "8,1,8": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "8,1,9": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "8,1,10": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "8,2,0": [0.00014122, 0.0001709, 0.00018912, 0.00022856, 0.00018074],
++  "8,2,1": [0.00016007, 0.00017212, 0.00019543, 0.00022822, 0.00017614],
++  "8,2,2": [0.00013663, 0.00014457, 0.00017555, 0.00020664, 0.00016219],
++  "8,2,3": [8e-05, 0.00011059, 0.00014721, 0.00017962, 0.00014312],
++  "8,2,4": [8.4965e-05, 0.00012, 0.00013908, 0.00016342, 0.00012746],
++  "8,2,5": [0.00011931, 0.00011979, 0.0001301, 0.00014126, 0.00010329],
++  "8,2,6": [3.0903e-05, 5.6076e-05, 6.2734e-05, 6.921e-05, 5.1461e-05],
++  "8,2,7": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "8,2,8": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "8,2,9": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "8,2,10": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "8,3,0": [0.00026267, 0.00027845, 0.00028645, 0.00030041, 0.00019864],
++  "8,3,1": [0.00031278, 0.00029444, 0.00028997, 0.00029142, 0.00019175],
++  "8,3,2": [0.00025323, 0.0002609, 0.00027268, 0.00028067, 0.00018171],
++  "8,3,3": [0.00020108, 0.00020946, 0.00024082, 0.00025183, 0.00016834],
++  "8,3,4": [0.00013872, 0.0001909, 0.00020896, 0.00021641, 0.00014212],
++  "8,3,5": [0.00020441, 0.00020793, 0.00018996, 0.00018329, 0.00011416],
++  "8,3,6": [9.9965e-05, 7.1476e-05, 5.9583e-05, 5.2396e-05, 3.0972e-05],
++  "8,3,7": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "8,3,8": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "8,3,9": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "8,3,10": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "8,4,0": [0.00030687, 0.00030429, 0.00032134, 0.0003156, 0.00018752],
++  "8,4,1": [0.00034021, 0.0003224, 0.00033618, 0.00031395, 0.00018521],
++  "8,4,2": [0.00024885, 0.00028187, 0.00030944, 0.00030615, 0.00018273],
++  "8,4,3": [0.00031035, 0.00029517, 0.00032784, 0.00030656, 0.0001777],
++  "8,4,4": [0.00024392, 0.0002999, 0.000309, 0.00028391, 0.00016359],
++  "8,4,5": [0.00036153, 0.00030502, 0.00030701, 0.00026219, 0.00014703],
++  "8,4,6": [0.00019017, 0.00014891, 0.00013945, 0.00012031, 6.7005e-05],
++  "8,4,7": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "8,4,8": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "8,4,9": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "8,4,10": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "8,5,0": [0.00025281, 0.0003137, 0.00035582, 0.00029657, 0.0001616],
++  "8,5,1": [0.00036049, 0.00032602, 0.00036149, 0.00028933, 0.0001548],
++  "8,5,2": [0.000345, 0.00032991, 0.00035763, 0.00027806, 0.00014773],
++  "8,5,3": [0.00019257, 0.00029667, 0.00029808, 0.00022778, 0.00012044],
++  "8,5,4": [0.0003117, 0.00031936, 0.00028728, 0.0002009, 0.00010469],
++  "8,5,5": [0.0002358, 0.00017467, 0.00014255, 9.1398e-05, 4.7081e-05],
++  "8,5,6": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "8,5,7": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "8,5,8": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "8,5,9": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "8,5,10": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "8,6,0": [0.00036486, 0.00043201, 0.00043049, 0.00030296, 0.00015634],
++  "8,6,1": [0.00039955, 0.00045194, 0.00043105, 0.00029452, 0.00015134],
++  "8,6,2": [0.00054361, 0.00050587, 0.00044673, 0.00028984, 0.00014792],
++  "8,6,3": [0.00052771, 0.00049997, 0.00043484, 0.00027215, 0.00013847],
++  "8,6,4": [0.00046819, 0.00049304, 0.00040722, 0.00024778, 0.00012523],
++  "8,6,5": [0.00050976, 0.00044698, 0.00031984, 0.00019025, 9.6029e-05],
++  "8,6,6": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "8,6,7": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "8,6,8": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "8,6,9": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "8,6,10": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "8,7,0": [0.0004775, 0.0004928, 0.0003832, 0.00022793, 0.00011478],
++  "8,7,1": [0.00035042, 0.00038118, 0.00035057, 0.00020723, 0.00010462],
++  "8,7,2": [0.00056094, 0.00047648, 0.00036141, 0.00020779, 0.0001041],
++  "8,7,3": [0.00028649, 0.00032674, 0.00029776, 0.0001694, 8.4701e-05],
++  "8,7,4": [0.00030545, 0.00037811, 0.00025878, 0.00014251, 7.1257e-05],
++  "8,7,5": [0.0004433, 0.00030609, 0.00018756, 0.00010111, 5.0553e-05],
++  "8,7,6": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "8,7,7": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "8,7,8": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "8,7,9": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "8,7,10": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "8,8,0": [0.00035472, 0.00041986, 0.00024736, 0.00013889, 6.9444e-05],
++  "8,8,1": [0.00042917, 0.00043542, 0.00024201, 0.00013889, 6.9444e-05],
++  "8,8,2": [0.00070167, 0.00039903, 0.00027778, 0.00013889, 6.9444e-05],
++  "8,8,3": [0.00042111, 0.00034667, 0.00027778, 0.00013889, 6.9444e-05],
++  "8,8,4": [0.00021083, 0.00022, 0.00027778, 0.00013889, 6.9444e-05],
++  "8,8,5": [0.000275, 0.00055556, 0.00027778, 0.00013889, 6.9444e-05],
++  "8,8,6": [0.0011111, 0.00055556, 0.00027778, 0.00013889, 6.9444e-05],
++  "8,8,7": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "8,8,8": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "8,8,9": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "8,8,10": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "9,1,0": [8.625e-05, 0.00010238, 0.00012309, 0.00016063, 0.00015653],
++  "9,1,1": [8.9722e-05, 9.8375e-05, 0.00012591, 0.00016211, 0.00015943],
++  "9,1,2": [7.6472e-05, 9.2153e-05, 0.0001155, 0.00015557, 0.00015404],
++  "9,1,3": [6.6944e-05, 8.5181e-05, 0.00011385, 0.00015125, 0.00014992],
++  "9,1,4": [8.25e-05, 9.9542e-05, 0.00012263, 0.00015856, 0.00015107],
++  "9,1,5": [9.0889e-05, 0.00010644, 0.00012222, 0.00015049, 0.00014034],
++  "9,1,6": [7.9694e-05, 7.5333e-05, 7.8611e-05, 9.0125e-05, 7.9851e-05],
++  "9,1,7": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "9,1,8": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "9,1,9": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "9,1,10": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "9,2,0": [0.00011556, 0.0001359, 0.0001545, 0.00018567, 0.0001603],
++  "9,2,1": [0.00013011, 0.000137, 0.0001543, 0.00018094, 0.00015552],
++  "9,2,2": [0.00010311, 0.00010972, 0.00013466, 0.00016326, 0.00014559],
++  "9,2,3": [6.4667e-05, 8.7167e-05, 0.00011544, 0.00014209, 0.00012508],
++  "9,2,4": [7.0083e-05, 9.6181e-05, 0.00011334, 0.00013277, 0.00011352],
++  "9,2,5": [9.0833e-05, 9.3083e-05, 0.00010226, 0.00010982, 8.9125e-05],
++  "9,2,6": [2.6861e-05, 4.8208e-05, 5.0882e-05, 5.5361e-05, 4.4965e-05],
++  "9,2,7": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "9,2,8": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "9,2,9": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "9,2,10": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "9,3,0": [0.0001995, 0.00021374, 0.00022299, 0.00023808, 0.00017908],
++  "9,3,1": [0.00024961, 0.00024053, 0.00023915, 0.0002457, 0.00017866],
++  "9,3,2": [0.00020336, 0.00020796, 0.00021572, 0.0002251, 0.00016742],
++  "9,3,3": [0.00016394, 0.00016778, 0.00019274, 0.00020432, 0.00015113],
++  "9,3,4": [0.00011972, 0.00015467, 0.00016874, 0.00017966, 0.0001312],
++  "9,3,5": [0.00017133, 0.00017106, 0.00015576, 0.00015467, 0.00010794],
++  "9,3,6": [7.2722e-05, 5.1542e-05, 4.391e-05, 3.9545e-05, 2.6472e-05],
++  "9,3,7": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "9,3,8": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "9,3,9": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "9,3,10": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "9,4,0": [0.00024031, 0.00023585, 0.00025373, 0.00025717, 0.00017669],
++  "9,4,1": [0.00026547, 0.00025258, 0.00026469, 0.00025548, 0.00017455],
++  "9,4,2": [0.00019542, 0.00021664, 0.0002463, 0.00024729, 0.00016948],
++  "9,4,3": [0.00024008, 0.0002239, 0.00025278, 0.00024354, 0.00016324],
++  "9,4,4": [0.00019889, 0.00024385, 0.00025101, 0.00023741, 0.00015602],
++  "9,4,5": [0.00029517, 0.00024635, 0.00024762, 0.00022257, 0.00014264],
++  "9,4,6": [0.00014964, 0.00011537, 0.00010763, 9.5951e-05, 6.1139e-05],
++  "9,4,7": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "9,4,8": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "9,4,9": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "9,4,10": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "9,5,0": [0.00020506, 0.00024953, 0.00028394, 0.00025106, 0.00015782],
++  "9,5,1": [0.00028983, 0.00027054, 0.00029461, 0.00024846, 0.00015322],
++  "9,5,2": [0.00027706, 0.0002585, 0.00028481, 0.00023598, 0.00014403],
++  "9,5,3": [0.00015661, 0.00023499, 0.00023276, 0.00019011, 0.00011501],
++  "9,5,4": [0.00025572, 0.00024593, 0.00022392, 0.00017275, 0.0001021],
++  "9,5,5": [0.00018717, 0.00014024, 0.00011469, 8.1868e-05, 4.6682e-05],
++  "9,5,6": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "9,5,7": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "9,5,8": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "9,5,9": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "9,5,10": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "9,6,0": [0.00028861, 0.00034913, 0.00034821, 0.00027218, 0.00015983],
++  "9,6,1": [0.00032633, 0.00036967, 0.0003524, 0.00027055, 0.00015735],
++  "9,6,2": [0.00042281, 0.0004041, 0.00036536, 0.00027217, 0.0001556],
++  "9,6,3": [0.00042617, 0.00040086, 0.00035512, 0.00025591, 0.00014444],
++  "9,6,4": [0.00036897, 0.00037818, 0.00032235, 0.00022907, 0.00012698],
++  "9,6,5": [0.00040456, 0.00036622, 0.00026568, 0.00018161, 9.8974e-05],
++  "9,6,6": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "9,6,7": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "9,6,8": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "9,6,9": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "9,6,10": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "9,7,0": [0.00036694, 0.000395, 0.00031938, 0.00023746, 0.00012953],
++  "9,7,1": [0.00028756, 0.00031256, 0.0002883, 0.00021562, 0.00011856],
++  "9,7,2": [0.00045336, 0.00039236, 0.00030519, 0.00022068, 0.00011884],
++  "9,7,3": [0.00022247, 0.00025343, 0.00024398, 0.00017494, 9.3719e-05],
++  "9,7,4": [0.00024881, 0.00030415, 0.00021612, 0.00015294, 8.1203e-05],
++  "9,7,5": [0.000361, 0.00025283, 0.00016101, 0.00011183, 5.7839e-05],
++  "9,7,6": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "9,7,7": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "9,7,8": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "9,7,9": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "9,7,10": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "9,8,0": [0.00028956, 0.00033267, 0.00023401, 0.0001898, 9.9134e-05],
++  "9,8,1": [0.00034622, 0.00034454, 0.00023567, 0.00018927, 9.9243e-05],
++  "9,8,2": [0.00056467, 0.00032585, 0.00026597, 0.00019142, 9.879e-05],
++  "9,8,3": [0.00033044, 0.00027722, 0.00025503, 0.00019205, 9.9587e-05],
++  "9,8,4": [0.00019244, 0.00018467, 0.0002491, 0.0001997, 9.9852e-05],
++  "9,8,5": [0.00021511, 0.00044444, 0.00026035, 0.00019899, 9.9493e-05],
++  "9,8,6": [0.00088889, 0.00044444, 0.00028735, 0.00019855, 9.9274e-05],
++  "9,8,7": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "9,8,8": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "9,8,9": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "9,8,10": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "9,9,0": [0.0, 6.2625e-05, 9.9187e-05, 8.7719e-05, 4.3859e-05],
++  "9,9,1": [0.0, 6.5125e-05, 0.00013619, 8.625e-05, 4.3125e-05],
++  "9,9,2": [0.0001175, 0.00012112, 0.000137, 8.7031e-05, 4.3516e-05],
++  "9,9,3": [0.00012575, 0.000127, 0.00017813, 8.9063e-05, 4.4531e-05],
++  "9,9,4": [0.00014, 0.00023737, 0.00016375, 8.1875e-05, 4.0937e-05],
++  "9,9,5": [0.000396, 0.00029463, 0.00014731, 7.3656e-05, 3.6828e-05],
++  "9,9,6": [0.00033, 0.000165, 8.25e-05, 4.125e-05, 2.0625e-05],
++  "9,9,7": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "9,9,8": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "9,9,9": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "9,9,10": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "10,1,0": [6.7364e-05, 8.0364e-05, 9.9233e-05, 0.00013128, 0.00013139],
++  "10,1,1": [7.3e-05, 8.1239e-05, 9.9409e-05, 0.00013057, 0.00013011],
++  "10,1,2": [6.0773e-05, 7.4784e-05, 9.6767e-05, 0.00012723, 0.00013049],
++  "10,1,3": [5.5682e-05, 7.0011e-05, 9.1301e-05, 0.00012308, 0.00012589],
++  "10,1,4": [6.8136e-05, 8.3034e-05, 0.00010227, 0.00012999, 0.00012472],
++  "10,1,5": [7.4977e-05, 8.558e-05, 9.5864e-05, 0.00011688, 0.00011079],
++  "10,1,6": [6.8136e-05, 6.6466e-05, 6.8068e-05, 8.0509e-05, 7.178e-05],
++  "10,1,7": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "10,1,8": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "10,1,9": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "10,1,10": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "10,2,0": [9.2045e-05, 0.00011142, 0.00012527, 0.00015079, 0.000136],
++  "10,2,1": [0.00010836, 0.00011518, 0.00013018, 0.0001502, 0.00013025],
++  "10,2,2": [8.6977e-05, 9.117e-05, 0.00011109, 0.00013311, 0.00011915],
++  "10,2,3": [5.7682e-05, 7.2545e-05, 9.4341e-05, 0.00011589, 0.00010483],
++  "10,2,4": [6.1409e-05, 8.3841e-05, 9.9358e-05, 0.00011313, 9.7741e-05],
++  "10,2,5": [7.6227e-05, 7.542e-05, 8.1528e-05, 8.9844e-05, 7.6327e-05],
++  "10,2,6": [2.1318e-05, 3.8557e-05, 4.0409e-05, 4.4526e-05, 3.6372e-05],
++  "10,2,7": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "10,2,8": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "10,2,9": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "10,2,10": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "10,3,0": [0.00016975, 0.00017748, 0.00018501, 0.00019896, 0.00015464],
++  "10,3,1": [0.00020014, 0.00019016, 0.00019083, 0.00020004, 0.00015347],
++  "10,3,2": [0.00016916, 0.00017073, 0.00017995, 0.00018659, 0.00014513],
++  "10,3,3": [0.00013545, 0.00013451, 0.00015719, 0.00016686, 0.00012978],
++  "10,3,4": [0.0001005, 0.000128, 0.00013918, 0.00014872, 0.00011464],
++  "10,3,5": [0.00013625, 0.00014095, 0.00012645, 0.00012416, 9.3097e-05],
++  "10,3,6": [6.1273e-05, 4.4784e-05, 3.8176e-05, 3.5065e-05, 2.5048e-05],
++  "10,3,7": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "10,3,8": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "10,3,9": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "10,3,10": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "10,4,0": [0.00019618, 0.00019517, 0.00020875, 0.00021375, 0.00015674],
++  "10,4,1": [0.00021598, 0.00021407, 0.00022402, 0.00021434, 0.00015515],
++  "10,4,2": [0.00015641, 0.00017911, 0.00020167, 0.0002006, 0.00014796],
++  "10,4,3": [0.00019259, 0.00018698, 0.00021059, 0.0002006, 0.00014558],
++  "10,4,4": [0.00015984, 0.00019575, 0.00020248, 0.00019384, 0.00013859],
++  "10,4,5": [0.00023841, 0.00020223, 0.00020145, 0.00017896, 0.00012445],
++  "10,4,6": [0.00012477, 9.6136e-05, 8.7784e-05, 7.8554e-05, 5.4378e-05],
++  "10,4,7": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "10,4,8": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "10,4,9": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "10,4,10": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "10,5,0": [0.00017566, 0.00020873, 0.00023689, 0.00020689, 0.00014412],
++  "10,5,1": [0.00024209, 0.00021433, 0.00023507, 0.0001998, 0.00013741],
++  "10,5,2": [0.0002292, 0.00021631, 0.00023081, 0.00019287, 0.00013077],
++  "10,5,3": [0.00012741, 0.00019733, 0.00019418, 0.00015876, 0.00010825],
++  "10,5,4": [0.0002072, 0.00020353, 0.00018404, 0.000142, 9.5146e-05],
++  "10,5,5": [0.00014984, 0.00011444, 9.0886e-05, 6.5784e-05, 4.2274e-05],
++  "10,5,6": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "10,5,7": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "10,5,8": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "10,5,9": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "10,5,10": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "10,6,0": [0.00023577, 0.00028702, 0.00028543, 0.00022543, 0.00015083],
++  "10,6,1": [0.00027055, 0.00030678, 0.00029497, 0.00022694, 0.00015109],
++  "10,6,2": [0.00034275, 0.00032905, 0.00029595, 0.00022069, 0.00014387],
++  "10,6,3": [0.00036602, 0.0003408, 0.00029265, 0.00021411, 0.00013757],
++  "10,6,4": [0.0003035, 0.0003164, 0.00026586, 0.00019076, 0.00012206],
++  "10,6,5": [0.00032711, 0.00029817, 0.00021666, 0.00015011, 9.3554e-05],
++  "10,6,6": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "10,6,7": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "10,6,8": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "10,6,9": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "10,6,10": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "10,7,0": [0.0003155, 0.00032642, 0.00026006, 0.00020048, 0.00013014],
++  "10,7,1": [0.00023807, 0.00026157, 0.00023952, 0.00018418, 0.00012168],
++  "10,7,2": [0.00037148, 0.00031624, 0.00024775, 0.00018433, 0.00011725],
++  "10,7,3": [0.0001847, 0.00020948, 0.00019738, 0.00014716, 9.5375e-05],
++  "10,7,4": [0.00019484, 0.00023918, 0.00017107, 0.00012603, 7.8436e-05],
++  "10,7,5": [0.00031016, 0.00021462, 0.00013712, 0.00010024, 6.1159e-05],
++  "10,7,6": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "10,7,7": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "10,7,8": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "10,7,9": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "10,7,10": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "10,8,0": [0.00023491, 0.00027173, 0.00019049, 0.00017073, 0.00010857],
++  "10,8,1": [0.00028691, 0.00029047, 0.00019542, 0.00017257, 0.0001068],
++  "10,8,2": [0.00047218, 0.00026916, 0.0002176, 0.00017655, 0.00010787],
++  "10,8,3": [0.00027982, 0.00022673, 0.00020684, 0.00017088, 0.00010793],
++  "10,8,4": [0.00015836, 0.00015509, 0.00020248, 0.00017597, 0.00010949],
++  "10,8,5": [0.00019, 0.00036364, 0.00021368, 0.00018271, 0.00011015],
++  "10,8,6": [0.00072727, 0.00036364, 0.00023403, 0.00019088, 0.00010905],
++  "10,8,7": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "10,8,8": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "10,8,9": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "10,8,10": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "10,9,0": [0.0, 4.7045e-05, 8.1631e-05, 0.00010475, 6.2261e-05],
++  "10,9,1": [0.0, 5.2364e-05, 0.00011671, 0.00011372, 6.477e-05],
++  "10,9,2": [0.00010534, 0.00010289, 0.00012952, 0.00011745, 6.5545e-05],
++  "10,9,3": [0.00010718, 0.00010739, 0.00015919, 0.00012496, 6.3632e-05],
++  "10,9,4": [0.00011455, 0.0001978, 0.0001503, 0.00011878, 5.9392e-05],
++  "10,9,5": [0.00032502, 0.0002431, 0.00014951, 0.00010768, 5.3839e-05],
++  "10,9,6": [0.00028575, 0.00014287, 9.0187e-05, 6.3077e-05, 3.1538e-05],
++  "10,9,7": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "10,9,8": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "10,9,9": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "10,9,10": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "10,10,0": [0.0, 5.4659e-05, 9e-05, 7.929e-05, 3.9645e-05],
++  "10,10,1": [0.0, 5.625e-05, 0.00012386, 7.9034e-05, 3.9517e-05],
++  "10,10,2": [0.00011477, 0.00011341, 0.0001233, 7.9318e-05, 3.9659e-05],
++  "10,10,3": [0.00011818, 0.00011784, 0.00015489, 7.7443e-05, 3.8722e-05],
++  "10,10,4": [0.00012409, 0.00021955, 0.00014892, 7.446e-05, 3.723e-05],
++  "10,10,5": [0.00038045, 0.00027466, 0.00013733, 6.8665e-05, 3.4332e-05],
++  "10,10,6": [0.00030341, 0.0001517, 7.5852e-05, 3.7926e-05, 1.8963e-05],
++  "10,10,7": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "10,10,8": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "10,10,9": [0.0, 0.0, 0.0, 0.0, 0.0],
++  "10,10,10": [0.0, 0.0, 0.0, 0.0, 0.0]
++}}
+diff --git a/ARC3-Inference/inference/agent/plan_tools.py b/ARC3-Inference/inference/agent/plan_tools.py
+new file mode 100644
+--- /dev/null
++++ b/ARC3-Inference/inference/agent/plan_tools.py
+@@ -0,0 +1,167 @@
++"""Host side of two levers (2026-10-08), from the review of Csaky's arena code and the "blueprint" ideas.
++
++Lever `brief` (switch ARC3_BRIEF_TURNS). Csaky's adaptive thinking, made cache-safe. In our rerun-profile traces
++43% of turns, and 35% of generated tokens (2,047 per turn against 2,801), come right after a turn whose actions all
++changed the play area without a level change, a death or a guard stop: the plan is working. Csaky switched
++reasoning_effort per request on those turns, but Flash-Next's chat template writes the effort instruction at the
++very start of the system message, so any per-request switch misses the whole prefix cache (the `longhist`
++failure: reuse 93% -> 72%). SGLang's thinking-budget processor is not applied on the NEXTN path we serve. What is
++left is one line at the END of that turn's opener, which leaves the cached prefix intact. It is a nudge, not a
++cap: the model may still think at length, and it is told to where the board surprised it. At most MAX_STREAK
++nudged turns in a row, so the model gets an unprompted turn regularly. A checked plan that stopped or falsified
++its goal (lever `checkplan`, below) counts as a surprise.
++
++Lever `checkplan` (switch ARC3_CHECKED_PLANS, plus patches/checkplan.patch for the sandbox helpers). This side
++only appends CHECKPLAN_PROMPT, which describes the helpers, to the system prompt when the agent is built, before any
++request, so it is part of the cached prefix from the first turn.
++"""
++from __future__ import annotations
++
++import threading
++from typing import Any
++
++MAX_STREAK = 3
++BRIEF_LINE = (
++    "\n\nThe previous actions changed the board without ending the attempt or the level. If they did what you "
++    "expected, keep this turn's reasoning short and continue your plan; reason in depth only about anything that "
++    "differs from what you expected."
++)
++# printed by the sandbox helpers (levers/checked_plans.snippet) when a checked plan meets a surprise
++SURPRISE_MARKERS = ("[checked_plan] stopped", "[checked_plan] goal falsified", "[checked_plan] refused")
++
++CHECKPLAN_PROMPT = (
++    "Checked plans (optional; plain action() is unchanged and is the right tool for probes):\n"
++    "- If you write a simulator `step(board, action) -> board` (board = current_frame.ascii.splitlines(), a list "
++    "of row strings; action as transitions record it, e.g. 'UP' or 'MOUSE(row=8, col=53)'), two helpers use it "
++    "without spending any of your tokens.\n"
++    "- `assay(step)` replays every recorded move of the current level through step() and returns how many it "
++    "predicts and the first mismatch. Cells within 4 of the edge and cells that change on most moves (timers, "
++    "counters) are interface: they are reported separately and never count as a mismatch.\n"
++    "- `checked_plan(actions, step, goal=None)` runs a plan one action at a time and stops at the first action "
++    "whose board differs from step()'s prediction inside the play area, so a wrong model costs one action, not "
++    "the whole plan. It refuses (and runs nothing) when assay(step) explains under 90% of this level's recorded "
++    "moves.\n"
++    "- Pass `goal(board) -> bool` for the board you expect to win. If every action matches step() and the final "
++    "board satisfies goal() but the level does not advance, your movement rules held and the goal is what is "
++    "wrong: revise the goal, not step()."
++)
++
++STATS: dict[str, Any] = {"brief_turns": 0, "full_turns": 0, "reasons": {}, "prompts_extended": 0, "errors": 0,
++                         "last_error": ""}
++_LOCK = threading.Lock()
++
++
++def _bump(key: str, reason: str | None = None) -> None:
++    with _LOCK:
++        STATS[key] = STATS.get(key, 0) + 1
++        if reason:
++            STATS["reasons"][reason] = STATS["reasons"].get(reason, 0) + 1
++
++
++def _text(message: Any) -> str:
++    if not isinstance(message, dict):
++        return ""
++    content = message.get("content")
++    if isinstance(content, str):
++        return content
++    parts = [p.get("text", "") for p in content or [] if isinstance(p, dict) and p.get("type") == "text"]
++    return "\n".join(str(p) for p in parts)
++
++
++def plan_surprised(agent: Any) -> bool:
++    """A checked plan stopped, was refused or falsified its goal since the last turn's opener (tool results only)."""
++    for message in reversed(getattr(agent, "_history_messages", None) or []):
++        if not isinstance(message, dict):
++            continue
++        role = message.get("role")
++        if role == "user":
++            break                      # the previous turn's opener: everything after it is that turn's work
++        if role == "tool" and any(marker in _text(message) for marker in SURPRISE_MARKERS):
++            return True
++    return False
++
++
++def full_reason(summary: dict[str, Any] | None, agent: Any, streak: int) -> str | None:
++    """Why this turn gets no nudge, or None when the previous turn's actions all went the way of a working plan."""
++    if not summary or summary.get("stale"):
++        return "no_summary"
++    try:
++        executed = int(summary.get("executed_count") or 0)
++    except (TypeError, ValueError):
++        executed = 0
++    if executed < 1:
++        return "no_action"
++    if summary.get("level_transition") or summary.get("level_completed") or summary.get("run_complete"):
++        return "level_change"
++    if summary.get("game_over"):
++        return "game_over"
++    # gameplay_changed is ANY over the turn's actions; a no-op inside a batch shows up as a no-op guard stop, and an
++    # action after an ineffective one as a stale-state guard stop, so no stop + changed means every action changed
++    if not summary.get("gameplay_changed"):
++        return "no_change"
++    if summary.get("no_op_stops") or summary.get("guard_stops"):
++        return "guard_stop"
++    if plan_surprised(agent):
++        return "plan_surprise"
++    if streak >= MAX_STREAK:
++        return "streak"
++    return None
++
++
++def on_prompt(agent: Any, prompt: str, kwargs: dict[str, Any]) -> str:
++    streak = agent.__dict__.get("_brief_streak", 0)
++    reason = full_reason(kwargs.get("previous_step_summary"), agent, streak)
++    if reason is None:
++        agent.__dict__["_brief_streak"] = streak + 1
++        _bump("brief_turns")
++        return prompt + BRIEF_LINE
++    agent.__dict__["_brief_streak"] = 0
++    _bump("full_turns", reason)
++    return prompt
++
++
++def install_brief(cls: type, log: Any = None) -> None:
++    """Wrap ToolAgent's prompt builder. Idempotent per class."""
++    if getattr(cls, "_brief_installed", False):
++        return
++    inner = cls._build_user_prompt
++
++    def _build_user_prompt(self, action_num, *args, **kwargs):
++        prompt = inner(self, action_num, *args, **kwargs)
++        try:
++            return on_prompt(self, prompt, kwargs)
++        except Exception as exc:          # a nudge is never worth breaking a turn for
++            _bump("errors")
++            STATS["last_error"] = f"{type(exc).__name__}: {exc}"[:200]
++            return prompt
++
++    _build_user_prompt.__qualname__ = "plan_tools._build_user_prompt"
++    _build_user_prompt.__wrapped__ = inner
++    cls._build_user_prompt = _build_user_prompt
++    cls._brief_installed = True
++    if log is not None:
++        log.warning("brief: installed (ARC3_BRIEF_TURNS on, at most %d nudged turns in a row)", MAX_STREAK)
++
++
++def install_checkplan_prompt(cls: type, log: Any = None) -> None:
++    """Append CHECKPLAN_PROMPT to every agent's system prompt when it is built. Idempotent per class."""
++    if getattr(cls, "_checkplan_installed", False):
++        return
++    inner = cls.__init__
++
++    def __init__(self, *args, **kwargs):
++        inner(self, *args, **kwargs)
++        try:
++            if CHECKPLAN_PROMPT not in self._system_prompt:
++                self._system_prompt = self._system_prompt.rstrip("\n") + "\n\n" + CHECKPLAN_PROMPT
++                _bump("prompts_extended")
++        except Exception as exc:
++            _bump("errors")
++            STATS["last_error"] = f"{type(exc).__name__}: {exc}"[:200]
++
++    __init__.__qualname__ = "plan_tools.__init__"
++    __init__.__wrapped__ = inner
++    cls.__init__ = __init__
++    cls._checkplan_installed = True
++    if log is not None:
++        log.warning("checkplan: installed (ARC3_CHECKED_PLANS on; assay/checked_plan described in the system prompt)")
+diff --git a/ARC3-Inference/inference/agent/tool_agent.py b/ARC3-Inference/inference/agent/tool_agent.py
+--- a/ARC3-Inference/inference/agent/tool_agent.py
++++ b/ARC3-Inference/inference/agent/tool_agent.py
+@@ -7257,3 +7257,31 @@
+             reasoning=captured_reasoning,
+             yielded_control=yielded_control_reason is not None,
+         )
++
++
++# kaggle_submission_franzen levers: each is inert unless its switch is on. Both wrap the trimmer, so the
++# order matters: compaction installs first (innermost) and solved-level memory last, so the pin is spliced
++# into the system prompt after the history has been compacted and drained.
++if _get_env_bool("ARC3_EVICTION_COMPACTION", False):
++    from inference.agent.compaction import install as _install_compaction
++
++    _install_compaction(ToolAgent, log)
++if _get_env_bool("ARC3_SOLVED_LEVEL_MEMORY", False):
++    from inference.agent.solved_levels import install as _install_solved_levels
++
++    _install_solved_levels(ToolAgent, log)
++# lever `schedidx` reprices the stream gate's waiting games; it touches no prompt and no history
++if _get_env_bool("ARC3_PRIORITY_INDEX", False):
++    from inference.agent.priority_index import install as _install_priority_index
++
++    _install_priority_index(_PriorityGate, log)
++# lever `brief` appends one line to the END of an opener (outermost, after solved-level memory's ask); lever
++# `checkplan` describes its sandbox helpers in the system prompt when an agent is built, before any request
++if _get_env_bool("ARC3_BRIEF_TURNS", False):
++    from inference.agent.plan_tools import install_brief as _install_brief
++
++    _install_brief(ToolAgent, log)
++if _get_env_bool("ARC3_CHECKED_PLANS", False):
++    from inference.agent.plan_tools import install_checkplan_prompt as _install_checkplan_prompt
++
++    _install_checkplan_prompt(ToolAgent, log)

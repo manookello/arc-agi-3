@@ -1,0 +1,26 @@
+{
+  "id": "nancyadhiambo/arc3-g0f-states",
+  "title": "arc3-g0f-states",
+  "code_file": "notebook.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": false,
+  "enable_tpu": false,
+  "enable_internet": false,
+  "keywords": [],
+  "dataset_sources": [],
+  "kernel_sources": [
+    "nancyadhiambo/franzen-solvedmem-truth-sched-rerun",
+    "nancyadhiambo/franzen-solvedmem-truth-rerun",
+    "nancyadhiambo/franzen-solvedmem-truth-sched-assay-rerun",
+    "dfranzen/arc-agi-3-milestone-2-solution",
+    "hknight888/hknight3-0",
+    "vladimiryakunin/df-wm"
+  ],
+  "competition_sources": [
+    "arc-prize-2026-arc-agi-3"
+  ],
+  "model_sources": [],
+  "docker_image": "gcr.io/kaggle-private-byod/python@sha256:57e612b484cf3df5026ee4dcc3cb176974b22b2bc0937fb1e16132a8be4cb13c"
+}

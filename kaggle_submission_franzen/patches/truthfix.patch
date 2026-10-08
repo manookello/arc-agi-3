@@ -1,0 +1,37 @@
+diff --git a/ARC3-Inference/inference/agent/python_tool_sandbox.py b/ARC3-Inference/inference/agent/python_tool_sandbox.py
+--- a/ARC3-Inference/inference/agent/python_tool_sandbox.py
++++ b/ARC3-Inference/inference/agent/python_tool_sandbox.py
+@@ -272,6 +272,15 @@
+         for frame in user_frames or extracted[-1:]:
+             lines.append(f'  File "<python_tool>", line {frame.lineno}, in {frame.name}')
+         lines.append(f"{exc.__class__.__name__}: {exc}")
++        if type(exc) is NameError:
++            # kaggle_submission_franzen lever `truthfix`: ~40% of the python-tool errors in our runs were a
++            # NameError for a variable or import made in an EARLIER call (`cur`, `start`, `ink`, defaultdict).
++            # Only functions are retained, and the error is where the model needs to hear that.
++            lines.append(
++                "Note: every python call starts with a fresh namespace. Only your retained functions (and "
++                "the imports they use) carry over between calls; variables and imports from earlier calls "
++                "do not exist here, so recompute or re-import them in this snippet."
++            )
+         return "\n".join(lines)
+ 
+ 
+@@ -636,6 +645,17 @@
+ 
+             runtime_globals["last_animation_frames"] = _LazyAnimation("frames", [])
+             runtime_globals["last_animation_timeline"] = _LazyAnimation("timeline", {})
++            # kaggle_submission_franzen lever `truthfix`: json.dumps(last_animation_timeline) raised
++            # "Object of type _LazyAnimation is not JSON serializable" (franzen_baseline_eval_v1, dc22). The
++            # proxy now encodes as the plain data it stands for.
++            _json_default_base = json.JSONEncoder.default
++
++            def _lazy_json_default(self, obj, _base=_json_default_base):
++                if isinstance(obj, _LazyAnimation):
++                    return obj._get()
++                return _base(self, obj)
++
++            json.JSONEncoder.default = _lazy_json_default
+             _animation_views.extend((runtime_globals["last_animation_frames"],
+                                      runtime_globals["last_animation_timeline"]))
+ 

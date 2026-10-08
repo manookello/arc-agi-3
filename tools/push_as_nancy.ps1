@@ -29,7 +29,9 @@ if ((Get-Content (Join-Path $here "kernel-metadata.json") -Raw | ConvertFrom-Jso
 }
 
 if (-not (Test-Path $tokenFile)) { Write-Host "ABORT: no token at $tokenFile"; exit 1 }
-$env:KAGGLE_API_TOKEN = (Get-Content $tokenFile -Raw).Trim()
+# The file may hold more than one token, one per line (2026-09-28 it held two, both valid for
+# nancyadhiambo). Reading it as one string sent both in a single header and the CLI died -- use the first.
+$env:KAGGLE_API_TOKEN = ((Get-Content $tokenFile) | Where-Object { $_.Trim() } | Select-Object -First 1).Trim()
 
 $config = (kaggle config view | Out-String)
 if ($config -notmatch "username:\s*$expected") {

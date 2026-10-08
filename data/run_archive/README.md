@@ -91,6 +91,48 @@ versions are unrecoverable via the API (`kernels pull <k>/<version>` 403s even o
 `kernels output` silently ignores the version and returns the latest run). Its only offline
 validation was a 6-game probe that scored 0.00 on every game.
 
+## Levers `brief` + `checkplan` -- pre-registered 2026-10-08, before any push
+
+**What and why.** These come from the user's 10-08 idea review: Csaky's adaptive thinking, plus the "checked
+plans / goal as a hypothesis" ideas.
+- **`brief`** (`levers/plan_tools.py`, `ARC3_BRIEF_TURNS`) adds one line at the END of the opener after a turn whose
+  actions all changed the play area, with no level change, death, guard stop or checked-plan surprise. At most 3
+  nudged turns run in a row. It is a nudge, not a cap. A per-request reasoning_effort would miss the prefix cache,
+  because the template writes it at the top of the system message. SGLang's thinking budget skips the NEXTN path.
+- **`checkplan`** (`levers/checked_plans.snippet` + `plan_tools.py`, `ARC3_CHECKED_PLANS`) adds opt-in
+  `assay(step)` and `checked_plan(actions, step, goal=None)` to the sandbox, described once in the system prompt.
+  - Nothing is gated: plain action() is unchanged. That is the difference from `assay` (10-05) and AVO.
+  - Interface cells never count as a mismatch: the 4-cell edge band, plus interior cells that change on >= 60% of
+    the level's moves in the same way under two kinds of action. A player stepping back and forth does not count, so
+    an identity step() cannot pass. The validator caught exactly that.
+  - checked_plan refuses below 90% assay accuracy (with >= 3 recorded moves), runs one action at a time, and stops
+    at the first play-area mismatch.
+  - With `goal`, a fully matched plan that satisfies goal() without a level change prints "goal falsified".
+
+**Arms:** `solvedmem-truth-plan` (both), `solvedmem-truth-brief`, `solvedmem-truth-checkplan`. All are validated in
+the rerun profile.
+
+**Plan.** Push `solvedmem-truth-plan-rerun` (2 passes, ~4.2 GPU-h) after the 10-10 quota refresh. Read it against
+`franzen_solvedmem_truth_rerun_v1`: 105 / 104 levels, 46.28 / 48.01, 7.96 M tokens, prefix reuse 93.4%.
+`plan_census.py` on that control: 1,461 of 3,159 turns eligible, at 2,077 tokens per eligible turn and 2,903 per
+other turn.
+
+**Read, in order:**
+1. *Health.* Prefix reuse >= 92% (`serve_stats.py`; a nudge at the end must not cost cache). All 50 game-runs play.
+2. *brief fired.* `plan_census.py`: nudged turns are >= 25% of turns, and **tokens per nudged turn <= 1,560** (-25%
+   against the control's eligible turns). Above that the nudge did not shorten thinking, and the arm tests nothing
+   but checkplan.
+3. *checkplan engaged.* The helpers are called in >= 10 of 50 game-runs. Fewer, and checkplan was inert (the
+   `assay` lesson), so the run says nothing about it.
+4. *Outcome.* Levels per pass against 104.5:
+   - **KEEP at >= 109** (it earns the LB draws);
+   - **DROP at <= 105**;
+   - in between, run the single-lever arm whose mechanism fired.
+
+   Two passes resolve only ~±5 levels: the Codex memory-v2 control swung 104 vs 84 on two seeds. Equal-token levels
+   (`equal_tokens.py`) are reported alongside, so a token-count shift is not read as a policy effect.
+5. If (2) fails and (3) passes, or the reverse, the outcome is attributed to the lever that fired only.
+
 ## 2026-10-08: the 35-40 band is luck, `longhist` fails on the KV pool, and winners vs losers gives no lever
 
 **The leaderboard.** `franzen-solvedmem-eval` v1 has now drawn 30.17, 26.87 and 31.83 (mean 29.6) on the same

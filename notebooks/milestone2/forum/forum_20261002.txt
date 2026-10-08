@@ -1,0 +1,293 @@
+
+
+######## TOPIC 745062
+
+--- 2026-10-02T01:23 | votes 8
+Immediately after Daniel Franzen's submission, hundreds of participants copied the notebook and made the submission, creating a large distribution around 20 to 34 score. Since the notebook was released just 24 hours ago, each participant only had one chance of making this submission. This means the score currently in the leaderboard is a true performance sampling distribution of the notebook, and not after each notebook has been submitted multiple times and we only take the higher score. 
+This allows us a rare window into the true extent of variation in ARC-AGI-3 performance.
+
+
+Mean: 25.77 points
+Standard deviation: 3.93 points
+Median: 26.19 points
+
+This means that to be 90% sure that you make improvements you need to be at least 8 points above. It also means that Tufa and Yi-Chia can be comfortable not sharing the notebook as their lead was big enough to survive the Franzen's copies onslaught.
+
+--- 2026-10-02T06:13 | votes None
+Even in the public game running, I've seen +10 and more points diff between 2 runs of the same version 😭
+
+--- 2026-10-02T01:28 | votes None
+
+"The last dance" team, however, should really have shared their notebook to get that prize money, once it was clear that Daniel would have shared his notebook.
+
+
+######## TOPIC 744995
+
+--- 2026-10-01T18:56 | votes 3
+
+I had a run that completed in 4 hours, much earlier than the expected 9 and immediately output the score. I wonder if someone can take a look at this and make sure that this is a real bug from the harness and not just VM preemption? The code did run fine on my own machine.
+
+--- 2026-10-01T19:35 | votes 2
+This could potentially be related. Different GPUs for this competition but kaggle did confirm there was an outage last night. 
+[https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/744807] https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/744807
+
+
+######## TOPIC 745079
+
+--- 2026-10-02T05:03 | votes 1
+Hi ARC Prize team (@gregkamradt),
+Could you clarify how two parts of the Winner License section apply to a pretrained model whose licence is not OSI-approved - specifically Qwen3.8-Flash-Next, released under the Qwen Community License 1.0?
+Rule 5.a.1.a: "Submissions are required to have open source system, open source model, and open source weights/parameters, as defined in the checklist from the Open Source AI definition by the Open Source Initiative."
+Rule 5.a.3: "In the event that input data or pretrained models with an incompatible license are used to generate your winning solution, you do not need to grant an open source license in the preceding Section for that data and/or model(s)."
+The Qwen Community License 1.0 permits use, modification and redistribution, but it is not on the OSI list of approved licences, and it asks some commercial licensees to obtain a separate licence from Qwen.
+Question: can a prize-eligible solution use the Qwen3.8-Flash-Next weights under rule 5.a.3 (with all of our own code and methods released under the required licence), or does rule 5.a.1.a exclude such a model?
+Several public notebooks in this competition already run Flash-Next, so a clear answer would help everyone. Thank you!
+
+--- 2026-10-02T05:48 | votes None
+[/gregkamradt] @gregkamradt a follow-up on the same rules question for a second model licence: NVIDIA publishes an NVFP4 build of Qwen3.8-Flash-Next as a Kaggle Model (nvidia/qwen3-8-flash-next-nvfp4) under the NVIDIA Open Model License, which is also not OSI-approved. Does the answer for rule 5.a.3 versus rule 5.a.1.a apply in the same way to a prize-eligible solution that uses NVIDIA's build? Thank you!
+
+--- 2026-10-02T05:39 | votes None
+Thank you for the Rules clarification [/justnoone2026] @justnoone2026 
+
+
+######## TOPIC 744365
+
+--- 2026-09-29T20:07 | votes 4
+The answer is probably simpler than it looks 🙂 Nobody needs a secret group chat, the leaderboard itself is the leak. When a top team jumps, it tells everyone else two things: there is a real ceiling above you, and it's close. That's usually enough to make people stop polishing prompts and go back to basics. It turns out the basics were hiding quite a lot.
+Speaking from experience: our team is right in the middle of that "go back to basics" phase. We've been running experiments over the last couple of days, and the results on the public games are, let's say, striking. Nothing magical, just the kind of thing that makes you ask why you didn't check it a month ago.
+So my game-theory explanation is: one team finds the unlock, everyone else suddenly remembers to check the obvious. It's less a coincidence and more a well-motivated panic 😄
+
+  --- 2026-09-30T12:22 | votes -1
+  yes, [https://arcprize.org/blog/astra] https://arcprize.org/blog/astra  Semi-Private with Standard harness, and 99.9% for $19K with a Provider Adapter harness.  Shows a possibility ！
+
+    --- 2026-09-30T15:46 | votes -1
+    The interesting thing about astra scoring 99.9% is that it didn't use any tools (if I remember correctly), such as specialized executable world models and a ipython kernel. I think it just recieved the game grids and reasoned about its next action to take. 
+    It seems like the more capable the models become, the less specialized and complex the harness needs to be.
+    The catch is the more specialized open-source arc 3 harnesses use these complexities to make up for a less capable model, but those complex harnesses are often too heavy to be usable in kaggle's 9 hour time budget. It really is a balancing game between complexity/capability and efficiency.
+
+  --- 2026-09-30T23:26 | votes None
+  I mean the group chat isn't exactly a secret. I came to the competition by the way of the official ARC Discord and I'm still there every Sunday. 🙂
+
+--- 2026-09-29T15:26 | votes 3
+I've noticed this phenomenon a few times in several kaggle competitions before, where the Leaderboard stagnates for a while until one team suddenly finds an unlock and jumps up in score, which is then closely followed by a handlful of other teams making huge gains as well. It makes sense that over the course of a competition, the top scores act like a stepwise function for every new unlock, but it's always stood out to me how the jumps seem to happen for a group of teams all at once.🤣
+I'm not suggesting there is any secretive sharing of solutions behind the scenes, my guess is that seeing a top team jump up proves that further improvements are possible and motivates other teams to crack down and surpass. Watching the race up to Milestone #2 has been wild, it seems like every 5 hours there's another huge jump. I remember being excited to finally start hitting above 4%… 
+What do you guys think? Is there some game-theory explanation that a handful of teams seem to discover a big improvement around the same time, or just lucky coincidence? I just find it really fascinating to watch.
+
+--- 2026-09-29T15:51 | votes 1
+Look, you have an answer! It is certainly very difficult to achieve that kind of progress with #8.
+Yes.
+
+
+  --- 2026-09-29T17:21 | votes 1
+  Wow Tufa managed to get their latest run to go almost 10 hours.
+
+    --- 2026-09-29T18:10 | votes 1
+    I think that might just be from the compute-time obfuscation. I know a lot of competitions will arbitrarily modify the compute time a little bit to prevent probing of the private test set (ie. you could try to implement a mechanic to terminate the notebook execution based off what it encounters in the test environment so you can use the execution time to gather information about the private set).
+    Though adding almost an extra hour to the run time seems a bit much for that.
+
+    --- 2026-09-29T18:25 | votes None
+    It looks like it's definitely that(+/- 1 hour), their previous one was almost an hour shorter 9-22 according to that.  Also, I don't think there's a logical argument for any prominent team to cheat in such a way. But for leaderboard probing, with access to qwen playing the games -- if your goal was just to gather info, there's definitely a way to do it (I won't speculate on ways I think it'd be easy because I don't think that's in the spirit of the competition). 
+
+    --- 2026-09-29T20:05 | votes 2
+    this includes queuing.
+
+  --- 2026-09-29T20:32 | votes None
+  What about 8th team? You saw a pattern? 😅
+
+    --- 2026-09-30T10:28 | votes None
+    Yes 😅 Their solution looks very stable.
+
+  --- 2026-09-30T22:31 | votes 1
+  how to get this info ? i remember , before mostik.ai 7.51 socre and gpt6 astra solved arc3 , tufa get 4.?? 
+
+--- 2026-09-29T16:09 | votes 2
+I think that there are some sort of stepwise function in the competition per design. As soon as your agent starts understand level 2 of the game, its very likely its going to be able to solve level 3,4, 5 and so on. So basically every improvemnt can result in bigger and bigger increase of the score. And more points you have, more points you gain from every imporvment. I saw several times in my public runs that when agent starts to understand the game (passes level 2) then suddenly he also gets all next levels, sometimes up to 100 points. 
+So I wouldnt be very surprised if 100 points will be achieved on the competition.
+
+  --- 2026-09-29T21:09 | votes None
+  Fascinating!! 
+
+--- 2026-09-29T15:50 | votes 2
+I have two theories behind it:
+
+Opus 5.5 update spreads the knowledge and efficiency to everyone. In fact, if competitors are all using OpenAI or Anthropic to prompt to oblivion to get the insights out, then in turn their insights also get trained on and spread as innovations to other competitors as models update.
+You can kind of guess what kind of improvement is possible and what is not based on score jumps alone :)).
+
+
+  --- 2026-09-29T16:01 | votes None
+  I just want to speculate also -- perhaps distilling from QwenMax into a smaller Qwen model? I have to imagine at least one person has done that. But I'm inclined to guess that because it's something I can't test myself so I don't know how good or challenging that'd be :D
+
+    --- 2026-09-29T16:22 | votes 1
+    Obviously the leaders have massive amounts of compute available, we cannot compete with them. 
+
+    --- 2026-09-29T17:01 | votes None
+    It makes sense to distill from within the same model family to minimize figurative impedance mismatch, but I would also guess one can further distill from repeated sampling runs of public games and synthetic games to behaviorally clone the relatively short winning trajectories across multiple attempts and then lather rinse repeat. We'll find out soon
+
+    --- 2026-09-29T17:07 | votes None
+    Yea, but it's a big economic risk to do it earlier than later (if you're compute poor).  Like if they release Qwen4-27b before the competition ends (or something like it from another family).
+
+    --- 2026-09-30T18:56 | votes None
+    Hill-climbing on the leaderboard & the Astra unlock
+    "Serguei Makarov nailed it: nobody needs a secret cabal when the leaderboard itself serves as the ultimate high-signal diagnostic. Seeing a top score shift from a 0.12 or single-digit plateau up to a structural tier tells everyone that the bottleneck isn't the base model's raw capacity—it's the harness architecture.
+    Looking closely at what OpenAI’s Astra pulled off on the benchmark (jumping from 62.7% on the standard harness up to 99.9% with the Provider Adapter harness), the real unlock isn't brute-force token generation. It's how the scaffolding forces the model to transition from passive reactive guessing into building an explicit, on-the-fly symbolic world model. When an agent compresses raw grid pixels into compact algebraic shorthands—tracking object coordinates, rotation indexes, and causal sequence lengths natively—its action efficiency skyrockets. Higher reasoning effort actually cuts down execution costs because the model stops wasting steps wandering through blind exploration loops.
+    For the rest of us stuck in the trenches moving past baseline scores, the takeaway is clear: stop polishing prompt strings and go back to the foundational feedback loop. The teams cracking the next milestones are the ones engineering strict epistemic-to-pragmatic phase controllers that map environment failure boundaries before getting choked out by the RHAE power-law penalty. The leaderboard is moving because everyone is finally building real causal machinery instead of hoping heuristics will carry them across the finish line."
+
+--- 2026-09-29T23:26 | votes -3
+it is about scoring, imo. every week, it is getting 1 times better: it was x20 actions, it was x10 actions 5-4-3-2: now x1.5(assuming all levels passed and with similar action counts). So, a jump from x4 to x3 may look like lower than from x2 to x1… So, next move may be 100%. but still I am not sure if LLMs can do that…
+
+  --- 2026-09-30T08:02 | votes 1
+  do u know basic math (?) 1 times better means it stays the same
+
+    --- 2026-09-30T08:05 | votes -2
+    -1 less times
+
+--- 2026-09-30T12:23 | votes None
+The outbreak began in, [https://arcprize.org/blog/astra] https://arcprize.org/blog/astra  Semi-Private with Standard harness, and 99.9% for $19K with a Provider Adapter harness.
+
+--- 2026-09-29T21:02 | votes None
+My first guess is 'Information.' just like the massive climb when Qwen3.8 was released, I think the top teams are getting info (or have gotten info) on some latest releases, fixes and optimization methods from the same golden source, and are, more importantly, implementing the updates intelligently. So, it's either they've found better variants of a base model, optimized runtime setup, or redesigned Harness that helps the LLM overcome its flaws. You notice that when some people climb, it looks like the others rush to the info page to check for the latest.
+My second guess is post training - but it's very unlikely to make many people move at one , and within the same score range.
+
+--- 2026-09-29T16:03 | votes None
+We are being pulled toward the singularity.
+
+
+######## TOPIC 743952
+
+--- 2026-09-27T23:31 | votes 4
+Please don't turn this into another AIMO3. 
+
+--- 2026-09-28T12:51 | votes None
+It's literally designed to have a lottery component by forcing you to guess your two best submissions on the truly hidden data based on hidden but effectively validation set performance. I don't see why they can't unmask the hidden set numbers at the end of the competition since they've already been calculated. And I doubly don't see how that would be benchmaxxing when there is no opportunity to improve peformance based on them if the competition is already over, but, silly me I know. I plan to give away whatever fine-tuned model I have mid-month to deliver some democratization to attempts at gold and silver. It's striking that this has become a GPU poor vs GPU rich standoff. 
+
+  --- 2026-09-28T12:57 | votes 2
+  The hidden set numbers are usually revealed for all submissions at the end of the competition.
+
+    --- 2026-09-28T15:22 | votes None
+    So then why not automatically submit the two highest truly hidden scores instead of adding a layer of guesswork?
+
+    --- 2026-09-28T15:31 | votes 4
+    Having a separate test set is basic ML. Your solution supposes to generalize to unseen datasets.
+
+    --- 2026-09-28T16:36 | votes None
+    Oh I get ML. And I get the difference between a training set, a validation set, and a hidden set.
+    I just don't get the added hoop of trying to guess which validation set number is the best predictor of hidden set number instead of just rewarding whoever has already scored the highest on the hidden set at the end of the competition.  It reminds me a bit of the electoral college versus the popular vote in US elections.
+    In my experience deploying deep learning for recommendations at Amazon back in the day, we didn't have to worry about this too much because we had a fire hose of new data 24/7 so yesterday's hidden set became part of today's training set. In the case of this competition, the moderators already know who has the highest test score. And I get why they're hiding it until the end of the competition. I just don't get why the contestants have to do the guesswork.
+
+    --- 2026-09-28T17:03 | votes 2
+    If you are referring to the variance of the same solution then it shouldn't make any difference which one you pick. Maybe a higher public LB score would indicate better hardware condition. Automatically selecting the highest would reward the number of submissions made. 
+
+    --- 2026-09-28T17:27 | votes 5
+    
+      I get the difference between a training set, a validation set, and a hidden set.
+    
+    Then you get that the hidden test set must be used only after you selected your final model.
+
+    --- 2026-09-28T18:34 | votes None
+    As a pedant and a purist, you are 100% correct. But in the real world, competitions like CASP and ImageNet IMO were run in a much more straightforward and practical manner. Whoever got the highest score on the true hidden set won.
+
+    --- 2026-09-29T20:29 | votes 1
+    Yes, and imagenet overfitting has been documented. iirc it was about 10% in accuracy.
+
+    --- 2026-10-01T03:56 | votes 1
+    About : Why not automatically select the two submissions with the highest hidden/private scores?
+    The core concern is that this would remove most of the risk from final submission selection and significantly change competitors’ incentives.
+    
+    Public LB would become less meaningful.
+    Teams could overfit the public leaderboard even much more aggressively, because they would no longer need to decide whether a high-LB submission was actually robust. If any submitted variant happened to score well privately, Kaggle would automatically choose it.
+    It would encourage maximum submission diversity and quota usage.
+    There would be almost no downside to submitting every seed, model, post-processing variant, or completely different approach. Every submission becomes another lottery ticket against the hidden test set.
+    
+    So while automatic private selection might reduce “bad final-pick luck,” it could simultaneously increase “many-lottery-ticket luck.”
+    The current system forces teams to make a real judgment about generalization: which submissions they actually trust, which gains may be overfit, and how much diversity to keep. 
+    Removing that decision could increase randomness and reward submission quota more heavily rather than making the competition fairer.
+
+--- 2026-09-28T09:57 | votes 2
+i think much of the boost on the leaderboard is due correct vllm installation and using nvidia/qwen3.8-flash-next-nvfp4. i imagine there will be some small boost around configuring compaction correctly rather than conversation truncation.
+
+--- 2026-09-28T05:22 | votes 2
+it probably will (in silver and bronze medal zone)
+
+--- 2026-09-29T05:58 | votes None
+It feels almost like a drama , or maybe a very deliberate strategy.
+Looking at the history, there’s a strange pattern. It seems almost impossible to optimize everything so quickly and consistently enough to overtake others again and again.
+So I keep wondering: do some teams already have stronger solutions prepared and only submit them when someone else takes the lead?
+What makes me most curious is how the scores keep improving day by day within such a short period of time.
+What’s really happening behind the scenes?
+
+  --- 2026-09-29T06:01 | votes None
+  The existence of a large jump previously thought impossible is itself a clue and people figured out quickly. It is what happens in many kaggle competitions.
+
+    --- 2026-09-29T14:05 | votes 3
+    I think they're just throwing more HW at distilling solutions into a tractable model like flash-nvp4, but watching them now hit 45% on the real games with an RTX Pro 6000 as opposed to the fake benchmarks out of Anthropic and OpenAI is good clean fun. I'm surprised this isn't getting more coverage in the tech media because it's a lot more interesting than yet more frontier model AGI hype.
+    I would also guess they are doing poor person's RSI by running the solver multiple times and then distilling in the best behavorial solutions. That would explain the gains.
+
+--- 2026-09-28T00:38 | votes None
+What happens in AIMO3?
+
+  --- 2026-09-28T00:43 | votes 1
+  It was basically a lottery.
+
+    --- 2026-09-28T10:47 | votes 1
+    The lottery should also be based on strength.
+
+
+######## TOPIC 744545
+
+--- 2026-10-01T11:06 | votes 1
+Only 10h after sharing the score 27 notebook, we now see 34+. My hypothesis might become true  very soon!
+
+  --- 2026-10-01T14:30 | votes 1
+  I think both of them make the right choice. There is still clearly a bit of a margin between the copiers and their solutions.
+
+  --- 2026-10-01T16:44 | votes 5
+  I regret it so much 🫠
+
+    --- 2026-10-01T17:42 | votes 1
+    I am quite surprised by your regret.
+    I thought your advantage has been a significantly better finetuned model, given your experience in dataset construction and finetuning. Maybe also did some inference engineering.
+    Sharing the finetuned model might for the milestone prize might still make sense if you can tune a much better model anyway. I thought you were confused with the complexity of the progress as much as I am.
+    For my case, I am quite relieved that I no longer eligible to make a decision. I still appreciate the very short period of time I am at the top of the leaderboard.
+
+    --- 2026-10-01T17:53 | votes None
+    I think [/threerabbits] @threerabbits is joking here. There is no reason to regret yet:) Regret will only install if many people reach 42 while  [/threerabbits] @threerabbits is still below 50. I am sure [/threerabbits] @threerabbits is cooking something tonight
+
+    --- 2026-10-01T17:59 | votes None
+    I guess the top two teams need time to stare at this [https://www.kaggle.com/competitions/arc-prize-2026-arc-agi-3/discussion/744792] table and choose a configuration to run by the end of the day
+
+  --- 2026-10-01T17:18 | votes 3
+  From my experience with AIMO3, the 34 score could be the same notebook as the 27 one.
+
+    --- 2026-10-01T17:51 | votes None
+    I have no doubt about that. The timing is insanely perfect, so it must be the same public notebook
+
+--- 2026-09-30T11:26 | votes 2
+Two things to bear in mind:
+
+If both teams manage to remain at the top until the end of the competition, one team must take the second position and the prize money is $15k, which is less than the milestone 2 first place prize money ($25k). They will NOT both win $40k at the end, Unless they're not interested in the money.
+A big AI company can release a very powerful open weight model that can fit into the RTX PRO 6000 Blackwell, and other teams will match or surpass their performance if their performance has no unique architectural design, but solely depends on model capabilities.
+
+
+--- 2026-09-30T08:46 | votes 1
+Its reasonable if nobody shares the solution since all of them are racing for the Prize. If someone gonna do it, I'd look out for tong hui kang, anyone other than him would be surprising.
+
+--- 2026-09-30T08:41 | votes 1
+In my view, Tufa Labs and Yi-Chia Chen are unlikely to share their solutions right now, especially if claiming the prize would require them to disclose their training data, base model, or other core resources that they may have spent significantly more money and effort developing.
+For the other teams, I suspect much of the progress is still centered around optimizing existing harnesses, prompting strategies, and agent frameworks, rather than relying on major breakthroughs. In that case, teams currently scoring around 10.x–20.x may have a strong incentive to open-source their code and claim the Milestone #2 prize.
+I don’t think most agents in the 10.x–20.x range currently have a huge, hard-to-replicate technical advantage. Once Milestone #2 is over and more solutions become public, the gap could close very quickly, and many of these agents may be surpassed soon afterward.
+
+  --- 2026-09-30T08:47 | votes 1
+  
+    if claiming the prize would require them to disclose their training data, base model, or other core resources that they may have spent significantly more money and effort developing
+  
+  I am still not sure if this is the case. My interpretation is that only the notebook and all its dependencies needs to be open sourced.
+
+--- 2026-09-30T08:13 | votes None
+The first two teams had the opportunity to win the 2nd milestone prize and still be strong contenders for the first place on the private leaderboard. However, both have decided not to compete for the second milestone prize.
+
+Given recent advances by the 3rd to 10th teams, is there a world where current favorites would regret their choice of not taking the second milestone prize?
+What do you think will happen when teams with scores ranging from 21-27 share their full code now? Looking forward to your comments..
+
+
+--- 2026-09-30T08:26 | votes None
+

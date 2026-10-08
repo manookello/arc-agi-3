@@ -1,0 +1,23 @@
+{
+ "layer-00047-experts-0384-0511.safetensors": {
+  "experts": 128,
+  "requant_rel_error": {
+   "w13": 0.14916886389255524,
+   "w2": 0.15113744139671326
+  }
+ },
+ "layer-00047-experts-0128-0255.safetensors": {
+  "experts": 128,
+  "requant_rel_error": {
+   "w13": 0.15042218565940857,
+   "w2": 0.1522868424654007
+  }
+ },
+ "layer-00047-experts-0256-0383.safetensors": {
+  "experts": 128,
+  "requant_rel_error": {
+   "w13": 0.15094928443431854,
+   "w2": 0.1514262557029724
+  }
+ }
+}

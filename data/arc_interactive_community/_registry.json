@@ -1,0 +1,2260 @@
+{
+  "schema": "arc-interactive.environment_files_bundle",
+  "schema_version": 1,
+  "generated_at_utc": "2026-03-25T17:53:47.982855Z",
+  "registry_source": "GAMES.md",
+  "registry_source_sha256": "4fa2394c03453e7a7e2cd8f511f64cb46e353157f2d819d136e96d99f44dae0d",
+  "registry_columns": [
+    "Game",
+    "Category",
+    "Grid",
+    "Levels",
+    "Description",
+    "Preview",
+    "Actions"
+  ],
+  "games": [
+    {
+      "Game": "ez01",
+      "Category": "Tutorial / Movement Basics",
+      "Grid": "8×8",
+      "Levels": "5",
+      "Description": "Go UP to reach the target.",
+      "Preview": "![ez01](assets/ez01.gif)",
+      "Actions": "• 1-4: Movement"
+    },
+    {
+      "Game": "ez02",
+      "Category": "Tutorial / Movement Basics",
+      "Grid": "8×8",
+      "Levels": "5",
+      "Description": "Go LEFT to reach the target.",
+      "Preview": "![ez02](assets/ez02.gif)",
+      "Actions": "• 1-4: Movement"
+    },
+    {
+      "Game": "ez03",
+      "Category": "Tutorial / Movement Basics",
+      "Grid": "8×8",
+      "Levels": "5",
+      "Description": "Go RIGHT to reach the target.",
+      "Preview": "![ez03](assets/ez03.gif)",
+      "Actions": "• 1-4: Movement"
+    },
+    {
+      "Game": "ez04",
+      "Category": "Tutorial / Movement Basics",
+      "Grid": "8×8",
+      "Levels": "5",
+      "Description": "Go DOWN to reach the target.",
+      "Preview": "![ez04](assets/ez04.gif)",
+      "Actions": "• 1-4: Movement"
+    },
+    {
+      "Game": "ul01",
+      "Category": "Puzzle Mechanics",
+      "Grid": "8×8",
+      "Levels": "5",
+      "Description": "Pick up the key to unlock the door and advance.",
+      "Preview": "![ul01](assets/ul01.gif)",
+      "Actions": "• 1-4: Movement"
+    },
+    {
+      "Game": "tt01",
+      "Category": "Collection",
+      "Grid": "8-24",
+      "Levels": "3",
+      "Description": "Collection game. Navigate grid to collect yellow targets while avoiding red hazards (static collidable cells).",
+      "Preview": "![tt01](assets/tt01.gif)",
+      "Actions": "• 1-4: Movement"
+    },
+    {
+      "Game": "wm01",
+      "Category": "Survival / Timing",
+      "Grid": "32×32",
+      "Levels": "5",
+      "Description": "Whack-a-Mole! Click moles before they escape. Meet checkpoint requirements or lose.",
+      "Preview": "![wm01](assets/wm01.gif)",
+      "Actions": "• 6: Click"
+    },
+    {
+      "Game": "sv01",
+      "Category": "Survival / Timing",
+      "Grid": "8-24",
+      "Levels": "5",
+      "Description": "Survival game. Manage hunger and warmth. Green food restores hunger; orange warm zones stop warmth loss. Survive 60 frames to advance.",
+      "Preview": "![sv01](assets/sv01.gif)",
+      "Actions": "• 1-4: Movement • 5: Idle (wait)"
+    },
+    {
+      "Game": "pt01",
+      "Category": "Pattern Puzzles",
+      "Grid": "64×64",
+      "Levels": "5",
+      "Description": "Pattern rotation puzzle. Click tiles to rotate them 90° clockwise and match the target pattern.",
+      "Preview": "![pt01](assets/pt01.gif)",
+      "Actions": "• 6: Click/Rotate"
+    },
+    {
+      "Game": "sy01",
+      "Category": "Pattern Puzzles",
+      "Grid": "11×11",
+      "Levels": "5",
+      "Description": "Mirror Maker. Mirror the pattern from the left side onto the right side. Create a perfect reflection!",
+      "Preview": "![sy01](assets/sy01.gif)",
+      "Actions": "• 6: Click (place/remove block)"
+    },
+    {
+      "Game": "sk01",
+      "Category": "Environmental Manipulation",
+      "Grid": "8-12",
+      "Levels": "5",
+      "Description": "**Classic multi-crate sokoban**: several crates/pads; green = placed; harder topology than **pb01** one-box intro. Step limit exceeded = lose.",
+      "Preview": "![sk01](assets/sk01.gif)",
+      "Actions": "• 1-4: Movement"
+    },
+    {
+      "Game": "tb01",
+      "Category": "Environmental Manipulation",
+      "Grid": "24×24",
+      "Levels": "5",
+      "Description": "Bridge Builder. **Multi-island** routes (waypoints + optional reef clusters); bridge open water (ACTION6), walk island-to-island to the green goal. Later levels add **max_bridges** / **step_limit**; blue ticks show level index. Swimming costs a life.",
+      "Preview": "![tb01](assets/tb01.gif)",
+      "Actions": "• 1-4: Movement • 6: Toggle bridge on water (click)"
+    },
+    {
+      "Game": "ff01",
+      "Category": "Precision / Topology",
+      "Grid": "64×64",
+      "Levels": "5",
+      "Description": "Flood fill: click inside **closed** regions to paint them yellow. Five levels mix **rectangles**, **donut/ring**, and **C-bays** with ramping shape count. Sq01-style click ripple in final frame space; **ACTION1–4** are no-ops (pacing).",
+      "Preview": "![ff01](assets/ff01.gif)",
+      "Actions": "• 1-4: No-op • 6: Click"
+    },
+    {
+      "Game": "mm01",
+      "Category": "Memory / Hidden State",
+      "Grid": "64×64",
+      "Levels": "7",
+      "Description": "Memory Match. Level 1 has 2 pairs, then +1 pair per level up to 8 pairs. Flip pairs of hidden tiles to find matching colors. Match all pairs to win. Time runs out = lose.",
+      "Preview": "![mm01](assets/mm01.gif)",
+      "Actions": "• 6: Click tile"
+    },
+    {
+      "Game": "ms01",
+      "Category": "Memory / Hidden State",
+      "Grid": "8-16",
+      "Levels": "5",
+      "Description": "Blind Sapper. Navigate a hidden minefield using deduction. Safe tiles reveal adjacent mine counts. Step on a mine = lose. Reach the goal to win. Tests working memory and deductive planning.",
+      "Preview": "![ms01](assets/ms01.gif)",
+      "Actions": "• 1-4: Movement"
+    },
+    {
+      "Game": "sq01",
+      "Category": "Sequencing / Ordering",
+      "Grid": "12×12",
+      "Levels": "5",
+      "Description": "Sequencing. Click colored blocks in the correct order. Follow the sequence shown at the top!",
+      "Preview": "![sq01](assets/sq01.gif)",
+      "Actions": "• 6: Click block"
+    },
+    {
+      "Game": "rs01",
+      "Category": "Cognitive Flexibility / Rule Switching",
+      "Grid": "8-16",
+      "Levels": "5",
+      "Description": "Rule Switcher. Collect colored targets that match the signpost color at top. Wrong color = lose. After all colors cycle through as safe, collect remaining targets. Tests cognitive flexibility and rule adaptation.",
+      "Preview": "![rs01](assets/rs01.gif)",
+      "Actions": "• 1-4: Movement"
+    },
+    {
+      "Game": "pb01",
+      "Category": "Environmental Manipulation",
+      "Grid": "8-10",
+      "Levels": "5",
+      "Description": "**Single-crate sokoban**: one box + one pad + normal walking; not multi-crate **sk01** complexity. Step limit exceeded = lose.",
+      "Preview": "![pb01](assets/pb01.gif)",
+      "Actions": "• 1-4: Movement"
+    },
+    {
+      "Game": "fs01",
+      "Category": "Puzzle Mechanics",
+      "Grid": "8-10",
+      "Levels": "5",
+      "Description": "Floor switches. Step on every yellow pressure plate (any order) to open the gray door, then reach the green goal.",
+      "Preview": "![fs01](assets/fs01.gif)",
+      "Actions": "• 1-4: Movement"
+    },
+    {
+      "Game": "tp01",
+      "Category": "Puzzle Mechanics",
+      "Grid": "8-10",
+      "Levels": "5",
+      "Description": "**Symmetric** teleporters: either end of a pair warps to the other (HUD: ↔ + pair ticks). Reach the yellow goal.",
+      "Preview": "![tp01](assets/tp01.gif)",
+      "Actions": "• 1-4: Movement"
+    },
+    {
+      "Game": "ic01",
+      "Category": "Puzzle Mechanics",
+      "Grid": "8-10",
+      "Levels": "5",
+      "Description": "**Ice slide:** one movement action = **slide in a straight line** until the next cell would be **OOB**, a **wall**, or a **red hazard** (you **stop before** entering those). **Yellow goal does not block** a slide—you can land on it mid-slide; a **wall past the goal** forces a stop on the goal tile. Corner HUD: **light blue** = ice, **yellow** = standing on goal.",
+      "Preview": "![ic01](assets/ic01.gif)",
+      "Actions": "• 1-4: Movement"
+    },
+    {
+      "Game": "va01",
+      "Category": "Coverage / Path",
+      "Grid": "4-8",
+      "Levels": "5",
+      "Description": "**Revisit rule: allowed** — cover every walkable floor **at least once**; revisits OK. Goal: full coverage, not Hamiltonian.",
+      "Preview": "![va01](assets/va01.gif)",
+      "Actions": "• 1-4: Movement"
+    },
+    {
+      "Game": "pb02",
+      "Category": "Environmental Manipulation",
+      "Grid": "8-10",
+      "Levels": "5",
+      "Description": "Two crates, two yellow goals; push both blocks onto pads (sk01-style).",
+      "Preview": "![pb02](assets/pb02.gif)",
+      "Actions": "• 1-4: Movement"
+    },
+    {
+      "Game": "pb03",
+      "Category": "Environmental Manipulation",
+      "Grid": "8-10",
+      "Levels": "5",
+      "Description": "Decoy orange pad — pushing a crate onto it loses; real goals stay yellow.",
+      "Preview": "![pb03](assets/pb03.gif)",
+      "Actions": "• 1-4: Movement"
+    },
+    {
+      "Game": "fs02",
+      "Category": "Puzzle Mechanics",
+      "Grid": "8-10",
+      "Levels": "5",
+      "Description": "Floor switches **OR**: **orange** plates — stepping on **any one** opens the door (redundant branches, not a count).",
+      "Preview": "![fs02](assets/fs02.gif)",
+      "Actions": "• 1-4: Movement"
+    },
+    {
+      "Game": "fs03",
+      "Category": "Puzzle Mechanics",
+      "Grid": "8-10",
+      "Levels": "5",
+      "Description": "Floor switches **k-of-n**: step on **k** distinct **yellow** plates (**any order**); **k** = `required_plates` in level data (corner HUD shows **k** ticks). Extras optional.",
+      "Preview": "![fs03](assets/fs03.gif)",
+      "Actions": "• 1-4: Movement"
+    },
+    {
+      "Game": "tp02",
+      "Category": "Puzzle Mechanics",
+      "Grid": "8-10",
+      "Levels": "5",
+      "Description": "**One-way** teleporters (`directed_pairs`): only the source tile warps; orange HUD arrows mark sources + exit direction.",
+      "Preview": "![tp02](assets/tp02.gif)",
+      "Actions": "• 1-4: Movement"
+    },
+    {
+      "Game": "tp03",
+      "Category": "Puzzle Mechanics",
+      "Grid": "8-10",
+      "Levels": "5",
+      "Description": "**Single-use** links: each pair vanishes after one warp (HUD: remaining pair ticks + burn flash on landing).",
+      "Preview": "![tp03](assets/tp03.gif)",
+      "Actions": "• 1-4: Movement"
+    },
+    {
+      "Game": "ic02",
+      "Category": "Puzzle Mechanics",
+      "Grid": "8-10",
+      "Levels": "5",
+      "Description": "**Torus** ice slide: wraps at grid edges until a wall/hazard stops you.",
+      "Preview": "![ic02](assets/ic02.gif)",
+      "Actions": "• 1-4: Movement"
+    },
+    {
+      "Game": "ic03",
+      "Category": "Puzzle Mechanics",
+      "Grid": "8-10",
+      "Levels": "5",
+      "Description": "**Capped** slide: each move travels at most `slide_cap` cells (`level.data`).",
+      "Preview": "![ic03](assets/ic03.gif)",
+      "Actions": "• 1-4: Movement"
+    },
+    {
+      "Game": "va02",
+      "Category": "Coverage / Path",
+      "Grid": "4-8",
+      "Levels": "5",
+      "Description": "Visit every **non-hazard** floor cell; red hazard cells never need coverage. **Visited** cells stay **green** (trail). **Three** blocked moves (OOB / wall / hazard) on a level = lose; corner HUD shows strikes left.",
+      "Preview": "![va02](assets/va02.gif)",
+      "Actions": "• 1-4: Movement"
+    },
+    {
+      "Game": "va03",
+      "Category": "Coverage / Path",
+      "Grid": "4-8",
+      "Levels": "5",
+      "Description": "Visit yellow waypoints **in order** with a **fixed move budget** (shortest solve length). OOB/wall don’t use moves. Waste the budget or mistime the final step = lose.",
+      "Preview": "![va03](assets/va03.gif)",
+      "Actions": "• 1-4: Movement"
+    },
+    {
+      "Game": "nw01",
+      "Category": "Puzzle Mechanics",
+      "Grid": "8-10",
+      "Levels": "5",
+      "Description": "**Arrow tiles:** stepping onto one **queues** its direction; your **next** move uses that vector instead of your key (then it clears). **Orange** HUD = forced move queued.",
+      "Preview": "![nw01](assets/nw01.gif)",
+      "Actions": "• 1-4: Movement"
+    },
+    {
+      "Game": "bd01",
+      "Category": "Coverage / Path",
+      "Grid": "5-8",
+      "Levels": "5",
+      "Description": "**Revisit rule: forbidden** — **any** cell entered twice **loses** (stricter than visit-all **va01**). **Red** marks cells you left; HUD flashes red on revisit fail.",
+      "Preview": "![bd01](assets/bd01.gif)",
+      "Actions": "• 1-4: Movement"
+    },
+    {
+      "Game": "gr01",
+      "Category": "Puzzle Mechanics",
+      "Grid": "8-10",
+      "Levels": "6",
+      "Description": "**Gravity**: after each move, one auto-step **down** (if clear). **Lose** if the goal is **unreachable** (BFS with same rules), confirmed on **two** consecutive steps. **Dense gray walls** per level (still fully solvable); L0 keeps the **walled pit** for the registry fail beat.",
+      "Preview": "![gr01](assets/gr01.gif)",
+      "Actions": "• 1-4: Movement"
+    },
+    {
+      "Game": "dt01",
+      "Category": "Puzzle Mechanics",
+      "Grid": "8-10",
+      "Levels": "5",
+      "Description": "**Detour:** cyan waypoint arms only when you **enter it from the required side** (`waypoint_enter_from`: **n**/ **e**/ **s**/ **w**); then the yellow goal counts.",
+      "Preview": "![dt01](assets/dt01.gif)",
+      "Actions": "• 1-4: Movement"
+    },
+    {
+      "Game": "wk01",
+      "Category": "Puzzle Mechanics",
+      "Grid": "8-10",
+      "Levels": "5",
+      "Description": "**Weak floor**: brown tiles collapse to holes after you leave; holes are lethal. HUD turns **red** on hole death.",
+      "Preview": "![wk01](assets/wk01.gif)",
+      "Actions": "• 1-4: Movement"
+    },
+    {
+      "Game": "rf01",
+      "Category": "Puzzle Mechanics",
+      "Grid": "8-10",
+      "Levels": "5",
+      "Description": "**Mirror half-plane**: on `x >= mid`, left/right inputs are swapped.",
+      "Preview": "![rf01](assets/rf01.gif)",
+      "Actions": "• 1-4: Movement"
+    },
+    {
+      "Game": "mo01",
+      "Category": "Puzzle Mechanics",
+      "Grid": "8-10",
+      "Levels": "5",
+      "Description": "**Momentum**: need **≥2** steps in a row before changing direction; early turn = lose.",
+      "Preview": "![mo01](assets/mo01.gif)",
+      "Actions": "• 1-4: Movement"
+    },
+    {
+      "Game": "zq01",
+      "Category": "Puzzle Mechanics",
+      "Grid": "8-10",
+      "Levels": "5",
+      "Description": "**Zone timer**: blinking red hazard cells toggle on a fixed period (`period`, `hazard_cells`).",
+      "Preview": "![zq01](assets/zq01.gif)",
+      "Actions": "• 1-4: Movement"
+    },
+    {
+      "Game": "hm01",
+      "Category": "Coverage / Path",
+      "Grid": "3-6",
+      "Levels": "5",
+      "Description": "**Revisit rule: forbidden** — **Hamiltonian**: every open cell **exactly once** (same strictness as **bd01** but win = full grid, not goal-only).",
+      "Preview": "![hm01](assets/hm01.gif)",
+      "Actions": "• 1-4: Movement"
+    },
+    {
+      "Game": "ex01",
+      "Category": "Puzzle Mechanics",
+      "Grid": "8-10",
+      "Levels": "5",
+      "Description": "**Exit hold**: stand on green exit pad and repeat **ACTION5** `hold_frames` times to clear.",
+      "Preview": "![ex01](assets/ex01.gif)",
+      "Actions": "• 1-4: Movement • 5: Hold / charge exit"
+    },
+    {
+      "Game": "gp01",
+      "Category": "Pattern Puzzles",
+      "Grid": "8×8",
+      "Levels": "5",
+      "Description": "**Per-cell paint to match hints**: **ACTION6** flips **only** the clicked cell yellow/off to match gray template — **no** neighbor kernel (**lo01** / **lo05**).",
+      "Preview": "![gp01](assets/gp01.gif)",
+      "Actions": "• 1-4: No-op • 6: Click"
+    },
+    {
+      "Game": "lo01",
+      "Category": "Pattern Puzzles",
+      "Grid": "3×3–5×5",
+      "Levels": "5",
+      "Description": "**Orthogonal Lights Out**: **ACTION6** toggles **self + 4 orth neighbors**; clear all on — not **gp01** hint paint or **lo05** knight kernel.",
+      "Preview": "![lo01](assets/lo01.gif)",
+      "Actions": "• 1-4: No-op • 6: Click"
+    },
+    {
+      "Game": "lw01",
+      "Category": "Path / Topology",
+      "Grid": "24–32",
+      "Levels": "5",
+      "Description": "**Line weave**: connect colored starts to matching ends with orthogonal paths; colors cannot share cells.",
+      "Preview": "![lw01](assets/lw01.gif)",
+      "Actions": "• 1–2: Prev/next color • 3–4: No-op • 5: Undo segment • 6: Extend path (click)"
+    },
+    {
+      "Game": "rp01",
+      "Category": "Graph / Logic",
+      "Grid": "32×32",
+      "Levels": "5",
+      "Description": "**Relay pulse**: **ACTION6** toggles relays; **ACTION5** fires from the source; orthogonal relay chain must light every lamp (adjacent to a visited relay).",
+      "Preview": "![rp01](assets/rp01.gif)",
+      "Actions": "• 1–4: No-op • 5: Fire pulse • 6: Toggle relay"
+    },
+    {
+      "Game": "ml01",
+      "Category": "Geometry",
+      "Grid": "24×24",
+      "Levels": "5",
+      "Description": "**Mirror laser (single goal)**: **global** **ACTION6** clicks place/cycle mirrors (**purple** = ``/``, **light magenta** = ``\\\\``) on any valid floor cell; **ACTION5** fires a full ray; **1–4** no-op. **No** blue avatar — only emitter / receptor / walls / mirrors. Levels: wall detours → preset shortcut → south emitter + hazards → diagonal posts. **Magenta** = last-shot trace.",
+      "Preview": "![ml01](assets/ml01.gif)",
+      "Actions": "• 1–4: No-op • 5: Fire • 6: Mirror (click) • 7: Undo last 5/6"
+    },
+    {
+      "Game": "sf01",
+      "Category": "Pattern Puzzles",
+      "Grid": "64×64",
+      "Levels": "5",
+      "Description": "**Stencil paint**: move a 3×3 stencil with **ACTION1–4**; **ACTION5** paints all non-wall cells under it; match gray hints.",
+      "Preview": "![sf01](assets/sf01.gif)",
+      "Actions": "• 1–4: Move stencil • 5: Paint"
+    },
+    {
+      "Game": "ll01",
+      "Category": "Simulation",
+      "Grid": "32×32",
+      "Levels": "6",
+      "Description": "**Generations lock**: Conway Life; **ACTION6** toggles cells (budget); **ACTION5** advances one generation; after exactly **N** steps the live set must equal the target. Levels ramp **N**, tighter toggles, and topology (splitter wall, mid-field barrier, **three pits** finale). **Subtle HUD goal cues**: dim frame + magenta pin per unfinished 2×2 block.",
+      "Preview": "![ll01](assets/ll01.gif)",
+      "Actions": "• 1–4: No-op • 5: Step CA • 6: Toggle cell"
+    },
+    {
+      "Game": "wl01",
+      "Category": "Environmental Manipulation",
+      "Grid": "32×32",
+      "Levels": "5",
+      "Description": "**Wall craft**: **maroon chasms** are deadly—**bridge** them with **ACTION6** (place/remove, budget); red **hazards** are separate one-touch deaths.",
+      "Preview": "![wl01](assets/wl01.gif)",
+      "Actions": "• 1–4: Move • 6: Place/remove my wall"
+    },
+    {
+      "Game": "dd01",
+      "Category": "Logistics",
+      "Grid": "48×48",
+      "Levels": "5",
+      "Description": "**Routed delivery**: colored parcels → **matching** customers (same tile color); each order has an **SLA deadline** (late = lose) plus a global step budget. **ACTION5** picks up, delivers only on the correct customer, or **pings** the nearest useful stop (your drop-off if carrying, else nearest parcel).",
+      "Preview": "![dd01](assets/dd01.gif)",
+      "Actions": "• 1–4: Move • 5: Pickup / deliver / ping"
+    },
+    {
+      "Game": "ph01",
+      "Category": "Field / Math",
+      "Grid": "24×24",
+      "Levels": "5",
+      "Description": "**Phase interference**: phases 0–3; **ACTION6** increments a cell; **ACTION5** applies (self + Σ orth neighbors) mod 4 on non-walls; match marked targets.",
+      "Preview": "![ph01](assets/ph01.gif)",
+      "Actions": "• 1–4: No-op • 5: Blur step • 6: Increment phase"
+    },
+    {
+      "Game": "bn01",
+      "Category": "Exploration",
+      "Grid": "64×64",
+      "Levels": "5",
+      "Description": "**Beacon sweep**: hidden targets; **ACTION5** drops a beacon (Chebyshev radius); ghosts show only under light; **ACTION6** flags a cell (wrong cell = lose).",
+      "Preview": "![bn01](assets/bn01.gif)",
+      "Actions": "• 1–4: Move • 5: Beacon • 6: Flag"
+    },
+    {
+      "Game": "dl01",
+      "Category": "Puzzle / Planning",
+      "Grid": "12×12",
+      "Levels": "5",
+      "Description": "**Delay line**: moves queue (max 3); each step runs the oldest pending move then enqueues the current direction; **ACTION5** clears the queue.",
+      "Preview": "![dl01](assets/dl01.gif)",
+      "Actions": "• 1-4: Enqueue move • 5: Clear queue"
+    },
+    {
+      "Game": "fw01",
+      "Category": "Survival / Simulation",
+      "Grid": "24×24",
+      "Levels": "5",
+      "Description": "**Wildfire**: fire spreads on a timer; **ACTION6** splashes water (3×3); **standing on fire** (walk or spread) **loses**; reach the green exit.",
+      "Preview": "![fw01](assets/fw01.gif)",
+      "Actions": "• 1-4: Move • 6: Splash"
+    },
+    {
+      "Game": "gp02",
+      "Category": "Pattern Puzzles",
+      "Grid": "8×8",
+      "Levels": "5",
+      "Description": "**Grid paint erase**: floor starts fully painted; **ACTION6** erases yellow; leave paint only on gray hint cells.",
+      "Preview": "![gp02](assets/gp02.gif)",
+      "Actions": "• 1-4: No-op • 6: Click erase"
+    },
+    {
+      "Game": "hd01",
+      "Category": "Survival / Timing",
+      "Grid": "16×16",
+      "Levels": "5",
+      "Description": "**Heat front**: a heat band advances south every N steps; **ACTION5** on a magenta station charges temporary immunity; reach the goal.",
+      "Preview": "![hd01](assets/hd01.gif)",
+      "Actions": "• 1-4: Move • 5: Charge on station"
+    },
+    {
+      "Game": "kn01",
+      "Category": "Puzzle / Movement",
+      "Grid": "16×16",
+      "Levels": "5",
+      "Description": "**Knight’s courier**: **ACTION1–4** use L-shaped knight hops from the active bank; **ACTION5** toggles between two banks (eight directions total).",
+      "Preview": "![kn01](assets/kn01.gif)",
+      "Actions": "• 1-4: Knight move • 5: Toggle bank"
+    },
+    {
+      "Game": "lo02",
+      "Category": "Pattern Puzzles",
+      "Grid": "4×4–6×6",
+      "Levels": "5",
+      "Description": "**Torus Lights Out**: **ACTION6** toggles a cell and orthogonal neighbors with edge wrap; walls block toggles on their cells.",
+      "Preview": "![lo02](assets/lo02.gif)",
+      "Actions": "• 1-4: No-op • 6: Click"
+    },
+    {
+      "Game": "mc01",
+      "Category": "Coordination",
+      "Grid": "16×16",
+      "Levels": "5",
+      "Description": "**Tandem**: two players take the same Δ each step; **ACTION5** swaps which avatar is “lead” for collision resolution; both must reach their goals.",
+      "Preview": "![mc01](assets/mc01.gif)",
+      "Actions": "• 1-4: Joint move • 5: Swap lead"
+    },
+    {
+      "Game": "ng01",
+      "Category": "Logic / Deduction",
+      "Grid": "8×8",
+      "Levels": "5",
+      "Description": "**Nonogram lite**: **ACTION1–4** move the cursor; **ACTION6** (click) cycles empty / filled / mark on the clicked cell (cursor jumps to click); filled cells must match the hidden solution.",
+      "Preview": "![ng01](assets/ng01.gif)",
+      "Actions": "• 1-4: Cursor • 6: Click cycle cell"
+    },
+    {
+      "Game": "ob01",
+      "Category": "Multi-Agent",
+      "Grid": "16×16",
+      "Levels": "5",
+      "Description": "**Odd one out**: three bodies; **ACTION5** cycles which avatar **ACTION1–4** moves; each reaches its pad.",
+      "Preview": "![ob01](assets/ob01.gif)",
+      "Actions": "• 1-4: Move active • 5: Cycle active"
+    },
+    {
+      "Game": "pu01",
+      "Category": "Graph / Plumbing",
+      "Grid": "16×16",
+      "Levels": "5",
+      "Description": "**Pipe twist**: **ACTION6** toggles horizontal vs vertical pipe on a cell; connect cyan source to yellow sink with orthogonal flow.",
+      "Preview": "![pu01](assets/pu01.gif)",
+      "Actions": "• 1-4: No-op • 6: Toggle pipe"
+    },
+    {
+      "Game": "qr01",
+      "Category": "Pattern Puzzles",
+      "Grid": "8×8",
+      "Levels": "5",
+      "Description": "**Quad twist**: **ACTION6** rotates the 2×2 block of tiles anchored at the click clockwise; match the target pattern.",
+      "Preview": "![qr01](assets/qr01.gif)",
+      "Actions": "• 1-4: No-op • 6: Rotate 2×2"
+    },
+    {
+      "Game": "rs02",
+      "Category": "Cognitive Flexibility",
+      "Grid": "8-16",
+      "Levels": "5",
+      "Description": "**Dual safe**: collect targets matching **either** color of the active pair (`dual_pairs`); after all pairs have been safe, any remaining target is allowed.",
+      "Preview": "![rs02](assets/rs02.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "sk02",
+      "Category": "Environmental Manipulation",
+      "Grid": "8-12",
+      "Levels": "5",
+      "Description": "**Sliding crate sokoban**: after a successful push, if the cell beyond the crate is empty, the crate slides one more step.",
+      "Preview": "![sk02](assets/sk02.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "sp01",
+      "Category": "Simulation",
+      "Grid": "12×12",
+      "Levels": "5",
+      "Description": "**Win: stable + Σ grains = `target_sum`** (classic sandpile). **ACTION6** adds a grain; ≥4 topples to neighbors; no sinks (**sp04**) / no mod goal (**ab01**).",
+      "Preview": "![sp01](assets/sp01.gif)",
+      "Actions": "• 1-4: No-op • 6: Add grain"
+    },
+    {
+      "Game": "sq02",
+      "Category": "Sequencing",
+      "Grid": "12×12",
+      "Levels": "5",
+      "Description": "**Shrinking queue**: like sequencing, but only the current expected color block is eligible/visible until unlocked; wrong order resets progress.",
+      "Preview": "![sq02](assets/sq02.gif)",
+      "Actions": "• 6: Click block"
+    },
+    {
+      "Game": "sv02",
+      "Category": "Survival / Timing",
+      "Grid": "8-24",
+      "Levels": "5",
+      "Description": "**Shelter survival**: warmth decay pauses only inside magenta **shelter** zones; hunger rules unchanged; survive 60 steps per level.",
+      "Preview": "![sv02](assets/sv02.gif)",
+      "Actions": "• 1-4: Move • 5: Idle"
+    },
+    {
+      "Game": "tb02",
+      "Category": "Environmental Manipulation",
+      "Grid": "24×24",
+      "Levels": "5",
+      "Description": "**Bridge decay**: like bridge builder, but a bridge sprite is removed when you **leave** that water cell.",
+      "Preview": "![tb02](assets/tb02.gif)",
+      "Actions": "• 1-4: Move • 6: Toggle bridge"
+    },
+    {
+      "Game": "tc01",
+      "Category": "Puzzle / Fields",
+      "Grid": "16×16",
+      "Levels": "5",
+      "Description": "**Conveyor layer**: after each resolved move, you are pushed one more step by the arrow at your **destination** cell (`arrows` in level data).",
+      "Preview": "![tc01](assets/tc01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "tt02",
+      "Category": "Collection",
+      "Grid": "16-24",
+      "Levels": "3",
+      "Description": "**Patrol hazards**: collect yellow targets while red **patrol** hazards step along authored tracks (`patrols`) every player step.",
+      "Preview": "![tt02](assets/tt02.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "zm01",
+      "Category": "Territory",
+      "Grid": "16×16",
+      "Levels": "5",
+      "Description": "**Flood duel**: two colors expand from seeds; **ACTION5** switches the active color; **ACTION6** claims a floor cell orthogonally adjacent to your region (cover a target fraction to win).",
+      "Preview": "![zm01](assets/zm01.gif)",
+      "Actions": "• 5: Switch color • 6: Expand"
+    },
+    {
+      "Game": "as01",
+      "Category": "Logistics",
+      "Grid": "12×12",
+      "Levels": "5",
+      "Description": "**Assembly fetch**: **ACTION5** pickup/drop tagged parts; deliver to matching workstations in **order** from `level.data`.",
+      "Preview": "![as01](assets/as01.gif)",
+      "Actions": "• 1-4: Move • 5: Pickup/drop"
+    },
+    {
+      "Game": "bp01",
+      "Category": "Graph / Power",
+      "Grid": "14×14",
+      "Levels": "5",
+      "Description": "**Tower power**: stand on each light-blue **tower** and use **ACTION5** to power it (sprite turns green); power **all** towers, then reach the yellow goal.",
+      "Preview": "![bp01](assets/bp01.gif)",
+      "Actions": "• 1-4: Move • 5: Power tower"
+    },
+    {
+      "Game": "bn02",
+      "Category": "Exploration",
+      "Grid": "64×64",
+      "Levels": "5",
+      "Description": "**Manhattan beacon**: like bn01 but reveal uses L1 (Manhattan) radius; wrong **ACTION6** (not on a hidden ghost) costs a step instead of instant game over.",
+      "Preview": "![bn02](assets/bn02.gif)",
+      "Actions": "• 1-4: Move • 5: Beacon • 6: Flag"
+    },
+    {
+      "Game": "ck02",
+      "Category": "Graph / Logic",
+      "Grid": "24×24",
+      "Levels": "5",
+      "Description": "**Circuit junction**: **ACTION6** toggles wire; **ACTION5** tests path; on `junction` cells, **no right turn** relative to incoming wire direction.",
+      "Preview": "![ck02](assets/ck02.gif)",
+      "Actions": "• 5: Test wire • 6: Toggle wire"
+    },
+    {
+      "Game": "cr01",
+      "Category": "Environmental Manipulation",
+      "Grid": "16×16",
+      "Levels": "5",
+      "Description": "**Creek crossing**: limited **ACTION6** planks on river; planks break when you leave; reach the goal.",
+      "Preview": "![cr01](assets/cr01.gif)",
+      "Actions": "• 1-4: Move • 6: Place plank"
+    },
+    {
+      "Game": "dm01",
+      "Category": "Tiling",
+      "Grid": "8×8",
+      "Levels": "5",
+      "Description": "**Domino cover**: **ACTION6** toggles dominoes on valid pairs; cover all marked cells once.",
+      "Preview": "![dm01](assets/dm01.gif)",
+      "Actions": "• 6: Toggle domino"
+    },
+    {
+      "Game": "ex02",
+      "Category": "Puzzle Mechanics",
+      "Grid": "8-10",
+      "Levels": "5",
+      "Description": "**Sliding exit hold**: **ACTION5** on pad increments hold; moving only **decays** hold by 1 (not full reset).",
+      "Preview": "![ex02](assets/ex02.gif)",
+      "Actions": "• 1-4: Move • 5: Hold"
+    },
+    {
+      "Game": "fl01",
+      "Category": "Path / Numberlink",
+      "Grid": "12×12",
+      "Levels": "5",
+      "Description": "**Numberlink**: connect numbered endpoints with paths of exact per-pair length; no overlap (`pairs`, `length` in data). **ACTION6** extends/cuts at the clicked grid cell.",
+      "Preview": "![fl01](assets/fl01.gif)",
+      "Actions": "• 1-4: Cursor • 6: Click extend/cut"
+    },
+    {
+      "Game": "ff02",
+      "Category": "Precision / Topology",
+      "Grid": "64×64",
+      "Levels": "5",
+      "Description": "**Flood unpaint**: interiors start filled; **ACTION6** erases a clicked enclosure; gray hints must end empty. **ACTION1–4** no-op.",
+      "Preview": "![ff02](assets/ff02.gif)",
+      "Actions": "• 1-4: No-op • 6: Click erase region"
+    },
+    {
+      "Game": "gp03",
+      "Category": "Pattern Puzzles",
+      "Grid": "8×8",
+      "Levels": "5",
+      "Description": "**Three-state grid paint**: cycle cell colors with **ACTION6**; match per-cell `goal` palette in data.",
+      "Preview": "![gp03](assets/gp03.gif)",
+      "Actions": "• 1-4: No-op • 6: Cycle paint"
+    },
+    {
+      "Game": "lw02",
+      "Category": "Path / Topology",
+      "Grid": "24–32",
+      "Levels": "5",
+      "Description": "**Shared corridor weave**: like lw01 but paths may **share** cells; **perpendicular** entry to another color’s visited cell is forbidden.",
+      "Preview": "![lw02](assets/lw02.gif)",
+      "Actions": "• 1–2: Color • 3–4: No-op • 5: Undo • 6: Extend"
+    },
+    {
+      "Game": "ml02",
+      "Category": "Geometry",
+      "Grid": "24×24",
+      "Levels": "5",
+      "Description": "**Dual-receptor laser**: like **ml01** optics but **all** yellow receptors in **one** shot; **blue** technician **moves** (**1–4**); **ACTION6** only on cells **orthogonally adjacent** to technician; mirrors **persist** after each shot. Column-gap line clears + one mirror detour level.",
+      "Preview": "![ml02](assets/ml02.gif)",
+      "Actions": "• 1-4: Move • 5: Fire • 6: Mirror"
+    },
+    {
+      "Game": "mm02",
+      "Category": "Memory / Hidden State",
+      "Grid": "64×64",
+      "Levels": "5",
+      "Description": "**Memory triples**: flip three tiles; clear when all three match color.",
+      "Preview": "![mm02](assets/mm02.gif)",
+      "Actions": "• 6: Click tile"
+    },
+    {
+      "Game": "ms02",
+      "Category": "Memory / Hidden State",
+      "Grid": "8-16",
+      "Levels": "5",
+      "Description": "**Flag sapper**: **ACTION6** plants flags on hidden mines; wrong flag = lose; reach the goal.",
+      "Preview": "![ms02](assets/ms02.gif)",
+      "Actions": "• 1-4: Move • 6: Flag"
+    },
+    {
+      "Game": "mx01",
+      "Category": "Puzzle Mechanics",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Melt (wall erosion)**: **ACTION5** removes **one** adjacent **wall** tile up to a **melt budget**; open a path to exit — walls only, not **dg01** mud.",
+      "Preview": "![mx01](assets/mx01.gif)",
+      "Actions": "• 1-4: Move • 5: Melt"
+    },
+    {
+      "Game": "nw02",
+      "Category": "Puzzle Mechanics",
+      "Grid": "8-12",
+      "Levels": "5",
+      "Description": "**Vector arrows**: arrow tiles **add** to a pending (dx,dy); next move executes the **sum** clamped to one step.",
+      "Preview": "![nw02](assets/nw02.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "ph02",
+      "Category": "Field / Math",
+      "Grid": "24×24",
+      "Levels": "5",
+      "Description": "**Phase multiply**: **ACTION5** applies multiply-style update with orthogonal neighbors **mod N** (`mod_n` in data).",
+      "Preview": "![ph02](assets/ph02.gif)",
+      "Actions": "• 1-4: No-op • 5: Step • 6: Inc"
+    },
+    {
+      "Game": "pt02",
+      "Category": "Pattern Puzzles",
+      "Grid": "64×64",
+      "Levels": "5",
+      "Description": "**Row/column rotate**: **ACTION6** rotates a full row **or** column of 3×3 tiles (nearest axis wins).",
+      "Preview": "![pt02](assets/pt02.gif)",
+      "Actions": "• 6: Click band"
+    },
+    {
+      "Game": "rp02",
+      "Category": "Graph / Logic",
+      "Grid": "32×32",
+      "Levels": "5",
+      "Description": "**Pulse depth**: relays + **amplifiers** reset hop budget (`max_pulse_depth`); light all lamps.",
+      "Preview": "![rp02](assets/rp02.gif)",
+      "Actions": "• 1–4: No-op • 5: Fire • 6: Toggle relay"
+    },
+    {
+      "Game": "rz01",
+      "Category": "Environmental Manipulation",
+      "Grid": "12×12",
+      "Levels": "5",
+      "Description": "**Rush grid**: push **1×2** cars along their axis like sokoban; clear the exit car.",
+      "Preview": "![rz01](assets/rz01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "sg01",
+      "Category": "Survival / Timing",
+      "Grid": "8×8",
+      "Levels": "5",
+      "Description": "**Signal lock**: sweeping cursor; **ACTION5** in the green window scores; miss shrinks the window.",
+      "Preview": "![sg01](assets/sg01.gif)",
+      "Actions": "• 1-4: No-op • 5: Commit"
+    },
+    {
+      "Game": "sk03",
+      "Category": "Environmental Manipulation",
+      "Grid": "8-12",
+      "Levels": "5",
+      "Description": "**Sticky mud sokoban**: sliding crate chain **stops** on mud floor (`mud` tag); mud is walkable.",
+      "Preview": "![sk03](assets/sk03.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "st01",
+      "Category": "Stealth",
+      "Grid": "16×16",
+      "Levels": "5",
+      "Description": "**Sentry sweep**: cone-vision guards; spotted = lose; **ACTION5** whistles to nudge a guard forward one cell.",
+      "Preview": "![st01](assets/st01.gif)",
+      "Actions": "• 1-4: Move • 5: Whistle"
+    },
+    {
+      "Game": "sy02",
+      "Category": "Pattern Puzzles",
+      "Grid": "11×11",
+      "Levels": "5",
+      "Description": "**Staggered mirror**: mirror targets use half-row offset (`mirror_stagger` in data).",
+      "Preview": "![sy02](assets/sy02.gif)",
+      "Actions": "• 6: Place/remove block"
+    },
+    {
+      "Game": "tb03",
+      "Category": "Environmental Manipulation",
+      "Grid": "24×24",
+      "Levels": "5",
+      "Description": "**Reef growth**: like bridge decay, plus random **rock** spawns on water every **M** steps (`reef_every`).",
+      "Preview": "![tb03](assets/tb03.gif)",
+      "Actions": "• 1-4: Move • 6: Toggle bridge"
+    },
+    {
+      "Game": "tg01",
+      "Category": "Survival",
+      "Grid": "12×12",
+      "Levels": "5",
+      "Description": "**Tag evasion**: chaser moves every other step; survive **T** steps or reach a safe zone.",
+      "Preview": "![tg01](assets/tg01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "tt03",
+      "Category": "Collection",
+      "Grid": "16-24",
+      "Levels": "3",
+      "Description": "**Collector spawns**: patrol collection plus new yellow targets every **K** steps until cap (`spawn_every`, `target_cap`).",
+      "Preview": "![tt03](assets/tt03.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "ul02",
+      "Category": "Puzzle Mechanics",
+      "Grid": "8-12",
+      "Levels": "5",
+      "Description": "**Two-key unlock**: key A before door A and key B before door B; wrong door order loses.",
+      "Preview": "![ul02](assets/ul02.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "wm02",
+      "Category": "Survival / Timing",
+      "Grid": "32×32",
+      "Levels": "5",
+      "Description": "**Lane moles**: moles spawn in rotating lane columns; wrong-lane click while a mole is up costs a life.",
+      "Preview": "![wm02](assets/wm02.gif)",
+      "Actions": "• 6: Click"
+    },
+    {
+      "Game": "zq02",
+      "Category": "Puzzle Mechanics",
+      "Grid": "8-10",
+      "Levels": "5",
+      "Description": "**Dual-phase hazards**: two independent blinking hazard sets with different `period` / phase offset in data.",
+      "Preview": "![zq02](assets/zq02.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "ju01",
+      "Category": "Movement / Planning",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Jump tile**: landing on a jump floor moves two cells in the same direction when the skip cell is clear.",
+      "Preview": "![ju01](assets/ju01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "co01",
+      "Category": "Puzzle Mechanics",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Color gate**: recolor pads set active hue; only matching doors open.",
+      "Preview": "![co01](assets/co01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "em01",
+      "Category": "Puzzle / Planning",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Echo move**: every second step repeats your previous cardinal delta.",
+      "Preview": "![em01](assets/em01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "nu01",
+      "Category": "Collection / Order",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Number fuse**: collect numbered tokens in descending order; wrong pickup loses.",
+      "Preview": "![nu01](assets/nu01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "gl01",
+      "Category": "Hazard / Path",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Revisit rule: 2 free, 3rd loses** — same cell **third** visit loses (vs **vp01** one-and-done).",
+      "Preview": "![gl01](assets/gl01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "or01",
+      "Category": "Puzzle / Timing",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Orbit keys**: keys rotate clockwise around a pillar each step; pick up when orth-adjacent, then reach the goal.",
+      "Preview": "![or01](assets/or01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "ex03",
+      "Category": "Puzzle Mechanics",
+      "Grid": "8×8",
+      "Levels": "5",
+      "Description": "**Moving exit hold**: like ex02, but the green pad slides on a timer (`pad_period`, `pad_delta`).",
+      "Preview": "![ex03](assets/ex03.gif)",
+      "Actions": "• 1-4: Move • 5: Hold"
+    },
+    {
+      "Game": "zq03",
+      "Category": "Puzzle Mechanics",
+      "Grid": "8-10",
+      "Levels": "5",
+      "Description": "**Synced hazard masks**: one safe beat per cycle where both fields are off (`mask_a` / `mask_b`).",
+      "Preview": "![zq03](assets/zq03.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "nw03",
+      "Category": "Puzzle Mechanics",
+      "Grid": "8-12",
+      "Levels": "5",
+      "Description": "**Sticky vector arrows**: pending impulse is only consumed after a successful move (blocked moves keep the queue).",
+      "Preview": "![nw03](assets/nw03.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "rs03",
+      "Category": "Cognitive Flexibility",
+      "Grid": "8-16",
+      "Levels": "5",
+      "Description": "**Forbidden stripe**: HUD shows a color that is **never** collectible; clear all other targets.",
+      "Preview": "![rs03](assets/rs03.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "sv03",
+      "Category": "Survival / Timing",
+      "Grid": "8-24",
+      "Levels": "5",
+      "Description": "**Dual shelters**: yellow pauses hunger decay, magenta pauses warmth; **alternate** shelter types on entry.",
+      "Preview": "![sv03](assets/sv03.gif)",
+      "Actions": "• 1-4: Move • 5: Idle"
+    },
+    {
+      "Game": "sq03",
+      "Category": "Sequencing",
+      "Grid": "12×12",
+      "Levels": "5",
+      "Description": "**Dual queue**: two color queues; **ACTION6** on either head; wrong tap resets **both**.",
+      "Preview": "![sq03](assets/sq03.gif)",
+      "Actions": "• 6: Click block"
+    },
+    {
+      "Game": "dr01",
+      "Category": "Puzzle / Rush",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Drill (wall + rush)**: **ACTION5** destroys **one orth-adjacent grid wall**; **strict step budget** — not **mx01** melt budget style or **dg01** mud dig.",
+      "Preview": "![dr01](assets/dr01.gif)",
+      "Actions": "• 1-4: Move • 5: Drill"
+    },
+    {
+      "Game": "vi01",
+      "Category": "Survival / Hazard",
+      "Grid": "12×12",
+      "Levels": "5",
+      "Description": "**Infection**: plague spreads every **K** steps; cyan **vaccine** then green exit.",
+      "Preview": "![vi01](assets/vi01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "wa01",
+      "Category": "Movement",
+      "Grid": "12×12",
+      "Levels": "5",
+      "Description": "**Warp line**: crossing a warp band shifts **+2** on its axis when clear.",
+      "Preview": "![wa01](assets/wa01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "fi01",
+      "Category": "Simulation / Hazard",
+      "Grid": "14×14",
+      "Levels": "5",
+      "Description": "**Firebreak**: fire spreads each step; **ACTION5** places a blue **break** tile blocking spread.",
+      "Preview": "![fi01](assets/fi01.gif)",
+      "Actions": "• 1-4: Move • 5: Place break"
+    },
+    {
+      "Game": "ul03",
+      "Category": "Puzzle Mechanics",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Master key**: both **silver** keys reveal **gold**; gold opens **both** doors.",
+      "Preview": "![ul03](assets/ul03.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "wm03",
+      "Category": "Survival / Timing",
+      "Grid": "32×32",
+      "Levels": "5",
+      "Description": "**Decoy moles**: gray **decoys** in wrong lanes; whack decoy = lose life.",
+      "Preview": "![wm03](assets/wm03.gif)",
+      "Actions": "• 6: Click"
+    },
+    {
+      "Game": "ms03",
+      "Category": "Memory / Hidden State",
+      "Grid": "8-12",
+      "Levels": "5",
+      "Description": "**Chord sapper**: clues count mines in **Chebyshev radius 2**; **ACTION6** flags (`display_to_grid`).",
+      "Preview": "![ms03](assets/ms03.gif)",
+      "Actions": "• 1-4: Move • 6: Flag"
+    },
+    {
+      "Game": "lo03",
+      "Category": "Pattern Puzzles",
+      "Grid": "4×4–6×6",
+      "Levels": "5",
+      "Description": "**Diagonal torus Lights Out**: **ACTION6** toggles cell + **8** neighbors with wrap (`lo02` + diagonals).",
+      "Preview": "![lo03](assets/lo03.gif)",
+      "Actions": "• 1-4: No-op • 6: Click"
+    },
+    {
+      "Game": "pt03",
+      "Category": "Pattern Puzzles",
+      "Grid": "64×64",
+      "Levels": "5",
+      "Description": "**Band lock**: odd levels rotate **rows** only, even levels **columns** only (`difficulty`).",
+      "Preview": "![pt03](assets/pt03.gif)",
+      "Actions": "• 6: Click band"
+    },
+    {
+      "Game": "sy03",
+      "Category": "Pattern Puzzles",
+      "Grid": "11×11",
+      "Levels": "5",
+      "Description": "**Vertical mirror**: template above divider **y=5**, build mirrored copy below (`sy02` geometry rotated).",
+      "Preview": "![sy03](assets/sy03.gif)",
+      "Actions": "• 6: Place/remove"
+    },
+    {
+      "Game": "mm03",
+      "Category": "Memory / Hidden State",
+      "Grid": "64×64",
+      "Levels": "5",
+      "Description": "**Memory quads** (mm02 variant): flip **four** tiles; clear when all four match.",
+      "Preview": "![mm03](assets/mm03.gif)",
+      "Actions": "• 6: Click"
+    },
+    {
+      "Game": "ff03",
+      "Category": "Precision / Topology",
+      "Grid": "64×64",
+      "Levels": "5",
+      "Description": "**Limited erases** (ff02 variant): capped enclosure erasers per level in data.",
+      "Preview": "![ff03](assets/ff03.gif)",
+      "Actions": "• 1-4: No-op • 6: Click"
+    },
+    {
+      "Game": "lw03",
+      "Category": "Path / Topology",
+      "Grid": "24–32",
+      "Levels": "5",
+      "Description": "**Shared edges OK** (lw02 variant): relaxed perpendicular corridor rule; segment edge ownership.",
+      "Preview": "![lw03](assets/lw03.gif)",
+      "Actions": "• 1–2 • 5 undo • 6: Extend"
+    },
+    {
+      "Game": "rp03",
+      "Category": "Graph / Logic",
+      "Grid": "32×32",
+      "Levels": "5",
+      "Description": "**Splitter relay** (rp02 variant): T-relays fork pulses to both arms.",
+      "Preview": "![rp03](assets/rp03.gif)",
+      "Actions": "• 1–4: No-op • 5: Fire • 6: Toggle"
+    },
+    {
+      "Game": "ml03",
+      "Category": "Geometry",
+      "Grid": "24×24",
+      "Levels": "5",
+      "Description": "**Fragile mirrors** (ml02 rules): same **move + adjacent mirror** play as **ml02**, but every mirror the beam **reflects from** is **removed** after that shot (failed shots eat optics). Same authored levels as **ml02**; rule difference is consumption.",
+      "Preview": "![ml03](assets/ml03.gif)",
+      "Actions": "• 1-4: Move • 5: Fire • 6: Mirror"
+    },
+    {
+      "Game": "ck03",
+      "Category": "Graph / Logic",
+      "Grid": "24×24",
+      "Levels": "5",
+      "Description": "**Checkpoint wire** (ck02 variant): cyan checkpoint must lie on successful test path.",
+      "Preview": "![ck03](assets/ck03.gif)",
+      "Actions": "• 1-4: No-op • 5: Test • 6: Toggle"
+    },
+    {
+      "Game": "ph03",
+      "Category": "Field / Math",
+      "Grid": "24×24",
+      "Levels": "5",
+      "Description": "**XOR neighbor step** (ph02 variant): **ACTION5** XORs cell with orth neighbors mod N.",
+      "Preview": "![ph03](assets/ph03.gif)",
+      "Actions": "• 1-4: No-op • 5: Step • 6: Inc"
+    },
+    {
+      "Game": "bn03",
+      "Category": "Exploration",
+      "Grid": "64×64",
+      "Levels": "5",
+      "Description": "**Shrinking beacon** (bn02 variant): each **ACTION5** beacon reduces max light radius by 1.",
+      "Preview": "![bn03](assets/bn03.gif)",
+      "Actions": "• 1-4: Move • 5: Beacon • 6: Flag"
+    },
+    {
+      "Game": "bi01",
+      "Category": "Movement / Chess",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Bishop courier**: ACTION1–4 slide diagonally (NW/NE/SW/SE) until a wall blocks.",
+      "Preview": "![bi01](assets/bi01.gif)",
+      "Actions": "• 1-4: Diagonal slide"
+    },
+    {
+      "Game": "rk01",
+      "Category": "Movement / Chess",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Rook courier**: ACTION1–4 slide orthogonally until a wall blocks.",
+      "Preview": "![rk01](assets/rk01.gif)",
+      "Actions": "• 1-4: Rook slide"
+    },
+    {
+      "Game": "sn01",
+      "Category": "Collection / Classic",
+      "Grid": "12×12",
+      "Levels": "5",
+      "Description": "**Snake collect**: eat all yellow food; grow; walls and self-collision lose.",
+      "Preview": "![sn01](assets/sn01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "tr01",
+      "Category": "Hazard / Path",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Revisit rule: time-decay** — after **first** visit, cell expires in **`ttl`** world steps; standing there when expired loses (not simple visit-count like **gl01**).",
+      "Preview": "![tr01](assets/tr01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "vp01",
+      "Category": "Hazard / Path",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Revisit rule: one visit only** — **second** entry to **any** cell loses (path hazard; **not** **cq01**/**tw01** ordering or **pw01** plates).",
+      "Preview": "![vp01](assets/vp01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "bt01",
+      "Category": "Resource / Movement",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Single charge bar** (not **tm01**): one **charge** integer drops **every move**; cyan pads refill; **0** charge loses **after** the step unless you **reach the goal** that same step (goal clears first). HUD: bottom green ticks + yellow corner (vs **tm01** two colored bars + survive row).",
+      "Preview": "![bt01](assets/bt01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "dg01",
+      "Category": "Environmental",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Dig mud only**: **ACTION5** clears **one orth-adjacent brown mud** cell (budget); does **not** break **dr01**/**mx01** stone walls.",
+      "Preview": "![dg01](assets/dg01.gif)",
+      "Actions": "• 1-4: Move • 5: Dig"
+    },
+    {
+      "Game": "mb01",
+      "Category": "Environmental",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Magnet crates**: after each move, metal crates slide one cell toward you when free.",
+      "Preview": "![mb01](assets/mb01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "op01",
+      "Category": "Environmental",
+      "Grid": "8-10",
+      "Levels": "5",
+      "Description": "**One-push crate**: each crate may be pushed at most once; second push loses.",
+      "Preview": "![op01](assets/op01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "kb01",
+      "Category": "Puzzle / Key",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Key leash**: yellow key must stay within Manhattan **R** of you or lose — **positional** rule, not **fg01** sight fog.",
+      "Preview": "![kb01](assets/kb01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "eb01",
+      "Category": "Movement / Field",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Escalator row**: on the marked row, after each move you auto-slide east while free.",
+      "Preview": "![eb01](assets/eb01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "fg01",
+      "Category": "Memory / Exploration",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Fog (visibility)**: Chebyshev radius **r** hides far tiles in **render** only — no **kb01** key-distance leash rule.",
+      "Preview": "![fg01](assets/fg01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "jw01",
+      "Category": "Pattern",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Jigsaw swap**: ACTION6 on magenta trigger swaps two authored rectangles; push boxes to the goal.",
+      "Preview": "![jw01](assets/jw01.gif)",
+      "Actions": "• 1-4: Move • 6: Click trigger"
+    },
+    {
+      "Game": "pd01",
+      "Category": "Graph / Plumbing",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Pipe drop**: ACTION6 cycles empty → H → V pipe; connect cyan source to yellow sink.",
+      "Preview": "![pd01](assets/pd01.gif)",
+      "Actions": "• 1-4: No-op • 6: Cycle pipe"
+    },
+    {
+      "Game": "rh01",
+      "Category": "Survival / Hazard",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Advancing band**: lethal **horizontal band shifts one row** every **N** moves — sweeps down grid, not **lf01** stationary blink row.",
+      "Preview": "![rh01](assets/rh01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "av01",
+      "Category": "Simulation",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Avalanche**: rocks fall after each move; crushed loses.",
+      "Preview": "![av01](assets/av01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "pw01",
+      "Category": "Puzzle / Logic",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Two yellow pads + crates** (`pw01`): each pad needs a **crate** on it, then touch goal — **not** a waypoint order puzzle (**tw01** / **cq01**) or weight sum (**wp01**).",
+      "Preview": "![pw01](assets/pw01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "es01",
+      "Category": "Escort",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Co-op escort**: friendly NPC steps **one** toward you **every player move**; both must reach colored goals; bump = lose — not **hs01** hunter cadence.",
+      "Preview": "![es01](assets/es01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "wg01",
+      "Category": "Movement / Chaos",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Wind gust**: every **K** steps you are pushed one cell east when free.",
+      "Preview": "![wg01](assets/wg01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "hs01",
+      "Category": "Stealth / Chase",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Hostile chase**: hunter moves **one** toward you every **two** player moves (slower than **es01** NPC); reach goal without capture.",
+      "Preview": "![hs01](assets/hs01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "tm01",
+      "Category": "Survival / Resource",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Twin decay meters** (not **bt01**): **oxygen** + **heat** each tick down; cyan / magenta pads refill respective bars; survive **T** steps. HUD shows **two** bar rows + time-left row.",
+      "Preview": "![tm01](assets/tm01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "cy01",
+      "Category": "Movement / Field",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Cyclic conveyor**: on conveyor row, after each step slide west while free.",
+      "Preview": "![cy01](assets/cy01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "in01",
+      "Category": "Path / Hazard",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Ink trail**: leaving a cell drops blocking ink.",
+      "Preview": "![in01](assets/in01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "rc01",
+      "Category": "Puzzle / Teleport",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Recall to spawn**: **ACTION5** jumps you to **level start** (once) — teleport, not **bl01** wall phasing.",
+      "Preview": "![rc01](assets/rc01.gif)",
+      "Actions": "• 1-4: Move • 5: Recall"
+    },
+    {
+      "Game": "bl01",
+      "Category": "Puzzle / Phase",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Phase-through (one tile)**: **ACTION5** arms **next cardinal** move to walk through **one** wall cell — not **rc01** warp to start.",
+      "Preview": "![bl01](assets/bl01.gif)",
+      "Actions": "• 1-4: Move • 5: Arm phase"
+    },
+    {
+      "Game": "sw01",
+      "Category": "Manipulation",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Swap positions**: **ACTION5** swaps **you** with the **orth-adjacent magenta partner** — no terrain removal (**dg01** / **dr01**).",
+      "Preview": "![sw01](assets/sw01.gif)",
+      "Actions": "• 1-4: Move • 5: Swap"
+    },
+    {
+      "Game": "tw01",
+      "Category": "Ordering",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Two-stop order**: **orange** waypoint **before** **green** goal validates — only **two** landmarks, fixed order (not **cq01** many ring markers).",
+      "Preview": "![tw01](assets/tw01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "pm01",
+      "Category": "Movement / Meta",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Prime steps**: cardinal moves only apply on prime step indices; composites no-op.",
+      "Preview": "![pm01](assets/pm01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "hz01",
+      "Category": "Hazard / Growth",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Hazard growth**: red hazards spread orthogonally every **M** steps.",
+      "Preview": "![hz01](assets/hz01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "cq01",
+      "Category": "Territory / Coverage",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Many ordered rings**: hit **every** orange ring marker (set), **then** goal — multi-stop route (not **tw01**’s single orange-before-green).",
+      "Preview": "![cq01](assets/cq01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "lf01",
+      "Category": "Timing",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Blinking row hazard**: one **fixed** row toggles lethal/safe every **P** steps — on/off stripe, not **rh01** advancing band.",
+      "Preview": "![lf01](assets/lf01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "sb01",
+      "Category": "Simulation",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Sand fall**: sand piles fall like rocks; crushed loses.",
+      "Preview": "![sb01](assets/sb01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "wp01",
+      "Category": "Logistics",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Weight plate** (`wp01`): one tile; sum of **orth-adjacent** weights (you=1, crate=2) = **W** unlocks — not **`pw01`** dual yellow pads.",
+      "Preview": "![wp01](assets/wp01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "dv01",
+      "Category": "Puzzle / Timeline",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Timeline walls** (not **dp01** planes): ACTION5 swaps **which wall set** is solid (`t0` / `t1`); HUD **red** top cue = branch timeline.",
+      "Preview": "![dv01](assets/dv01.gif)",
+      "Actions": "• 1-4: Move • 5: Toggle"
+    },
+    {
+      "Game": "ox01",
+      "Category": "Field / XOR",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**XOR hazards**: red vs magenta hazard layers alternate collidable each step.",
+      "Preview": "![ox01](assets/ox01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "sl01",
+      "Category": "Permutation / Puzzle",
+      "Grid": "3×3",
+      "Levels": "5",
+      "Description": "Slide puzzle: swap the hole with adjacent tiles until the board matches the goal; step limit.",
+      "Preview": "![sl01](assets/sl01.gif)",
+      "Actions": "• 1-4: Swap with up/down/left/right neighbor"
+    },
+    {
+      "Game": "ci01",
+      "Category": "Environmental Manipulation",
+      "Grid": "8–12",
+      "Levels": "5",
+      "Description": "**Crate ice**: player moves normally; pushed crates slide until wall, crate, or mud.",
+      "Preview": "![ci01](assets/ci01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "rv01",
+      "Category": "Collection / Hazard",
+      "Grid": "8–16",
+      "Levels": "5",
+      "Description": "**Rotating sparks**: collect targets while red hazards step together in a wind direction that cycles N→E→S→W.",
+      "Preview": "![rv01](assets/rv01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "pk01",
+      "Category": "Topology / Packing",
+      "Grid": "8–12",
+      "Levels": "5",
+      "Description": "**Polyomino pack**: ACTION5 toggles domino vs straight-tromino mode; ACTION6 clicks place pieces on marked cells.",
+      "Preview": "![pk01](assets/pk01.gif)",
+      "Actions": "• 5: Mode • 6: Click"
+    },
+    {
+      "Game": "kv01",
+      "Category": "Circuit / Logic",
+      "Grid": "8×8",
+      "Levels": "5",
+      "Description": "**Voltage ladder**: cycle three series resistors (1/2/4 Ω); ACTION5 checks probe voltages vs targets.",
+      "Preview": "![kv01](assets/kv01.gif)",
+      "Actions": "• 1-3: Cycle R • 5: Check"
+    },
+    {
+      "Game": "wr01",
+      "Category": "Spatial / Rotation",
+      "Grid": "12×12",
+      "Levels": "5",
+      "Description": "**World rotation**: entire level rotates 90° CW every N steps; ACTION5 braces to skip the next rotation (budget).",
+      "Preview": "![wr01](assets/wr01.gif)",
+      "Actions": "• 1-4: Move • 5: Brace"
+    },
+    {
+      "Game": "dp01",
+      "Category": "Puzzle / Planes",
+      "Grid": "10×14",
+      "Levels": "5",
+      "Description": "**Spatial A/B planes** (not **dv01** timeline): ACTION5 swaps **plane_a** vs **plane_b** wall layers on the **same** board; HUD **yellow** top cue = overlay planes.",
+      "Preview": "![dp01](assets/dp01.gif)",
+      "Actions": "• 1-4: Move • 5: Toggle plane"
+    },
+    {
+      "Game": "df01",
+      "Category": "Field / Simulation",
+      "Grid": "16×16",
+      "Levels": "5",
+      "Description": "**Heat diffusion**: hot/cold sources; temperature diffuses each step; goal needs band hit; ACTION6 vents 3×3.",
+      "Preview": "![df01](assets/df01.gif)",
+      "Actions": "• 1-4: Move • 6: Vent"
+    },
+    {
+      "Game": "rn01",
+      "Category": "Environmental / Graph",
+      "Grid": "12×12",
+      "Levels": "5",
+      "Description": "**Rope anchors**: ACTION6 two orth-adjacent anchors over water places a walkable rope on the middle cell.",
+      "Preview": "![rn01](assets/rn01.gif)",
+      "Actions": "• 1-4: Move • 6: Click anchors"
+    },
+    {
+      "Game": "sc01",
+      "Category": "Stealth / Trail",
+      "Grid": "14×14",
+      "Levels": "5",
+      "Description": "**Scent + cone**: guard sees eastward; high scent under LOS loses; ACTION5 masks scent briefly.",
+      "Preview": "![sc01](assets/sc01.gif)",
+      "Actions": "• 1-4: Move • 5: Mask"
+    },
+    {
+      "Game": "au01",
+      "Category": "Resource / Path",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Bonus steps**: tight move budget; cyan bonus pads add steps when entered.",
+      "Preview": "![au01](assets/au01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "cf01",
+      "Category": "Hazard / Time",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Revisit rule: cooldown** — re-enter a cell before **F** world steps since **leave** loses (cooldown gate, not **tr01** TTL decay).",
+      "Preview": "![cf01](assets/cf01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "ep01",
+      "Category": "Path / Budget",
+      "Grid": "12×12",
+      "Levels": "5",
+      "Description": "**Pain budget**: entering a cell costs its visit count; exceed the global budget to lose.",
+      "Preview": "![ep01](assets/ep01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "tf01",
+      "Category": "Timing / Traffic",
+      "Grid": "14×14",
+      "Levels": "5",
+      "Description": "**Local crossing phase**: **orange** marked cells may be entered only on **green** phase of a short cycle — other floor always walkable (unlike **rb01** global beat).",
+      "Preview": "![tf01](assets/tf01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "ec01",
+      "Category": "Coordination / Mirror",
+      "Grid": "12×12",
+      "Levels": "5",
+      "Description": "**Echo ghost**: a mirror copy moves with reflected horizontal delta; wall collision for the echo blocks the whole move.",
+      "Preview": "![ec01](assets/ec01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "tk01",
+      "Category": "Manipulation",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Telekinetic tug**: ACTION5 pulls the nearest crate one greedy Manhattan hop toward you; else push sokoban-style.",
+      "Preview": "![tk01](assets/tk01.gif)",
+      "Actions": "• 1-4: Move • 5: Tug"
+    },
+    {
+      "Game": "hn01",
+      "Category": "Logic / Classic",
+      "Grid": "10×12",
+      "Levels": "5",
+      "Description": "**Tower of Hanoi**: ACTION1–3 pick peg; ACTION5 pick/drop top disk; stack all on the right peg.",
+      "Preview": "![hn01](assets/hn01.gif)",
+      "Actions": "• 1-3: Peg • 5: Pick/drop"
+    },
+    {
+      "Game": "fb01",
+      "Category": "Hazard / Push",
+      "Grid": "12×12",
+      "Levels": "5",
+      "Description": "**Fuse bombs**: push bombs with countdown; blast removes adjacent weak walls and loses if you are adjacent.",
+      "Preview": "![fb01](assets/fb01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "lp01",
+      "Category": "Ordering / Lexical",
+      "Grid": "9×11",
+      "Levels": "5",
+      "Description": "**Letter path**: visit letter pads in the authored word order; wrong letter loses.",
+      "Preview": "![lp01](assets/lp01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "rb01",
+      "Category": "Timing / Rhythm",
+      "Grid": "11×11",
+      "Levels": "5",
+      "Description": "**Global movement beat**: **all** cardinal moves only register every **B** world steps — not **tf01** where only **orange crossing tiles** are phase-gated.",
+      "Preview": "![rb01](assets/rb01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "at01",
+      "Category": "Simulation / Steering",
+      "Grid": "16×16",
+      "Levels": "5",
+      "Description": "**Ant trail**: ACTION5 drops pheromone; ant follows strongest adjacent scent toward the exit hole.",
+      "Preview": "![at01](assets/at01.gif)",
+      "Actions": "• 1-4: Move • 5: Scent"
+    },
+    {
+      "Game": "wb01",
+      "Category": "Dynamic / Walls",
+      "Grid": "16×16",
+      "Levels": "5",
+      "Description": "**Wall belt**: marked wall segments on a row shift east each step (wrap); crushed if a wall lands on you.",
+      "Preview": "![wb01](assets/wb01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "lk01",
+      "Category": "Logic / Lock",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Lock tumblers**: while the door exists ACTION1–3 cycle digits; when matched the door vanishes; then 1-4 move to goal.",
+      "Preview": "![lk01](assets/lk01.gif)",
+      "Actions": "• 1-4: Tumble / move"
+    },
+    {
+      "Game": "dn01",
+      "Category": "Topology / Torus",
+      "Grid": "16×16",
+      "Levels": "5",
+      "Description": "**Donut wind**: torus wrap east increments winding; need winding ≥ 2 on the goal to clear.",
+      "Preview": "![dn01](assets/dn01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "qt01",
+      "Category": "Logic / Split",
+      "Grid": "10×10",
+      "Levels": "5",
+      "Description": "**Quantum split**: magenta splitter duplicates offset; cyan observer collapses; both ghosts cannot hit walls.",
+      "Preview": "![qt01](assets/qt01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "vt01",
+      "Category": "Logic / Weights",
+      "Grid": "12×12",
+      "Levels": "5",
+      "Description": "**Vote plates**: sum of crate weights **on** the plate mod M opens the door; reach the goal.",
+      "Preview": "![vt01](assets/vt01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "fc01",
+      "Category": "Coordination / Chain",
+      "Grid": "14×10",
+      "Levels": "5",
+      "Description": "**Follow chain**: three tails copy prior segment positions; you and tails must reach the exit neighborhood together.",
+      "Preview": "![fc01](assets/fc01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "pj01",
+      "Category": "Timing / Deflect",
+      "Grid": "14×14",
+      "Levels": "5",
+      "Description": "**Bolt bounce**: bolt steps each frame; ACTION6 toggles / vs \\\\ mirrors; sink the bolt without getting hit.",
+      "Preview": "![pj01](assets/pj01.gif)",
+      "Actions": "• 1-4: Move • 6: Mirror"
+    },
+    {
+      "Game": "gc01",
+      "Category": "Growth / Routing",
+      "Grid": "14×14",
+      "Levels": "5",
+      "Description": "**Coral creep**: coral spreads to empty neighbors every M steps (blocking, non-lethal); reach the goal.",
+      "Preview": "![gc01](assets/gc01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "sr01",
+      "Category": "Logic / Algebra",
+      "Grid": "12×12",
+      "Levels": "5",
+      "Description": "**Aura XOR**: RGB zones toggle aura bits; wash clears; door opens when aura matches the target triple.",
+      "Preview": "![sr01](assets/sr01.gif)",
+      "Actions": "• 1-4: Move"
+    },
+    {
+      "Game": "cs01",
+      "Category": "Graph / Click",
+      "Grid": "8×8",
+      "Levels": "7",
+      "Description": "**Vertex cover**: toggle cyan vertices so every edge touches a selected vertex within budget.",
+      "Preview": "![cs01](assets/cs01.gif)",
+      "Actions": "• 1-4: No-op • 6: Toggle vertex"
+    },
+    {
+      "Game": "ct01",
+      "Category": "Graph / Click",
+      "Grid": "8×8",
+      "Levels": "7",
+      "Description": "**Independent cover**: no adjacent selections; every gray mark must be selected or orth-adjacent to one.",
+      "Preview": "![ct01](assets/ct01.gif)",
+      "Actions": "• 1-4: No-op • 6: Toggle"
+    },
+    {
+      "Game": "cz01",
+      "Category": "Logic / Click",
+      "Grid": "8×8",
+      "Levels": "7",
+      "Description": "**Row XOR pick**: **ACTION1–4** select row 0–3; **ACTION6** flips all bits in that row; match target.",
+      "Preview": "![cz01](assets/cz01.gif)",
+      "Actions": "• 1–4: Pick row • 6: Flip row"
+    },
+    {
+      "Game": "eg01",
+      "Category": "Pattern / Click",
+      "Grid": "6×6",
+      "Levels": "7",
+      "Description": "**Hamming target**: **ACTION6** cycles cell color; win when distance to target ≤ **D**.",
+      "Preview": "![eg01](assets/eg01.gif)",
+      "Actions": "• 1-4: No-op • 6: Cycle cell"
+    },
+    {
+      "Game": "ff04",
+      "Category": "Precision / Topology",
+      "Grid": "8×8",
+      "Levels": "7",
+      "Description": "**Gradient budget flood**: grow paint from seed; total Manhattan cost to seed ≤ budget; match gray hints.",
+      "Preview": "![ff04](assets/ff04.gif)",
+      "Actions": "• 1-4: No-op • 6: Add cell"
+    },
+    {
+      "Game": "gp04",
+      "Category": "Pattern Puzzles",
+      "Grid": "8×8",
+      "Levels": "7",
+      "Description": "**Blob cap**: paint like **gp01** but also keep ≤ **K** orthogonal yellow components.",
+      "Preview": "![gp04](assets/gp04.gif)",
+      "Actions": "• 1-4: No-op • 6: Toggle paint"
+    },
+    {
+      "Game": "lo04",
+      "Category": "Pattern Puzzles",
+      "Grid": "5–6",
+      "Levels": "7",
+      "Description": "**Diagonal Lights Out**: **ACTION6** toggles cell + four diagonals only.",
+      "Preview": "![lo04](assets/lo04.gif)",
+      "Actions": "• 1-4: No-op • 6: Click"
+    },
+    {
+      "Game": "lo05",
+      "Category": "Pattern Puzzles",
+      "Grid": "8×8",
+      "Levels": "7",
+      "Description": "**Knight kernel**: **ACTION6** toggles **self + all chess-knight L-step neighbors** — not **lo01** orth neighborhood or **gp01** single-cell paint.",
+      "Preview": "![lo05](assets/lo05.gif)",
+      "Actions": "• 1-4: No-op • 6: Click"
+    },
+    {
+      "Game": "qr04",
+      "Category": "Pattern Puzzles",
+      "Grid": "8×8",
+      "Levels": "7",
+      "Description": "**3×3 twist**: **ACTION6** rotates a **3×3** color block clockwise (**qr01** kernel).",
+      "Preview": "![qr04](assets/qr04.gif)",
+      "Actions": "• 1-4: No-op • 6: Click"
+    },
+    {
+      "Game": "sq04",
+      "Category": "Sequencing / Ordering",
+      "Grid": "12×12",
+      "Levels": "7",
+      "Description": "**LIFO sequencing**: clear blocks in **stack** order (last in HUD first), **sq01**-style clicks.",
+      "Preview": "![sq04](assets/sq04.gif)",
+      "Actions": "• 6: Click block"
+    },
+    {
+      "Game": "sq05",
+      "Category": "Sequencing / Ordering",
+      "Grid": "12×12",
+      "Levels": "7",
+      "Description": "**Double-tap lock**: FIFO order; each block needs **two** consecutive correct taps to clear.",
+      "Preview": "![sq05](assets/sq05.gif)",
+      "Actions": "• 6: Click block"
+    },
+    {
+      "Game": "pt04",
+      "Category": "Pattern Puzzles",
+      "Grid": "8×8",
+      "Levels": "7",
+      "Description": "**Tile swap**: two **ACTION6** picks swap **1×1** colors; match the target grid.",
+      "Preview": "![pt04](assets/pt04.gif)",
+      "Actions": "• 1–4: No-op • 6: Select / swap"
+    },
+    {
+      "Game": "pt05",
+      "Category": "Pattern Puzzles",
+      "Grid": "8×8",
+      "Levels": "7",
+      "Description": "**Slide row**: click yellow **header** (x=0) to cycle that row’s colors left; match key.",
+      "Preview": "![pt05](assets/pt05.gif)",
+      "Actions": "• 1–4: No-op • 6: Header"
+    },
+    {
+      "Game": "sy04",
+      "Category": "Pattern Puzzles",
+      "Grid": "11×11",
+      "Levels": "7",
+      "Description": "**Diagonal mirror**: template on **i<j**; build matching dots on **x>y** across **y=x**.",
+      "Preview": "![sy04](assets/sy04.gif)",
+      "Actions": "• 6: Toggle mirror"
+    },
+    {
+      "Game": "dm04",
+      "Category": "Tiling",
+      "Grid": "8×8",
+      "Levels": "7",
+      "Description": "**L-tromino cover**: three **ACTION6** picks forming an **L** in a 2×2 cover marked cells.",
+      "Preview": "![dm04](assets/dm04.gif)",
+      "Actions": "• 6: Pick 3 cells"
+    },
+    {
+      "Game": "pk02",
+      "Category": "Topology / Packing",
+      "Grid": "10×10",
+      "Levels": "7",
+      "Description": "**Ribbon edges**: two-click adjacent vertices to claim a marked unit edge; cover all.",
+      "Preview": "![pk02](assets/pk02.gif)",
+      "Actions": "• 5: No-op • 6: Edge"
+    },
+    {
+      "Game": "fl04",
+      "Category": "Path / Click",
+      "Grid": "12×12",
+      "Levels": "7",
+      "Description": "**Capped path**: connect **A→B** with click path length ≤ **max_len**.",
+      "Preview": "![fl04](assets/fl04.gif)",
+      "Actions": "• 1–4: Move • 6: Path"
+    },
+    {
+      "Game": "lw04",
+      "Category": "Path / Click",
+      "Grid": "12×12",
+      "Levels": "7",
+      "Description": "**Corner budget**: connect **A→B** with length and **turn** caps.",
+      "Preview": "![lw04](assets/lw04.gif)",
+      "Actions": "• 1–4: Move • 6: Path"
+    },
+    {
+      "Game": "sf04",
+      "Category": "Pattern / Stencil",
+      "Grid": "16×16",
+      "Levels": "7",
+      "Description": "**Rotate stencil**: **ACTION5** spins L-tromino mask; **ACTION6** paints.",
+      "Preview": "![sf04](assets/sf04.gif)",
+      "Actions": "• 5: Rotate • 6: Paint"
+    },
+    {
+      "Game": "sp04",
+      "Category": "Simulation",
+      "Grid": "12×12",
+      "Levels": "7",
+      "Description": "**Win: stable + same target-sum rule as sp01**, but grains that topple **into cyan sink cells are removed** (mass loss; not **ab01** mod **P**/**R**).",
+      "Preview": "![sp04](assets/sp04.gif)",
+      "Actions": "• 1–4: No-op • 6: Add grain"
+    },
+    {
+      "Game": "ll04",
+      "Category": "Simulation",
+      "Grid": "12×12",
+      "Levels": "7",
+      "Description": "**Torus Life**: Conway on a torus; **ACTION6** toggles; **ACTION5** steps.",
+      "Preview": "![ll04](assets/ll04.gif)",
+      "Actions": "• 5: Gen • 6: Toggle"
+    },
+    {
+      "Game": "ab01",
+      "Category": "Simulation",
+      "Grid": "10×10",
+      "Levels": "7",
+      "Description": "**Win: stable + (total grains mod P) == R** — modular target, not **sp01** fixed sum or **sp04** sinks.",
+      "Preview": "![ab01](assets/ab01.gif)",
+      "Actions": "• 1–4: No-op • 6: Add grain"
+    },
+    {
+      "Game": "df04",
+      "Category": "Field / Simulation",
+      "Grid": "10×10",
+      "Levels": "7",
+      "Description": "**Diffuse only**: **ACTION5** heat step; **ACTION6** 3×3 vent; probe in band.",
+      "Preview": "![df04](assets/df04.gif)",
+      "Actions": "• 5: Tick • 6: Vent"
+    },
+    {
+      "Game": "ih01",
+      "Category": "Field / Simulation",
+      "Grid": "10×10",
+      "Levels": "7",
+      "Description": "**Heaters**: **ACTION5** global chill; **ACTION6** toggles heater pads.",
+      "Preview": "![ih01](assets/ih01.gif)",
+      "Actions": "• 5: Tick • 6: Toggle heater"
+    },
+    {
+      "Game": "tc04",
+      "Category": "Simulation / Routing",
+      "Grid": "10×10",
+      "Levels": "7",
+      "Description": "**Conveyor**: **ACTION5** moves packages on arrows; **ACTION6** rotates arrow.",
+      "Preview": "![tc04](assets/tc04.gif)",
+      "Actions": "• 5: Step • 6: Rotate"
+    },
+    {
+      "Game": "zm04",
+      "Category": "Simulation / Spread",
+      "Grid": "12×12",
+      "Levels": "7",
+      "Description": "**Strains**: **ACTION5** switch+spread; **ACTION6** blocks a cell.",
+      "Preview": "![zm04](assets/zm04.gif)",
+      "Actions": "• 5: Strain • 6: Block"
+    },
+    {
+      "Game": "pu04",
+      "Category": "Graph / Plumbing",
+      "Grid": "16×16",
+      "Levels": "7",
+      "Description": "**Tee pipes**: **ACTION6** cycles **H / V / T**; connect source→sink.",
+      "Preview": "![pu04](assets/pu04.gif)",
+      "Actions": "• 1–4: No-op • 6: Cycle"
+    },
+    {
+      "Game": "pd04",
+      "Category": "Graph / Plumbing",
+      "Grid": "12×12",
+      "Levels": "7",
+      "Description": "**Plus junction**: toggle full **+** open/closed; connect flow.",
+      "Preview": "![pd04](assets/pd04.gif)",
+      "Actions": "• 6: Toggle"
+    },
+    {
+      "Game": "ck04",
+      "Category": "Circuit / Logic",
+      "Grid": "14×14",
+      "Levels": "7",
+      "Description": "**Directed wire**: each tile’s arrow rotates with **ACTION6**; reach **out**.",
+      "Preview": "![ck04](assets/ck04.gif)",
+      "Actions": "• 6: Rotate"
+    },
+    {
+      "Game": "rp04",
+      "Category": "Graph / Relay",
+      "Grid": "12×12",
+      "Levels": "7",
+      "Description": "**Relay pulse**: **ACTION6** toggles relays; **ACTION5** floods from source.",
+      "Preview": "![rp04](assets/rp04.gif)",
+      "Actions": "• 5: Pulse • 6: Toggle"
+    },
+    {
+      "Game": "ph04",
+      "Category": "Logic / Algebra",
+      "Grid": "8×1 row",
+      "Levels": "7",
+      "Description": "**Mod row step**: **ACTION5** applies neighbor-sum **mod R** on a cyclic row.",
+      "Preview": "![ph04](assets/ph04.gif)",
+      "Actions": "• 5: Step"
+    },
+    {
+      "Game": "ml04",
+      "Category": "Timing / Laser",
+      "Grid": "10×10",
+      "Levels": "7",
+      "Description": "**Stepped bolt**: **ACTION5** advances laser **one cell** per press; **ACTION6** cycles fixed mirror tiles **/ → \\\\ → empty** (no placement inventory). Optional **`emit_dir`** in level data (0–3 = E/S/W/N). Distinct from **ml01–ml03** continuous-ray + technician/global placement.",
+      "Preview": "![ml04](assets/ml04.gif)",
+      "Actions": "• 5: Fire • 6: Mirror"
+    },
+    {
+      "Game": "pj04",
+      "Category": "Timing / Deflect",
+      "Grid": "14×14",
+      "Levels": "7",
+      "Description": "**Fixed shooter**: **ACTION5** bolt; **ACTION6** places mirrors (minimal avatar).",
+      "Preview": "![pj04](assets/pj04.gif)",
+      "Actions": "• 5: Bolt • 6: Mirror"
+    },
+    {
+      "Game": "wm04",
+      "Category": "Timing / Reflex",
+      "Grid": "32×32",
+      "Levels": "7",
+      "Description": "**Whack**: wrong click shortens the timer.",
+      "Preview": "![wm04](assets/wm04.gif)",
+      "Actions": "• 6: Click"
+    },
+    {
+      "Game": "sg04",
+      "Category": "Timing / Rhythm",
+      "Grid": "12×12",
+      "Levels": "7",
+      "Description": "**Dual commit**: two-arm timing like **sg01**.",
+      "Preview": "![sg04](assets/sg04.gif)",
+      "Actions": "• 5–6: Timing"
+    },
+    {
+      "Game": "ng04",
+      "Category": "Pattern / Layer",
+      "Grid": "12×12",
+      "Levels": "7",
+      "Description": "**Multi-layer** cycle path edit (**ng01** family).",
+      "Preview": "![ng04](assets/ng04.gif)",
+      "Actions": "• 6: Edit"
+    },
+    {
+      "Game": "bn04",
+      "Category": "Stealth / Reveal",
+      "Grid": "16×16",
+      "Levels": "7",
+      "Description": "**Line/column flash**: **ACTION5** axis reveal (**bn01** family).",
+      "Preview": "![bn04](assets/bn04.gif)",
+      "Actions": "• 5: Axis • 6: Flag"
+    },
+    {
+      "Game": "sk04",
+      "Category": "Manipulation",
+      "Grid": "10×10",
+      "Levels": "7",
+      "Description": "**Fixed avatar, click-pull**: **ACTION6** on an **orth-adjacent** crate pulls it **one step toward you**; **ACTION1–4 no-op** — not **pb04**’s remote **ACTION5** winch.",
+      "Preview": "![sk04](assets/sk04.gif)",
+      "Actions": "• 6: Pull crate"
+    },
+    {
+      "Game": "pb04",
+      "Category": "Push / Minimal",
+      "Grid": "10×10",
+      "Levels": "7",
+      "Description": "**No player movement**: cyan **winch** tile; **ACTION5** pulls the **nearest** crate **one step along** the level’s `(dx,dy)` toward the winch; cover all **yellow pads** with crates — not **sk04**’s fixed-player **ACTION6** adjacency pull.",
+      "Preview": "![pb04](assets/pb04.gif)",
+      "Actions": "• 5: Winch pull"
+    },
+    {
+      "Game": "rr01",
+      "Category": "Dynamic / Physics",
+      "Grid": "12×12",
+      "Levels": "7",
+      "Description": "**Ramp rollout**: ball keeps a **heading**; **ACTION5** steps one cell (ramps **rotate CW** first); **ACTION6** toggles a ramp on a free cell. Reach the green exit.",
+      "Preview": "![rr01](assets/rr01.gif)",
+      "Actions": "• 5: Tick • 6: Ramp"
+    },
+    {
+      "Game": "hn04",
+      "Category": "Logic / Classic",
+      "Grid": "10×12",
+      "Levels": "7",
+      "Description": "**4 peg Hanoi**: **ACTION1–4** select peg; **ACTION5** pick/drop.",
+      "Preview": "![hn04](assets/hn04.gif)",
+      "Actions": "• 1–4: Peg • 5: Pick/drop"
+    },
+    {
+      "Game": "kv04",
+      "Category": "Circuit / Logic",
+      "Grid": "8×8",
+      "Levels": "7",
+      "Description": "**Two ladders**: **ACTION1–3** / **ACTION4** cycle branches; **ACTION5** verify.",
+      "Preview": "![kv04](assets/kv04.gif)",
+      "Actions": "• 1–4: Cycle • 5: Check"
+    },
+    {
+      "Game": "rs04",
+      "Category": "Logic / Phase",
+      "Grid": "10×10",
+      "Levels": "7",
+      "Description": "**XOR-safe collect**: phase bits pick which target color may clear.",
+      "Preview": "![rs04](assets/rs04.gif)",
+      "Actions": "• 5: Phase • 6: Clear"
+    },
+    {
+      "Game": "ms04",
+      "Category": "Logic / Deduction",
+      "Grid": "8×8",
+      "Levels": "7",
+      "Description": "**Edge-adjacent clues**: **ACTION6** flags mines.",
+      "Preview": "![ms04](assets/ms04.gif)",
+      "Actions": "• 6: Flag"
+    },
+    {
+      "Game": "cw01",
+      "Category": "Logic / Click",
+      "Grid": "12×12",
+      "Levels": "7",
+      "Description": "**2-SAT literals**: **ACTION6** toggles a variable; satisfy all clauses.",
+      "Preview": "![cw01](assets/cw01.gif)",
+      "Actions": "• 6: Toggle literal"
+    },
+    {
+      "Game": "cx01",
+      "Category": "Graph / Click",
+      "Grid": "10×10",
+      "Levels": "7",
+      "Description": "**Disconnect cut**: toggle **gates** until **S** and **T** split.",
+      "Preview": "![cx01](assets/cx01.gif)",
+      "Actions": "• 6: Toggle gate"
+    },
+    {
+      "Game": "cu01",
+      "Category": "Tiling / Click",
+      "Grid": "10×10",
+      "Levels": "7",
+      "Description": "**Cover yellow**: **ACTION5** domino vs L-tool; **ACTION6** places.",
+      "Preview": "![cu01](assets/cu01.gif)",
+      "Actions": "• 5: Tool • 6: Place"
+    },
+    {
+      "Game": "cv01",
+      "Category": "Graph / Click",
+      "Grid": "8×8",
+      "Levels": "7",
+      "Description": "**List coloring**: **ACTION6** cycles allowed colors; neighbors differ.",
+      "Preview": "![cv01](assets/cv01.gif)",
+      "Actions": "• 6: Cycle"
+    },
+    {
+      "Game": "mm04",
+      "Category": "Memory",
+      "Grid": "64×64",
+      "Levels": "7",
+      "Description": "**One peek / level**: **ACTION5** briefly reveals unmatched tiles.",
+      "Preview": "![mm04](assets/mm04.gif)",
+      "Actions": "• 5: Peek • 6: Flip"
+    },
+    {
+      "Game": "mm05",
+      "Category": "Memory",
+      "Grid": "64×64",
+      "Levels": "7",
+      "Description": "**Sticky matches**: an **edge-aligned** matched pair blocks flips on cells that sit orthogonally next to **both** tiles (diagonal pairs do not).",
+      "Preview": "![mm05](assets/mm05.gif)",
+      "Actions": "• 6: Flip"
+    },
+    {
+      "Game": "fe02",
+      "Category": "Simulation / Abstract",
+      "Grid": "8×8",
+      "Levels": "7",
+      "Description": "**Vote + ratify**: **ACTION1–4** tally; **ACTION5** picks the leading rule (tie → higher index) and applies **one** `(a,b,c)` tick; **`need`** ratifications / level; keep **a,b,c** in **1..9**.",
+      "Preview": "![fe02](assets/fe02.gif)",
+      "Actions": "• 1–4: Vote • 5: Ratify"
+    }
+  ],
+  "registry_trailing_note": "Implementation for each row lives under `environment_files/<Game>/<version>/` (one package dir per stem; `run_game.py --game <Game> --version auto` picks it). Registry column **Game** is the stem, not the full `game_id` in `metadata.json`."
+}

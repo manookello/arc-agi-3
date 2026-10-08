@@ -1,0 +1,139 @@
+diff --git a/ARC3-Inference/inference/agent/python_tool_sandbox.py b/ARC3-Inference/inference/agent/python_tool_sandbox.py
+--- a/ARC3-Inference/inference/agent/python_tool_sandbox.py
++++ b/ARC3-Inference/inference/agent/python_tool_sandbox.py
+@@ -588,6 +588,126 @@
+                 for item in (payload or [])
+             ]
+ 
++        # kaggle_submission_franzen lever `assay` (the user's Kiln-and-Assay + Sortie ideas, 2026-10-05).
++        # assay(step) replays every recorded move of the current level through the model's own simulator
++        # step(board, action) -> board, where board is a list of row strings (current_frame.ascii.splitlines())
++        # and action is the move as transitions record it ('UP', 'MOUSE(row=8, col=53)'). It costs no model
++        # tokens. Once a level has taken _ASSAY_GATE_ACTIONS moves without being cleared, a multi-action plan
++        # runs only when step() explains at least _ASSAY_PASS of the level's recorded moves, and then one move at
++        # a time, stopping at the first board that differs from step()'s prediction. Single actions always run,
++        # so no game can freeze. Gate at 60 moves: in the rerun regime 54% of never-cleared levels reach it, and
++        # 18% of the levels that were cleared reach it first (kaggle_submission_franzen archive, 2026-10-05).
++        _ASSAY_GATE_ACTIONS = 60
++        _ASSAY_PASS = 0.9
++        _ASSAY_MIN_MOVES = 3
++
++        class AssayGateError(BaseException):
++            pass  # a multi-action plan on a long-stuck level without a simulator that explains the level
++
++        class PlanDeviationError(BaseException):
++            pass  # a checked plan met a board its simulator did not predict; the rest was not run
++
++        runtime_globals["AssayGateError"] = AssayGateError
++        runtime_globals["PlanDeviationError"] = PlanDeviationError
++
++        def _assay_board(frame):
++            return str(getattr(frame, "ascii", "") or "").splitlines() if frame is not None else []
++
++        def _assay_rows(pred):
++            if isinstance(pred, str):
++                return pred.splitlines()
++            return [row if isinstance(row, str) else "".join(str(cell) for cell in row) for row in pred]
++
++        def _assay_cells(actual, pred, limit=6):
++            if len(actual) != len(pred):
++                return [f"predicted {len(pred)} rows, actual {len(actual)}"]
++            out = []
++            for r, (a_row, p_row) in enumerate(zip(actual, pred)):
++                if a_row == p_row:
++                    continue
++                if len(a_row) != len(p_row):
++                    out.append(f"row {r}: predicted {len(p_row)} cols, actual {len(a_row)}")
++                for c, (a, p) in enumerate(zip(a_row, p_row)):
++                    if a != p:
++                        out.append(f"({r},{c}) actual {a} predicted {p}")
++                    if len(out) >= limit:
++                        return out
++            return out
++
++        def _assay_act_text(entry):
++            name = str(entry.get("action", "")).strip()
++            if name.upper() == "MOUSE" and "row" in entry and "col" in entry:
++                return f"MOUSE(row={int(entry['row'])}, col={int(entry['col'])})"
++            return name
++
++        def _assay_level_moves():
++            level = getattr(runtime_globals.get("current_frame"), "level", None)
++            return [t for t in (runtime_globals.get("transitions") or [])
++                    if t.before_frame is not None and t.after_frame is not None
++                    and t.before_frame.level == level and t.after_frame.level == level]
++
++        def _assay_predict(step, board, act):
++            try:
++                return _assay_rows(step(list(board), act)), None
++            except Exception as exc:
++                return None, f"step() raised {type(exc).__name__}: {exc}"
++
++        def assay(step, last=None):
++            moves = _assay_level_moves()
++            if last:
++                moves = moves[-int(last):]
++            explained, first = 0, None
++            for i, move in enumerate(moves):
++                actual = _assay_board(move.after_frame)
++                pred, err = _assay_predict(step, _assay_board(move.before_frame), move.action)
++                if pred == actual:
++                    explained += 1
++                elif first is None:
++                    first = {"move": i, "action": move.action}
++                    first.update({"error": err} if err else {"cells": _assay_cells(actual, pred)})
++            n = len(moves)
++            return {"moves": n, "explained": explained, "accuracy": round(explained / n, 3) if n else 0.0,
++                    "first_mismatch": first}
++
++        runtime_globals["assay"] = assay
++        _assay_plain_action = action
++
++        def action(actions):
++            acts = _normalize_actions(actions)
++            moves = _assay_level_moves()
++            if len(acts) <= 1 or len(moves) < _ASSAY_GATE_ACTIONS:
++                return _assay_plain_action(actions)
++            step = runtime_globals.get("step")
++            head = (f"This level has taken {len(moves)} moves without being cleared, so a multi-action plan now "
++                    "needs a simulator. ")
++            if not callable(step):
++                raise AssayGateError(
++                    head + "Define `def step(board, action)`: board is current_frame.ascii.splitlines() (a list of "
++                    "row strings), action is the move as transitions record it ('UP', 'MOUSE(row=8, col=53)'), and "
++                    "it returns the next board. `assay(step)` replays every recorded move of this level and reports "
++                    "the first mismatch. A plan runs once step() explains at least 90% of them, and then move by "
++                    "move, stopping at the first board step() did not predict. Single actions still run.")
++            report = assay(step)
++            if report["moves"] < _ASSAY_MIN_MOVES or report["accuracy"] < _ASSAY_PASS:
++                raise AssayGateError(
++                    head + f"assay(step) explains {report['explained']} of {report['moves']} recorded moves of this "
++                    f"level (a plan needs 90%). First mismatch: {report['first_mismatch']}. Fix step(), or probe "
++                    "with single actions.")
++            result = None
++            for k, entry in enumerate(acts, 1):
++                act = _assay_act_text(entry)
++                pred, err = _assay_predict(step, _assay_board(runtime_globals.get("current_frame")), act)
++                result = _assay_plain_action([entry])
++                if any(result.get(flag) for flag in ("run_complete", "done", "level_completed", "game_over")):
++                    return result
++                actual = _assay_board(runtime_globals.get("current_frame"))
++                if pred != actual:
++                    raise PlanDeviationError(
++                        f"Plan stopped after move {k} of {len(acts)} ({act}): the board differs from step()'s "
++                        f"prediction ({err or _assay_cells(actual, pred or [])}). The remaining "
++                        f"{len(acts) - k} moves were not run.")
++            return result
++
+         runtime_globals["action"] = action
+         if initial.get("animation_enabled"):
+             # Globals rather than attributes on last_transition: after a death
+@@ -710,6 +830,8 @@
+             RepeatedActionInStateError,
+             KnownDeathActionError,
+             TerminalStateActionError,
++            AssayGateError,
++            PlanDeviationError,
+             Exception,
+         ) as exc:
+             # The three refusals derive from BaseException so a model's own

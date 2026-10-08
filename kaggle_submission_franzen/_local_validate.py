@@ -1,0 +1,1116 @@
+"""Validate built Franzen arms before any of them is pushed. Never push without this passing.
+
+    python kaggle_submission_franzen/_local_validate.py baseline
+    python kaggle_submission_franzen/_local_validate.py baseline --eval
+    python kaggle_submission_franzen/_local_validate.py solvedmem-truth --rerun
+    python kaggle_submission_franzen/_local_validate.py --all
+
+What it proves, in order:
+  1. the local TAAF tree is the bundle Kaggle mounts: every file in notebooks/milestone2/dfranzen/
+     bundle_manifest.json hash-matches notebooks/taaf-source-stock, except setup_commands.json, which the
+     notebook never reads;
+  2. the lever machinery works end to end: a synthetic arm with one env, two cfg and one patch lever (the
+     patch edits a file Franzen's patch creates, so it can only apply after his) builds in the eval
+     profile and executes as in step 5, with the env exported, the CFG lines replaced and the patch live;
+  3. per built arm: what is on disk is exactly the generator's output, pure ASCII, pushing to
+     nancyadhiambo/franzen-<arm>[-eval|-rerun];
+  4. every code cell compiles after IPython's own cell transform (`!` lines, %%writefile), top-level await
+     allowed, as Kaggle's kernel runs them;
+  5. cells 4, 10, 14 and 16 EXECUTE for real in a fresh interpreter. The %%writefile cells write their
+     patches, cell 4 copies the bundle and runs the notebook's own `git apply` lines, and cell 10 puts the
+     patched tree on sys.path. The patched tool_agent must import with 128K context, 12K output and 10
+     streams, and the pickled solver must come out right in BOTH branches. Scored rerun: 120 concurrency,
+     532 min. Save & Run: the 10-game x 25-min demo, for eval 25 games x EVAL_MINUTES, for rerun
+     RERUN_PASSES passes of 25 games in flight at upstream's 532*60*concurrency//110 s each;
+  6. every env key the notebook exports is read somewhere in the patched tree (Kaggle silently ignores a
+     misspelt key), except the third-party keys listed in NOT_HARNESS_KEYS;
+  7. lever `solvedmem`: patches/ is exactly what make_patches.py generates from levers/, the module's
+     functions behave as specified, and in arms that carry it a REAL ToolAgent is driven through a level-up
+     (the real prompt builder), the model's rule reply, an eviction (the real trimmer), and a new game.
+     The pin must stay out of the system prompt until the eviction, must fit the budget after it, and must
+     not be applied twice. In arms without the lever, ToolAgent must be unwrapped;
+  8. lever `schedidx`: the shipped index table is exactly scheduler_replay.py's output over the archived runs,
+     and in arms that carry it the REAL _PriorityGate prices snapshots by the table (with the deadline's horizon
+     cap) and its own _pump admits the higher-index waiting game. In arms without it, the gate is Franzen's.
+The server launch (cell 12) and the game loop (cell 20) need the GPU; they are compiled, and cell 12's CFG
+is checked statically.
+"""
+from __future__ import annotations
+
+import argparse
+import ast
+import contextlib
+import copy
+import difflib
+import hashlib
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO_ROOT = HERE.parent
+sys.path.insert(0, str(HERE))
+import build_notebook as bn  # noqa: E402
+
+STOCK = REPO_ROOT / "notebooks" / "taaf-source-stock"
+MANIFEST = bn.UPSTREAM_DIR / "bundle_manifest.json"
+SCRATCH = HERE / "_validate_scratch"
+MINGIT = Path(os.path.expandvars(r"%LOCALAPPDATA%\Programs\MinGit\cmd"))
+# Exported by cell 4 but not read by the harness tree. A lever key must never need to be listed here.
+NOT_HARNESS_KEYS = {
+    "USE_TF", "TRANSFORMERS_NO_TF", "TRANSFORMERS_NO_TORCHVISION",   # transformers import switches
+    "MPLBACKEND",                                                    # matplotlib
+    "OPENAI_BASE_URL",                                               # the openai client's own default
+    # Dead upstream lines: Tufa's notebook templates set these, but no Python in the tree reads them. The run
+    # takes minimal diagnostics from bm.run(minimal_diagnostics=TRUE_SUBMISSION) in cell 20 instead.
+    "TAAF_MINIMAL_DIAGNOSTICS", "TAAF_RUN_AS_SUBMISSION",
+}
+DEMO_EXCLUDED = 15
+FAILS: list[str] = []
+
+
+def ok(cond: bool, what: str) -> None:
+    print(f"  {'ok  ' if cond else 'FAIL'} {what}")
+    if not cond:
+        FAILS.append(what)
+
+
+def sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+# ------------------------------------------------------------------------------- 1. the mounted bundle
+
+def bundle_matches_stock() -> None:
+    print("bundle: local stock tree vs dfranzen/taaf-kaggle-source-bundle-copy")
+    files = json.loads(MANIFEST.read_text(encoding="utf-8"))["files"]
+    wrong = [rel for rel, digest in files.items()
+             if rel != "setup_commands.json" and (not (STOCK / rel).is_file() or sha256(STOCK / rel) != digest)]
+    ok(not wrong and len(files) > 70,
+       f"{len(files) - 1} mounted files byte-identical to notebooks/taaf-source-stock" + (f" -- differ: {wrong}" if wrong else ""))
+
+
+# ------------------------------------------------------------------------- 5. real execution (child)
+
+def remap(src: str, pairs: list[tuple[str, str]]) -> str:
+    for old, new in pairs:
+        if src.count(old) != 1:
+            raise SystemExit(f"validator remap anchor not found exactly once: {old[:70]!r}")
+        src = src.replace(old, new)
+    return src
+
+
+def child(nb_path: Path, scratch: Path) -> int:
+    """Fresh interpreter: run the notebook's config cells against a local copy of the mounted bundle."""
+    import pathlib
+
+    nb = json.loads(nb_path.read_text(encoding="utf-8"))
+    codes = bn.code_cells(nb)
+    if scratch.exists():
+        shutil.rmtree(scratch)
+    kaggle = scratch / "kaggle"
+    orig, share, working = kaggle / "input" / "bundle", kaggle / "share", kaggle / "working"
+    orig.mkdir(parents=True)
+    working.mkdir(parents=True)
+    shutil.copytree(STOCK / "src", orig / "src")
+    for name in ("deploy_target.pkl", "benchmark_initial.pkl", "git_status.txt"):
+        shutil.copy2(STOCK / name, orig / name)
+
+    # %%writefile cells: IPython hands the magic its body with a trailing newline
+    written = []
+    for src in codes:
+        if src.startswith("%%writefile "):
+            head, _, body = src.partition("\n")
+            target = head.split(None, 1)[1].strip()
+            local = kaggle / target[len("/kaggle/"):]
+            local.parent.mkdir(parents=True, exist_ok=True)
+            local.write_bytes((body if body.endswith("\n") else body + "\n").encode("utf-8"))
+            written.append(target)
+
+    cell4 = next(c for c in codes if bn.ENV_EXPORT in c)
+    cell4 = remap(cell4, [
+        ("ORIG_BUNDLE_DIR   = '/kaggle/input/datasets/dfranzen/taaf-kaggle-source-bundle-copy'",
+         f"ORIG_BUNDLE_DIR   = {str(orig)!r}"),
+        ("BUNDLE_DIR = Path('/kaggle/taaf-kaggle-source-share')", f"BUNDLE_DIR = Path({str(share)!r})"),
+        ("!rm -Rf $BUNDLE_DIR\n!cp -a $ORIG_BUNDLE_DIR $BUNDLE_DIR\n",
+         "import shutil as _sh\n_sh.rmtree(BUNDLE_DIR, ignore_errors=True)\n_sh.copytree(ORIG_BUNDLE_DIR, BUNDLE_DIR)\n"),
+        ('WORKING_DIR = Path("/kaggle/working")', f"WORKING_DIR = Path({str(working)!r})"),
+    ])
+    for target in written:
+        cell4 = cell4.replace(f'"{target}"', repr(str(kaggle / target[len("/kaggle/"):])))
+    stray = re.findall(r'"/kaggle/[^"]*\.patch"', cell4)
+    if stray:
+        raise SystemExit(f"cell 4 applies patches no %%writefile cell writes: {stray}")
+    cell10 = remap(next(c for c in codes if "taaf_kaggle_sources.pth" in c),
+                   [('Path(sysconfig.get_paths()["purelib"])', f"Path({str(scratch)!r})")])
+    cell14 = next(c for c in codes if "deploy_target.pkl" in c and "pickle.load" in c)
+    cell16 = next(c for c in codes if "demo_excluded_games" in c)
+
+    ns: dict = {"__name__": "__notebook__"}
+    printed = io.StringIO()
+    with contextlib.redirect_stdout(printed):
+        exec(compile(cell4, "<cell 4>", "exec"), ns)
+        exec(compile(cell10, "<cell 10>", "exec"), ns)
+        import inference.agent.tool_agent as ta
+        # the pickles name pathlib.PosixPath, which Windows refuses to instantiate; on Kaggle they are real
+        # paths, here only their attributes are read
+        pathlib.PosixPath = pathlib.PurePosixPath
+        branches = {}
+        for branch in (False, True):
+            ns["TRUE_SUBMISSION"] = branch
+            exec(compile(cell14, "<cell 14>", "exec"), ns)
+            exec(compile(cell16, "<cell 16>", "exec"), ns)
+            solver, bm = ns["bm"].solver, ns["bm"]
+            branches["rerun" if branch else "save_and_run"] = {
+                "concurrency": solver.concurrency, "max_runtime_s_per_game": solver.max_runtime_s_per_game,
+                "save_request_logs": solver.save_request_logs, "n_passes": bm.n_passes,
+                "analyzer_timeout": solver.analyzer_timeout, "max_actions_per_game": solver.max_actions_per_game,
+                "excluded": list(ns["demo_excluded_games"]),
+                "target_runtime": ns["target"].max_runtime_s}
+
+    # every exported env key must be read somewhere in the patched tree
+    keys = set(ns["setup_env"]) | set(re.findall(r"os\.environ\[['\"](\w+)['\"]\]\s*=", cell4))
+    sources = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in (share / "src").rglob("*.py"))
+    unread = sorted(k for k in keys if f"'{k}'" not in sources and f'"{k}"' not in sources)
+
+    selftest = None
+    with contextlib.suppress(Exception):
+        import inference.utils.frame_diff as fd
+        selftest = getattr(fd, "FRANZEN_BUILDER_SELFTEST", None)
+    # the prompt builder's wrappers, outermost first (lever brief wraps outside solved-level memory)
+    chain, fn = [], ta.ToolAgent._build_user_prompt
+    while fn is not None and len(chain) < 8:
+        chain.append(fn.__qualname__)
+        fn = getattr(fn, "__wrapped__", None)
+    solved = {"installed": bool(getattr(ta.ToolAgent, "_solved_levels_installed", False)),
+              "qualname": next((q for q in chain if q.startswith("solved_levels")), chain[-1])}
+    if os.environ.get("ARC3_SOLVED_LEVEL_MEMORY") == "1":
+        with contextlib.redirect_stdout(io.StringIO()):
+            solved.update(solvedmem_live(ta, scratch))
+    compaction = {"installed": bool(getattr(ta.ToolAgent, "_compaction_installed", False))}
+    if os.environ.get("ARC3_EVICTION_COMPACTION") == "1":
+        with contextlib.redirect_stdout(io.StringIO()):
+            compaction.update(compaction_live(ta, scratch))
+    with contextlib.redirect_stdout(io.StringIO()):
+        truthfix = truthfix_live(scratch)
+    with contextlib.redirect_stdout(io.StringIO()):
+        assay = assay_live(scratch)
+    with contextlib.redirect_stdout(io.StringIO()):
+        checkplan = checkplan_live(scratch)
+    with contextlib.redirect_stdout(io.StringIO()):
+        brief = brief_live(ta, scratch)
+    schedidx = {"installed": bool(getattr(ta._PriorityGate, "_priority_index_installed", False)),
+                "qualname": ta._PriorityGate._snapshot_priority.__qualname__}
+    if os.environ.get("ARC3_PRIORITY_INDEX") == "1":
+        with contextlib.redirect_stdout(io.StringIO()):
+            schedidx.update(schedidx_live(ta))
+    result = {
+        "tool_agent_file": str(Path(ta.__file__).resolve()),
+        "share": str(share.resolve()),
+        "franzen_files": all((share / "src" / "ARC3-Inference" / "inference" / p).is_file()
+                             for p in ("utils/frame_diff.py", "agent/priority_scheduler.py", "utils/retained_functions.py")),
+        "repo_untouched": not (REPO_ROOT / "ARC3-Inference").exists(),
+        "context_window": ta._LOCAL_ANALYZER_CONTEXT_WINDOW,
+        "max_output": getattr(ta, "_LOCAL_ANALYZER_MAX_OUTPUT", None),
+        "streams": ta._max_active_streams(),
+        "yield_tokens": getattr(ta, "_LOCAL_ANALYZER_YIELD_TOKENS", None),
+        "temperature": getattr(ta, "_LOCAL_ANALYZER_TEMPERATURE", None),
+        "env": {k: os.environ.get(k) for k in sorted(keys)},
+        "branches": branches,
+        "unread_env": unread,
+        "selftest_attr": selftest,
+        "solvedmem": solved,
+        "compaction": compaction,
+        "truthfix": truthfix,
+        "schedidx": schedidx,
+        "assay": assay,
+        "checkplan": checkplan,
+        "brief": brief,
+        "banner": [ln for ln in printed.getvalue().splitlines() if ln.startswith("FRANZEN_ARM")],
+        "applied": [ln for ln in printed.getvalue().splitlines() if "applied successfully" in ln],
+    }
+    print("VALIDATE_RESULT " + json.dumps(result))
+    return 0
+
+
+def solvedmem_live(ta, scratch: Path) -> dict:
+    """Drive a REAL ToolAgent (constructed from the exported env) through a level-up, the rule reply, an
+    eviction and a new game. Runs in the child, with the patched tree imported."""
+    import inference.agent.solved_levels as sl
+    from inference.agent.runtime_state import Frame, HistoryEntry
+
+    grid = tuple(tuple(0 for _ in range(64)) for _ in range(64))
+    frame = lambda level, step: Frame(grid=grid, step=step, level=level)  # noqa: E731
+    actions = ["UP", "DOWN", "LEFT", "RIGHT"]
+    agent = ta.ToolAgent(dispatch_index=0)
+    game_a = scratch / "solvedmem_game_a"
+    game_a.mkdir(parents=True, exist_ok=True)
+    # the real layout: every game's state file sits in one artifacts dir, named per game
+    ta.ToolAgent._ensure_session(agent, game_a / "ar25-0c556536_p0_tool_runtime_state.json")
+    records_file = game_a / "ar25-0c556536_p0_solved_levels.json"
+    base = agent._system_prompt
+    # level 1: two actions, a RESET, then the attempt that cleared it (RIGHT's frame is already level 2)
+    hist = [HistoryEntry("", frame(1, 0)), HistoryEntry("UP", frame(1, 1)), HistoryEntry("LEFT", frame(1, 2)),
+            HistoryEntry("RESET", frame(1, 3)), HistoryEntry("DOWN", frame(1, 4)), HistoryEntry("RIGHT", frame(2, 5))]
+    p1 = ta.ToolAgent._build_user_prompt(
+        agent, 5, valid_actions=actions, current_frame=frame(2, 5), history_entries=hist,
+        previous_step_summary={"executed_count": 2, "executed_actions": ["DOWN", "RIGHT"], "level_transition": True,
+                               "level_completed": True, "level": 2})
+    rec = dict(agent.__dict__["_solved_levels"]["records"][0])
+    rule = "push the blue block right onto the red target; DOWN then RIGHT clears it"
+    agent._history_messages = [{"role": "user", "content": p1},
+                               {"role": "assistant", "content": "Probing.", "reasoning_content": f"Rule for level 1: {rule}."}]
+    p2 = ta.ToolAgent._build_user_prompt(
+        agent, 6, valid_actions=actions, current_frame=frame(2, 6), history_entries=hist + [HistoryEntry("UP", frame(2, 6))],
+        previous_step_summary={"executed_count": 1, "executed_actions": ["UP"], "level": 2})
+    rule_after_reply = agent.__dict__["_solved_levels"]["records"][0]["rule"]
+    saved_after_reply = json.loads(records_file.read_text(encoding="utf-8"))["records"][0]["rule"]
+    untouched_before_eviction = agent._system_prompt == base
+    # an eviction: a long history over a small budget, through the real trimmer
+    filler = "x " * 4000
+    msgs = [{"role": "system", "content": agent._system_prompt}]
+    for i in range(12):
+        msgs += [{"role": "user", "content": f"turn {i} {filler}"}, {"role": "assistant", "content": f"reply {i} {filler}"}]
+    msgs.append({"role": "user", "content": "current turn"})
+    agent._context_budget_tokens = 20000
+    applied0 = sl.STATS["applied"]
+    out = ta.ToolAgent._trim_messages_for_context(agent, msgs, tools=None, preserve_recent=1)
+    applied1 = sl.STATS["applied"]
+    est = agent._estimate_request_input_tokens(out, tools=None)
+    again = ta.ToolAgent._trim_messages_for_context(agent, out, tools=None, preserve_recent=1)
+    pinned = out[0]["content"]
+    applied_in_file = json.loads(records_file.read_text(encoding="utf-8"))["applied"]
+    ta.ToolAgent._ensure_session(agent, scratch / "solvedmem_game_b" / "bp35-0a0ad940_p0_tool_runtime_state.json")
+    return {
+        "record": {"level": rec["level"], "n_actions": rec["n_actions"], "attempt": rec["attempt"]},
+        "asked_once": p1.rstrip().endswith("It is kept for the rest of the game.") and "Rule for level 1:" in p1,
+        "rule_captured": rule_after_reply == rule + "." and saved_after_reply == rule + ".",
+        "no_second_ask": "Rule for level 1:" not in p2,
+        "untouched_before_eviction": untouched_before_eviction,
+        "evicted": len(out) < len(msgs),
+        "pinned": sl.HEADER in pinned and f"Your rule: {rule}" in pinned and "cleared it: DOWN, RIGHT" in pinned
+                  and pinned.startswith(base.rstrip("\n")),
+        "fits": est <= 20000,
+        "applied_once": applied1 - applied0 == 1 and sl.STATS["applied"] == applied1 and again[0]["content"] == pinned,
+        "reset_on_new_game": agent._system_prompt == base and agent.__dict__["_solved_levels"]["records"] == []
+                             and agent.__dict__["_solved_levels"]["file"] == "bp35-0a0ad940_p0_solved_levels.json",
+        "per_game_file": applied_in_file == 1 and not (game_a / "solved_levels.json").exists(),
+        "errors": sl.STATS["errors"], "last_error": sl.STATS["last_error"],
+    }
+
+
+def compaction_live(ta, scratch: Path) -> dict:
+    """A 40-turn synthetic game on a REAL ToolAgent: Franzen's plain trim (the innermost __wrapped__) against the
+    installed wrappers, at an eviction and without one. Runs in the child."""
+    import base64
+
+    import inference.agent.compaction as cmod
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (640, 640), (12, 34, 56)).save(buf, format="PNG")
+    img = {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()}}
+    agent = ta.ToolAgent(dispatch_index=1)
+    game = scratch / "compaction_game"
+    game.mkdir(parents=True, exist_ok=True)
+    ta.ToolAgent._ensure_session(agent, game / "ka59-38d34dbb_p0_tool_runtime_state.json")
+    boiler = [f"Standing instruction {k}: use the python tool, keep its output compact, batch reliable sequences."
+              for k in range(6)]
+    msgs = [{"role": "system", "content": agent._system_prompt}]
+    for i in range(40):
+        text = f"The code executed 1 action in the previous sequence.\nExecuted actions: UP.\nCurrent state: step {i}, level 1.\n"
+        msgs.append({"role": "user", "content": [{"type": "text", "text": text + "\n".join(boiler)}, img]})
+        msgs.append({"role": "assistant", "reasoning_content": f"turn {i} " + "r" * 7500,
+                     "tool_calls": [{"id": f"c{i}", "type": "function",
+                                     "function": {"name": "python", "arguments": json.dumps({"code": f"action(['UP'])  # {i}"})}}]})
+        msgs.append({"role": "tool", "tool_call_id": f"c{i}", "content": f"result {i}: the block moved up"})
+    msgs.append({"role": "user", "content": [{"type": "text", "text": "Current state: step 40, level 1.\n" + "\n".join(boiler)}, img]})
+    snapshot = copy.deepcopy(msgs)
+    solved_on = bool(getattr(ta.ToolAgent, "_solved_levels_installed", False))
+    if solved_on:
+        # both levers at one eviction: compaction rewrites the history underneath, then the pin is spliced
+        import inference.agent.solved_levels as sl
+        sl._state(agent)["records"].append({"level": 1, "n_actions": 12, "attempt": ["UP", "LEFT"], "reasoning": "r",
+                                            "rule": "the block must reach the red cell; UP then LEFT", "asks": 1, "checks": 1})
+    full = agent._estimate_request_input_tokens(msgs, tools=None)
+    budget = int(full * 0.8)
+    agent._context_budget_tokens = budget
+    plain_fn = ta.ToolAgent._trim_messages_for_context
+    while hasattr(plain_fn, "__wrapped__"):
+        plain_fn = plain_fn.__wrapped__
+    plain = plain_fn(agent, msgs, tools=None, preserve_recent=1)
+    out = ta.ToolAgent._trim_messages_for_context(agent, msgs, tools=None, preserve_recent=1)
+    est = agent._estimate_request_input_tokens(out, tools=None)
+    assistants = [m for m in out if m.get("role") == "assistant"]
+    users = [m for m in out[1:] if m.get("role") == "user"]
+    has_img = lambda m: isinstance(m.get("content"), list) and any(isinstance(p, dict) and p.get("type") == "image_url" for p in m["content"])  # noqa: E731
+    text = lambda m: m["content"] if isinstance(m["content"], str) else "\n".join(  # noqa: E731
+        p.get("text", "") for p in m["content"] if isinstance(p, dict) and p.get("type") == "text")
+    short = [msgs[0], msgs[1], msgs[2], msgs[3], msgs[-1]]
+    agent._context_budget_tokens = 10 ** 7
+    same = ta.ToolAgent._trim_messages_for_context(agent, short, tools=None, preserve_recent=1)
+    report = game / "ka59-38d34dbb_p0_compaction.json"
+    return {
+        "evicted": len(plain) < len(msgs), "kept_plain": len(plain), "kept_compacted": len(out),
+        "est": est, "budget": budget, "fits": est <= budget,
+        "newest_reasoning_kept": bool(assistants) and bool(assistants[-1].get("reasoning_content")),
+        "older_reasoning_stripped": any(not m.get("reasoning_content") and m.get("tool_calls") for m in assistants),
+        "newest_opener_intact": out[-1] == msgs[-1],
+        "old_opener_compacted": bool(users) and not has_img(users[0]) and cmod.IMAGE_NOTE in text(users[0])
+                                and cmod.BOILERPLATE_NOTE in text(users[0]) and "Current state: step" in text(users[0]),
+        "no_eviction_untouched": len(same) == len(short) and all(a is b for a, b in zip(same, short)),
+        "input_unmutated": msgs == snapshot,
+        "system_consistent": out[0]["content"] == agent._system_prompt
+                             and (not solved_on or "the block must reach the red cell" in out[0]["content"]),
+        "report_written": report.is_file() and bool(json.loads(report.read_text(encoding="utf-8"))["events"]),
+        "errors": cmod.STATS["errors"], "last_error": cmod.STATS["last_error"],
+    }
+
+
+def schedidx_live(ta) -> dict:
+    """Price snapshots through the REAL _PriorityGate (the patched tree, the notebook's exported env) and let its
+    own _pump choose between two waiting games. Runs in the child."""
+    import time as _time
+
+    import inference.agent.priority_index as pidx
+    from inference.agent.priority_scheduler import PrioritySnapshot
+
+    table = pidx.load_table()
+    now = _time.monotonic()
+    gate = ta._PriorityGate(10)
+    gate.configure_clock(now, now + 4 * 3600)
+    snap = lambda level, tokens, total=6: PrioritySnapshot(level, int(tokens / 800), float(tokens), 1.0, total)  # noqa: E731
+    stuck, deep, fresh_l1 = snap(1, 120e3), snap(4, 10e3), snap(1, 0)
+    price = lambda s, at=now: gate._snapshot_priority(s, at)  # noqa: E731
+    expected = {name: max(1, int(table.value(s.level, s.total_levels, s.tokens, 4 * 3600 * pidx.DEFAULT_STREAM_TPS)
+                                 * pidx.SCALE)) for name, s in (("stuck", stuck), ("deep", deep), ("fresh_l1", fresh_l1))}
+    got = {"stuck": price(stuck), "deep": price(deep), "fresh_l1": price(fresh_l1)}
+    franzen = ta._PriorityGate._snapshot_priority.__wrapped__(gate, deep, now)
+    near_end = price(fresh_l1, now + 4 * 3600 - 300)            # 5 minutes left: long horizons are dropped
+    # the gate's own pump: two waiting games, one free slot -> the higher index is admitted
+    with gate._cond:                       # the real callers (release, handover) pump under the gate's lock
+        gate._free, gate._waiting, gate._snapshots = 1, [(-1, 101), (-1, 102)], {101: stuck, 102: deep}
+        gate._pump()
+    return {
+        "got": got, "expected": expected, "franzen_deep": franzen, "near_end_fresh_l1": near_end,
+        "refresh_on": ta._priority_refresh_enabled(),
+        "levels_known": bool(ta._priority_level_options()["normalize_score"] or ta._priority_level_options()["tail_lookup"]),
+        "pump_admits_deep": 102 in gate._admitted and 101 not in gate._admitted,
+        "cells": len(table.rate), "stats": dict(pidx.STATS),
+    }
+
+
+@contextlib.contextmanager
+def windows_bootstrap(scratch: Path):
+    """The sandbox bootstrap (~66K chars) is over Windows' 32,767-char command line, so here the child runs it from
+    a file; on Kaggle's Linux it goes through `-c` as written."""
+    import subprocess as _sp
+
+    import inference.agent.python_tool_sandbox as sb
+
+    boot = scratch / "sandbox_bootstrap.py"
+    boot.write_text(sb._SANDBOX_BOOTSTRAP, encoding="utf-8")
+    real_popen = _sp.Popen
+
+    def popen(args, *a, **kw):
+        args = list(args)
+        if "-c" in args:
+            i = args.index("-c")
+            args[i:i + 2] = [str(boot)]
+        kw.pop("start_new_session", None)        # POSIX-only
+        return real_popen(args, *a, **kw)
+
+    _sp.Popen = popen
+    try:
+        yield sb
+    finally:
+        _sp.Popen = real_popen
+
+
+class FakeCorridor:
+    """A 2x5 board for the assay checks: X walks along row 0 and RIGHT is blocked by a wall after col 2, which no
+    recorded move ever reached. History: `moves` alternating RIGHT/LEFT between cols 0 and 1 on level 1."""
+
+    WALL = 2
+
+    def __init__(self, moves: int):
+        self.col, self.step, self.calls = 0, 0, []
+        self.history = [{"action": "", "frame": self.frame(), "result": {}}]
+        for i in range(moves):
+            self.apply("RIGHT" if i % 2 == 0 else "LEFT")
+
+    def frame(self) -> dict:
+        rows = ["." * self.col + "X" + "." * (4 - self.col), "....."]
+        return {"ascii": "\n".join(rows), "step": self.step, "level": 1, "shape": [2, 5],
+                "grid": [[1 if ch == "X" else 0 for ch in row] for row in rows]}
+
+    def apply(self, name: str) -> bool:
+        before = self.col
+        if name == "RIGHT":
+            self.col = min(self.col + 1, self.WALL)
+        elif name == "LEFT":
+            self.col = max(self.col - 1, 0)
+        self.step += 1
+        self.history.append({"action": name, "frame": self.frame(), "result": {}})
+        return self.col != before
+
+    def state(self) -> dict:
+        return {"current_frame": self.frame(), "history": self.history, "valid_actions": ["LEFT", "RIGHT"]}
+
+    def handler(self, actions, stale_after=None):
+        names = [str(a.get("action")) for a in actions]
+        self.calls.append(names)
+        changed = [self.apply(n) for n in names]
+        return {"action_result": {"executed": True, "executed_actions": names, "gameplay_changed": any(changed)},
+                "state": self.state()}
+
+
+ASSAY_STEP = ("def step(board, action):\n"
+              "    col = board[0].index('X')\n"
+              "    col = col + 1 if action == 'RIGHT' else max(col - 1, 0)\n"
+              "    return ['.' * col + 'X' + '.' * (4 - col), board[1]]\n")
+
+
+def assay_live(scratch: Path) -> dict:
+    """Play the fake corridor through the REAL sandbox. Runs in every arm: without the lever, assay() does not
+    exist and a long plan goes to the host as one batch."""
+    out = {}
+    with windows_bootstrap(scratch) as sb:
+        def run(code: str, moves: int = 62):
+            game = FakeCorridor(moves)
+            res = sb.run_sandboxed_python(code=code, timeout_seconds=30, initial_state=game.state(),
+                                          action_handler=game.handler)
+            return res, game
+
+        res, _ = run(ASSAY_STEP + "import json\nprint(json.dumps(assay(step)))")
+        out["assay_good"] = str(res.get("stdout", "")).strip()[-300:] or str(res.get("error", ""))[-300:]
+        res, _ = run("def step(board, action):\n    return board\nimport json\nprint(json.dumps(assay(step)))")
+        out["assay_identity"] = str(res.get("stdout", "")).strip()[-400:] or str(res.get("error", ""))[-300:]
+        res, game = run("action(['RIGHT', 'LEFT'])")
+        out["no_step_plan"] = {"error": str(res.get("error", "")), "calls": game.calls}
+        res, game = run("action('RIGHT')")
+        out["no_step_single"] = {"error": str(res.get("error", ""))[-300:], "calls": game.calls}
+        res, game = run(ASSAY_STEP + "action(['RIGHT', 'LEFT'])")
+        out["checked_plan"] = {"error": str(res.get("error", ""))[-300:], "calls": game.calls}
+        # X is at col 0 after 62 moves; RIGHT, RIGHT, RIGHT, LEFT hits the wall on the third move
+        res, game = run(ASSAY_STEP + "action(['RIGHT', 'RIGHT', 'RIGHT', 'LEFT'])")
+        out["deviation"] = {"error": str(res.get("error", "")), "calls": game.calls}
+        res, game = run("action(['RIGHT', 'LEFT'])", moves=10)
+        out["below_gate"] = {"error": str(res.get("error", ""))[-300:], "calls": game.calls}
+    return out
+
+
+class FakeArena:
+    """A 16x16 board for the checkplan checks. X walks along row 8 between cols 4 and 9 (a wall stops RIGHT at 9,
+    which no recorded move reached). Two interface cells change on every move: a timer bar on row 0 (inside the
+    4-cell edge band) and a counter at (5, 9), inside the board, cycling 0-1-2 so that RIGHT and LEFT both produce
+    each of its changes. X's own cells (8,5) and (8,6) also flip on every move, but differently for RIGHT and LEFT,
+    so they must stay play area. Reaching `win_col` completes the level. History: `moves` alternating RIGHT/LEFT
+    from col 5, so X is back at col 5 after an even number."""
+
+    def __init__(self, moves: int, win_col: int | None = None):
+        self.col, self.step, self.level, self.win_col, self.calls = 5, 0, 1, win_col, []
+        self.history = [{"action": "", "frame": self.frame(), "result": {}}]
+        for i in range(moves):
+            self.apply("RIGHT" if i % 2 == 0 else "LEFT")
+
+    def frame(self) -> dict:
+        rows = [["." for _ in range(16)] for _ in range(16)]
+        for c in range(self.step % 16):
+            rows[0][c] = "#"
+        rows[5][9] = "012"[self.step % 3]
+        rows[8][self.col] = "X"
+        text = ["".join(r) for r in rows]
+        return {"ascii": "\n".join(text), "step": self.step, "level": self.level, "shape": [16, 16],
+                "grid": [[ord(ch) % 16 for ch in row] for row in text]}
+
+    def apply(self, name: str) -> dict:
+        before = self.col
+        if name == "RIGHT":
+            self.col = min(self.col + 1, 9)
+        elif name == "LEFT":
+            self.col = max(self.col - 1, 4)
+        self.step += 1
+        won = self.win_col is not None and self.col == self.win_col
+        if won:
+            self.level += 1
+        result = {"gameplay_changed": self.col != before, "level_completed": won}
+        self.history.append({"action": name, "frame": self.frame(), "result": result})
+        return result
+
+    def state(self) -> dict:
+        return {"current_frame": self.frame(), "history": self.history, "valid_actions": ["LEFT", "RIGHT"]}
+
+    def handler(self, actions, stale_after=None):
+        names = [str(a.get("action")) for a in actions]
+        self.calls.append(names)
+        results = [self.apply(n) for n in names]
+        return {"action_result": {"executed": True, "executed_actions": names,
+                                  "gameplay_changed": any(r["gameplay_changed"] for r in results),
+                                  "level_completed": any(r["level_completed"] for r in results)},
+                "state": self.state()}
+
+
+CHECKPLAN_STEP = ("def step(board, action):\n"
+                  "    rows = list(board)\n"
+                  "    c = rows[8].index('X')\n"
+                  "    n = c + 1 if action == 'RIGHT' else c - 1\n"
+                  "    row = rows[8][:c] + '.' + rows[8][c + 1:]\n"
+                  "    rows[8] = row[:n] + 'X' + row[n + 1:]\n"
+                  "    return rows\n")
+IDENTITY_STEP = "def step(board, action):\n    return board\n"
+
+
+def checkplan_live(scratch: Path) -> dict:
+    """Play the fake arena through the REAL sandbox. Runs in every arm: without the lever checked_plan() does not
+    exist. The model's step() moves X only, so every timer and counter change is an interface difference."""
+    out = {}
+    with windows_bootstrap(scratch) as sb:
+        def run(code: str, moves: int = 62, win_col: int | None = None):
+            game = FakeArena(moves, win_col)
+            res = sb.run_sandboxed_python(code=code, timeout_seconds=30, initial_state=game.state(),
+                                          action_handler=game.handler)
+            text = str(res.get("stdout", "")) + str(res.get("error", "") or "")
+            return {"out": text.strip()[-700:], "calls": game.calls}
+
+        out["assay_good"] = run(CHECKPLAN_STEP + "import json\nprint(json.dumps(assay(step)))")
+        out["assay_identity"] = run(IDENTITY_STEP + "import json\nprint(json.dumps(assay(step)))")
+        out["plan_ok"] = run(CHECKPLAN_STEP + "r = checked_plan(['RIGHT', 'LEFT'], step)\nprint('EXEC', r['executed'])")
+        # X at col 5: four RIGHTs reach the wall at 9, the fifth changes nothing that step() predicted
+        out["plan_stop"] = run(CHECKPLAN_STEP + "checked_plan(['RIGHT'] * 5 + ['LEFT'], step)")
+        out["plan_refused"] = run(IDENTITY_STEP + "checked_plan(['RIGHT', 'LEFT'], step)")
+        out["goal_falsified"] = run(CHECKPLAN_STEP + "r = checked_plan(['RIGHT', 'RIGHT'], step, goal=lambda b: "
+                                    "b[8][7] == 'X')\nprint('FALSIFIED', r.get('goal_falsified'))")
+        out["level_cleared"] = run(CHECKPLAN_STEP + "checked_plan(['RIGHT'] * 3, step)", win_col=7)
+        # two recorded moves are too few to judge step(): the plan runs, and the per-action check still stops it
+        out["few_moves"] = run(IDENTITY_STEP + "checked_plan(['RIGHT', 'LEFT'], step)", moves=2)
+        out["plain_batch"] = run("action(['RIGHT', 'LEFT'])")
+    return out
+
+
+def brief_live(ta, scratch: Path) -> dict:
+    """Thirteen openers through the REAL prompt builder, in a fixed order (the streak carries across them). Runs in
+    every arm: without the lever no opener carries the line. Also reports whether the system prompt describes the
+    checkplan helpers."""
+    from inference.agent.runtime_state import Frame, HistoryEntry
+
+    grid = tuple(tuple(0 for _ in range(64)) for _ in range(64))
+    agent = ta.ToolAgent(dispatch_index=0)
+    ta.ToolAgent._ensure_session(agent, scratch / "brief_game" / "ls20-9607627b_p0_tool_runtime_state.json")
+    agent._history_messages = []
+    worked = {"executed_count": 2, "executed_actions": ["UP", "UP"], "gameplay_changed": True, "board_changed": True,
+              "level": 1}
+    stop_tool = {"role": "tool", "content": "[checked_plan] stopped after action 1 of 3 (UP): the board differs"}
+    cases = [
+        ("worked", worked, None), ("worked", worked, None), ("worked", worked, None),
+        ("streak", worked, None), ("worked", worked, None),
+        ("no_change", {**worked, "gameplay_changed": False}, None),
+        ("level_change", {**worked, "level_transition": True, "level_completed": True, "level": 2}, None),
+        ("noop_stop", {**worked, "no_op_stops": [{"action": "UP", "index": 2, "skipped": []}]}, None),
+        ("game_over", {**worked, "game_over": True}, None),
+        ("plan_stop", worked, [{"role": "user", "content": "opener"}, {"role": "assistant", "content": "x"}, stop_tool]),
+        ("old_stop", worked, [stop_tool, {"role": "user", "content": "opener"}, {"role": "assistant", "content": "x"}]),
+        ("stale", {**worked, "stale": True}, None),
+        ("none", None, None),
+    ]
+    flags = []
+    for i, (_, summary, history) in enumerate(cases, 1):
+        if history is not None:
+            agent._history_messages = history
+        prompt = ta.ToolAgent._build_user_prompt(
+            agent, i, valid_actions=["UP", "DOWN"], current_frame=Frame(grid=grid, step=i, level=1),
+            history_entries=[HistoryEntry("", Frame(grid=grid, step=0, level=1))], previous_step_summary=summary)
+        flags.append(prompt.rstrip().endswith("reason in depth only about anything that differs from what you expected."))
+        agent._history_messages = []
+    try:
+        import inference.agent.plan_tools as pt
+        described = pt.CHECKPLAN_PROMPT in agent._system_prompt
+        stats = {k: pt.STATS[k] for k in ("errors", "last_error", "prompts_extended")}
+    except ImportError:
+        described, stats = False, {"errors": 0, "last_error": "", "prompts_extended": 0}
+    return {"names": [c[0] for c in cases], "flags": flags, "described": described,
+            "qualname": ta.ToolAgent._build_user_prompt.__qualname__, "stats": stats}
+
+
+def truthfix_live(scratch: Path) -> dict:
+    """Run the REAL sandbox (the patched bootstrap, in a child process) on the two failures `truthfix` targets.
+    Runs in every arm: without the lever the old behaviour must reproduce (no note, the JSON TypeError).
+    The bootstrap (~66K chars) is over Windows' 32,767-char command line, so it runs from a file here; on
+    Kaggle's Linux it goes through `-c` as written."""
+    import subprocess as _sp
+
+    import inference.agent.python_tool_sandbox as sb
+
+    boot = scratch / "sandbox_bootstrap.py"
+    boot.write_text(sb._SANDBOX_BOOTSTRAP, encoding="utf-8")
+    real_popen = _sp.Popen
+
+    def popen(args, *a, **kw):
+        args = list(args)
+        if "-c" in args:
+            i = args.index("-c")
+            args[i:i + 2] = [str(boot)]
+        kw.pop("start_new_session", None)        # POSIX-only
+        return real_popen(args, *a, **kw)
+
+    no_action = lambda *a, **k: {}  # noqa: E731
+    _sp.Popen = popen
+    try:
+        ne = sb.run_sandboxed_python(code="print(cur)", timeout_seconds=20, initial_state={}, action_handler=no_action)
+        js = sb.run_sandboxed_python(
+            code="import json\nprint(json.dumps(last_animation_timeline))", timeout_seconds=20, initial_state={},
+            action_handler=no_action,
+            animation_handler=lambda req: {"steps": [{"t": 1, "changed": 3}]} if req.get("kind") == "timeline" else [])
+        ok_run = sb.run_sandboxed_python(code="x = 2\nprint(x * 21)", timeout_seconds=20, initial_state={},
+                                         action_handler=no_action)
+    finally:
+        _sp.Popen = real_popen
+    return {
+        "sandbox_ran": "42" in str(ok_run.get("stdout", "")) and not ok_run.get("error"),
+        "nameerror": "NameError" in str(ne.get("error", "")),
+        "nameerror_note": "fresh namespace" in str(ne.get("error", "")),
+        "json_ok": not js.get("error") and '"steps"' in str(js.get("stdout", "")),
+        "json_text": str(js.get("error") or js.get("stdout", ""))[-200:],
+    }
+
+
+def run_child(nb_path: Path, scratch: Path) -> dict | None:
+    env = dict(os.environ)
+    env.pop("PYTHONPATH", None)
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PATH"] = f"{MINGIT};{env.get('PATH', '')}"
+    # cell 4's `git apply` must not discover this repo's .git above the scratch tree: inside a work tree,
+    # git applies patch paths relative to the repo root, not to cwd
+    env["GIT_CEILING_DIRECTORIES"] = str(scratch)
+    proc = subprocess.run([sys.executable, str(Path(__file__)), "--child", str(nb_path), str(scratch)],
+                          capture_output=True, text=True, encoding="utf-8", errors="replace", env=env,
+                          cwd=str(REPO_ROOT), timeout=900)
+    line = next((ln for ln in proc.stdout.splitlines() if ln.startswith("VALIDATE_RESULT ")), None)
+    ok(proc.returncode == 0 and line is not None, "cells 4, 10, 14, 16 execute cleanly against the local bundle"
+       + ("" if line else f" -- rc={proc.returncode}\n{proc.stdout[-2000:]}\n{proc.stderr[-3000:]}"))
+    return json.loads(line[len("VALIDATE_RESULT "):]) if line else None
+
+
+def check_execution(res: dict, arm: str, profile: str, levers: tuple[str, ...], specs: dict) -> None:
+    ok(res["tool_agent_file"].startswith(res["share"]) and res["franzen_files"],
+       "the imported tool_agent is the patched copy, and Franzen's new modules exist")
+    ok(res["repo_untouched"], "git apply stayed inside the scratch tree (no ARC3-Inference/ at the repo root)")
+    env = {}
+    for lever in levers:
+        env.update({k: str(v) for k, v in specs[lever].get("env", {}).items()})
+    streams = int(env.get("ARC3_MAX_ACTIVE_STREAMS", 10))
+    window = int(env.get("LOCAL_ANALYZER_CONTEXT_WINDOW", 128 * 1024))
+    ok(res["context_window"] == window and res["max_output"] == 12 * 1024,
+       f"context window {res['context_window']}, max output {res['max_output']} ({window // 1024}K / 12K)")
+    # the trimmer's arithmetic (tool_agent: budget = window - reply reserve - 512; drain capped at half of it)
+    budget = window - 12 * 1024 - 512
+    drain = int(res["env"].get("ARC3_CONTEXT_DRAIN_TOKENS") or 0)
+    kept = budget - min(drain, budget // 2)
+    if "ARC3_CONTEXT_DRAIN_TOKENS" in env:
+        ok(0 < drain <= budget // 2, f"lever drain {drain} is under the trimmer's half-budget cap {budget // 2}, so it applies as set")
+    ok(drain > 0 and kept >= 56 * 1024,
+       f"history fills to ~{budget // 1024}K and a trim drains to ~{kept // 1024}K (upstream: ~115K -> ~57K)")
+    ok(res["streams"] == streams, f"priority gate admits {res['streams']} streams (expected {streams})")
+    ok(res["yield_tokens"] == 2048 and res["temperature"] == 0.7,
+       f"yield every {res['yield_tokens']} generated tokens, temperature {res['temperature']}")
+    wrong = {k: (res["env"].get(k), v) for k, v in env.items() if res["env"].get(k) != v}
+    ok(not wrong, f"lever env exported as specified {wrong or ''}".rstrip())
+    unread = sorted(set(res["unread_env"]) - NOT_HARNESS_KEYS)
+    ok(not unread, "every exported env key is read by the patched tree" + (f" -- unread: {unread}" if unread else ""))
+    rr, sr = res["branches"]["rerun"], res["branches"]["save_and_run"]
+    ok(rr["concurrency"] == 120 and rr["max_runtime_s_per_game"] == 532 * 60 and rr["save_request_logs"] is False
+       and rr["n_passes"] == 1 and rr["excluded"] == [],
+       f"scored rerun: concurrency {rr['concurrency']}, {rr['max_runtime_s_per_game'] / 60:.0f} min/game, request logs off, nothing excluded")
+    in_flight = 25 * bn.RERUN_PASSES
+    want = {"submit": (25 - DEMO_EXCLUDED, 25 * 60, DEMO_EXCLUDED, 1),
+            "eval": (25, bn.EVAL_MINUTES * 60, 0, 1),
+            # the rerun's per-game stream share (532 min x 10 streams / 110 games) at this many game-runs in flight
+            "rerun": (in_flight, 532 * 60 * in_flight // 110, 0, bn.RERUN_PASSES)}[profile]
+    got = (sr["concurrency"], sr["max_runtime_s_per_game"], len(sr["excluded"]), sr["n_passes"])
+    ok(got == want, f"Save & Run: {got[0]} game-runs in flight x {got[1] / 60:.0f} min, {got[2]} excluded, "
+                    f"{got[3]} pass(es) ({profile}: {want[0]} x {want[1] / 60:.0f} min, {want[3]} pass(es))")
+    ok(rr["target_runtime"] == sr["target_runtime"] == 32400.0 and rr["analyzer_timeout"] == 900.0,
+       "9 h notebook budget and 900 s analyzer timeout in both branches")
+    n_patch = len({p for lv in levers for p in bn.patches_of(specs[lv])})
+    ok(len(res["applied"]) == 1 + n_patch and "harness patch" in res["applied"][0],
+       f"applied: Franzen's patch first, then {n_patch} lever patch file(s), each once")
+    ok(len(res["banner"]) == (0 if profile == "submit" else 1)
+       and (profile == "submit" or f"name={arm} profile={profile}" in res["banner"][0]), f"banner {res['banner']}")
+    tf = res["truthfix"]
+    on = "truthfix" in levers
+    ok(tf["sandbox_ran"] and tf["nameerror"], "the real sandbox runs the patched bootstrap (a snippet prints 42; a NameError is reported)")
+    ok(tf["nameerror_note"] == on, f"NameError carries the fresh-namespace note: {tf['nameerror_note']} (lever {'on' if on else 'off'})")
+    ok(tf["json_ok"] == on, f"json.dumps(last_animation_timeline) {'works' if tf['json_ok'] else 'raises'} "
+                            f"(lever {'on' if on else 'off'}): {tf['json_text'][-90:]!r}")
+    cp = res["compaction"]
+    if "compact" not in levers:
+        ok(not cp["installed"], "eviction compaction is not installed")
+    else:
+        ok(cp["installed"], "eviction compaction wraps the real ToolAgent trimmer")
+        ok(cp["evicted"] and cp["kept_compacted"] > cp["kept_plain"],
+           f"at an eviction the real trimmer keeps {cp['kept_compacted']} messages compacted vs {cp['kept_plain']} plain")
+        ok(cp["fits"], f"the compacted request fits the budget (~{cp['est']} <= {cp['budget']} tokens)")
+        ok(cp["newest_reasoning_kept"] and cp["older_reasoning_stripped"],
+           "the newest turns keep their thinking, older kept turns lose it but keep their tool calls")
+        ok(cp["newest_opener_intact"] and cp["old_opener_compacted"],
+           "the newest opener is untouched; an old one loses its image and repeated instructions, keeps its own facts")
+        ok(cp["no_eviction_untouched"], "no eviction, no change: the request list comes back as it went in")
+        ok(cp["input_unmutated"], "the caller's message list is not mutated")
+        ok(cp["system_consistent"], "the request's system message is the agent's current system prompt"
+           + (" and carries the solved-level pin spliced in at the same eviction" if "solvedmem" in levers else ""))
+        ok(cp["report_written"] and cp["errors"] == 0, f"per-game compaction report written, no errors ({cp['last_error'] or 'none'})")
+    ay = res["assay"]
+    if "assay" not in levers:
+        # lever checkplan defines its own (ungated) assay(); either way action() must stay ungated
+        ok(("NameError" in ay["assay_good"]) != ("checkplan" in levers)
+           and ay["no_step_plan"]["calls"] == [["RIGHT", "LEFT"]]
+           and ay["deviation"]["calls"] == [["RIGHT", "RIGHT", "RIGHT", "LEFT"]],
+           "the assay gate is not installed: a long plan goes to the host as one batch"
+           + (" (assay() exists, from checkplan)" if "checkplan" in levers else ", and there is no assay()"))
+    else:
+        good = json.loads(ay["assay_good"]) if ay["assay_good"].startswith("{") else {}
+        ok(good.get("moves") == 62 and good.get("explained") == 62 and good.get("accuracy") == 1.0,
+           f"real sandbox: assay(step) replays the level's 62 recorded moves, all explained {good or ay['assay_good']}")
+        bad = json.loads(ay["assay_identity"]) if ay["assay_identity"].startswith("{") else {}
+        ok(bad.get("accuracy") == 0.0 and (bad.get("first_mismatch") or {}).get("cells"),
+           f"an identity step() explains none and names the first wrong cells {(bad.get('first_mismatch') or {}).get('cells')}")
+        ok("AssayGateError" in ay["no_step_plan"]["error"] and "needs a simulator" in ay["no_step_plan"]["error"]
+           and ay["no_step_plan"]["calls"] == [],
+           "past 60 moves on a level, a plan without step() is refused before anything runs, and the model is told why")
+        ok(not ay["no_step_single"]["error"] and ay["no_step_single"]["calls"] == [["RIGHT"]],
+           "a single action still runs without a simulator (no game can freeze)")
+        ok(not ay["checked_plan"]["error"] and ay["checked_plan"]["calls"] == [["RIGHT"], ["LEFT"]],
+           "with a passing step() the plan runs, one move per host call")
+        ok("PlanDeviationError" in ay["deviation"]["error"] and "after move 3 of 4" in ay["deviation"]["error"]
+           and ay["deviation"]["calls"] == [["RIGHT"], ["RIGHT"], ["RIGHT"]],
+           "the plan stops at the wall step() did not predict; the 4th move never runs")
+        ok(not ay["below_gate"]["error"] and ay["below_gate"]["calls"] == [["RIGHT", "LEFT"]],
+           "below 60 moves on the level nothing changes: the plan goes as one batch")
+    cp = res["checkplan"]
+    if "checkplan" not in levers:
+        # lever assay gates batches after 60 moves on a level, and the fake arena has 62
+        ok("NameError" in cp["plan_ok"]["out"]
+           and ("assay" in levers or cp["plain_batch"]["calls"] == [["RIGHT", "LEFT"]]),
+           "checkplan is not installed: no checked_plan()"
+           + ("" if "assay" in levers else ", and a plan goes to the host as one batch"))
+    else:
+        line = next((ln for ln in cp["assay_good"]["out"].splitlines() if ln.startswith("{")), "{}")
+        good = json.loads(line)
+        ok(good.get("moves") == 62 and good.get("accuracy") == 1.0 and good.get("interface_only_differences") == 62
+           and good.get("counter_cells") == [[5, 9]],
+           f"real sandbox: assay(step) explains all 62 moves; the edge timer and the (5,9) counter are interface, "
+           f"and X's own back-and-forth cells are not (counter cells {good.get('counter_cells')})")
+        ok('"accuracy": 0.0' in cp["assay_identity"]["out"] and "(8,5)" in cp["assay_identity"]["out"],
+           "an identity step() explains none and names the first wrong play-area cells")
+        ok(cp["plan_ok"]["calls"] == [["RIGHT"], ["LEFT"]] and "finished: all 2 actions matched" in cp["plan_ok"]["out"]
+           and "EXEC 2" in cp["plan_ok"]["out"], "a checked plan runs one action per host call and finishes as predicted")
+        ok(cp["plan_stop"]["calls"] == [["RIGHT"]] * 5 and "stopped after action 5 of 6" in cp["plan_stop"]["out"],
+           "the plan stops at the wall step() did not predict; the 6th action never runs")
+        ok(cp["plan_refused"]["calls"] == [] and "[checked_plan] refused" in cp["plan_refused"]["out"],
+           "a step() that explains under 90% of the level's moves is refused before anything runs")
+        ok(cp["goal_falsified"]["calls"] == [["RIGHT"], ["RIGHT"]] and "goal falsified" in cp["goal_falsified"]["out"]
+           and "FALSIFIED True" in cp["goal_falsified"]["out"],
+           "a plan that matches step() and reaches goal() without a level change reports the goal falsified")
+        ok(cp["level_cleared"]["calls"] == [["RIGHT"], ["RIGHT"]]
+           and "level completed by action 2 of 3" in cp["level_cleared"]["out"],
+           "a plan that clears the level stops there; the 3rd action never runs on the new level")
+        ok(cp["few_moves"]["calls"] == [["RIGHT"]] and "stopped after action 1 of 2" in cp["few_moves"]["out"],
+           "with under 3 recorded moves the plan may run (a probe), and the per-action check still stops it")
+        ok(cp["plain_batch"]["calls"] == [["RIGHT", "LEFT"]], "plain action() is untouched: a batch is one host call")
+    br = res["brief"]
+    want = [n in ("worked", "old_stop") for n in br["names"]] if "brief" in levers else [False] * len(br["names"])
+    ok(br["flags"] == want, f"brief nudge per opener {dict(zip(br['names'], br['flags']))}")
+    ok(br["qualname"].startswith("plan_tools") == ("brief" in levers),
+       f"the prompt builder is {'wrapped by' if 'brief' in levers else 'not wrapped by'} lever brief ({br['qualname']})")
+    ok(br["described"] == ("checkplan" in levers),
+       f"the system prompt {'describes' if 'checkplan' in levers else 'does not describe'} the checkplan helpers")
+    ok(br["stats"]["errors"] == 0, f"no swallowed errors in plan_tools ({br['stats']['last_error'] or 'none'})")
+    sx = res.get("schedidx", {})
+    if "schedidx" not in levers:
+        ok(not sx.get("installed") and not sx.get("qualname", "").startswith("priority_index"),
+           "priority index is not installed (Franzen's gate pricing)")
+    else:
+        ok(sx["installed"] and sx["qualname"].startswith("priority_index"),
+           "priority index replaces the real _PriorityGate._snapshot_priority")
+        ok(sx["refresh_on"] and sx["levels_known"],
+           "the gate re-prices waiting games (refresh on) and snapshots carry the level count (lookup on)")
+        ok(sx["got"] == sx["expected"], f"the real gate's prices are the table's index {sx['got']}")
+        ok(sx["got"]["deep"] > sx["got"]["fresh_l1"] > sx["got"]["stuck"],
+           "level 4 of 6 outranks a fresh level 1, which outranks a level 1 stuck at 120k tokens")
+        ok(sx["got"]["deep"] != sx["franzen_deep"], f"the price differs from Franzen's ({sx['franzen_deep']})")
+        ok(sx["near_end_fresh_l1"] < sx["got"]["fresh_l1"],
+           f"5 minutes before the deadline a fresh level 1 is worth less ({sx['near_end_fresh_l1']} < {sx['got']['fresh_l1']})")
+        ok(sx["pump_admits_deep"], "the gate's own _pump admits the higher-index waiting game")
+        ok(sx["stats"]["errors"] == 0 and sx["stats"]["priced"] > 0,
+           f"no fallbacks to Franzen's value ({sx['stats']['last_error'] or 'none'}), {sx['stats']['priced']} priced")
+    sm = res["solvedmem"]
+    if "solvedmem" not in levers:
+        ok(not sm["installed"] and not sm["qualname"].startswith("solved_levels"),
+           "solved-level memory is not installed (ToolAgent unwrapped)")
+        return
+    ok(sm["installed"] and sm["qualname"].startswith("solved_levels"), "solved-level memory wraps the real ToolAgent")
+    ok(sm["record"] == {"level": 1, "n_actions": 5, "attempt": ["DOWN", "RIGHT"]},
+       f"level-up through the real prompt builder records level 1: 5 actions, winning attempt after the RESET {sm['record']}")
+    ok(sm["asked_once"], "the level-up prompt ends with the ask for 'Rule for level 1:'")
+    ok(sm["rule_captured"], "the rule is captured from the reply's reasoning and saved to the game's records file")
+    ok(sm["per_game_file"], "records go to <game>_solved_levels.json with this game's own applied count (v1 shared one file)")
+    ok(sm["no_second_ask"], "no second ask once the rule is in")
+    ok(sm["untouched_before_eviction"], "system prompt untouched until an eviction (no extra prefill)")
+    ok(sm["evicted"] and sm["pinned"] and sm["fits"],
+       "the real trimmer's eviction pins the block (rule + winning attempt) and the request still fits the budget")
+    ok(sm["applied_once"], "a later trim with nothing new does not re-apply the block")
+    ok(sm["reset_on_new_game"], "a new game restores the original system prompt")
+    ok(sm["errors"] == 0, f"no swallowed errors in the lever ({sm['last_error'] or 'none'})")
+
+
+# ------------------------------------------------------------------------- 7. solvedmem unit tests
+
+def solvedmem_unit_tests() -> None:
+    import importlib.util
+
+    import make_patches
+
+    print("\n== solvedmem: patch reproducibility and unit tests")
+    for name in make_patches.PATCHES:
+        committed = (bn.PATCH_DIR / name).read_bytes().decode("utf-8") if (bn.PATCH_DIR / name).is_file() else None
+        ok(committed == make_patches.generate(name), f"patches/{name} is exactly make_patches.py's output")
+    spec = importlib.util.spec_from_file_location("solved_levels_unit", HERE / "levers" / "solved_levels.py")
+    sl = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sl)
+    rule = "the goal is to stack every block on the marked cell using UP and DOWN"
+    ok(sl.find_rule(f"thinking...\nRule for level 3: {rule}\nnext", 3) == rule, "find_rule: one-line rule")
+    ok(sl.find_rule("Rule for level 2:\n- goal: reach the exit door\n- LEFT pushes crates\n\nother", 2)
+       == "- goal: reach the exit door - LEFT pushes crates", "find_rule: bulleted rule stops at the blank line")
+    ok(sl.find_rule(f"Rule for level 3: {rule}", 4) is None and sl.find_rule("Rule for level 4: short", 4) is None,
+       "find_rule: wrong level or a too-short rule is not captured")
+    frame = lambda lv: types_ns(level=lv)  # noqa: E731
+    entry = lambda a, lv: types_ns(action=a, frame=frame(lv))  # noqa: E731
+    hist = [entry("", 1), entry("A", 1), entry("RESET", 1), entry("B", 1), entry("C", 2), entry("D", 2), entry("E", 3)]
+    ok(sl.level_actions(hist, 1) == (4, ["B", "C"]) and sl.level_actions(hist, 2) == (2, ["D", "E"]),
+       f"level_actions: an action belongs to the level before it; the attempt starts after the last RESET "
+       f"{sl.level_actions(hist, 1)} {sl.level_actions(hist, 2)}")
+    recs = [{"level": i, "n_actions": 50, "attempt": [f"a{j}" for j in range(40)], "reasoning": f"r{i}",
+             "rule": f"rule {i}" if i != 2 else None} for i in range(1, 6)]
+    block = sl.render_block(recs)
+    ok(block.count("The attempt that cleared it") == sl.FULL_LEVELS and "(last 30; 10 earlier omitted)" in block
+       and "Your rule: not stated" in block and block.startswith(sl.HEADER) and block.endswith(sl.FOOTER),
+       f"render_block: newest {sl.FULL_LEVELS} levels in full, older ones rule-only, tail capped at {sl.ACTIONS_KEPT}")
+    ok(sl.render_block([]) == "", "render_block: nothing to pin, empty block")
+    ok(sl.records_file_name(Path("artifacts/tu93-0768757b_p0_tool_runtime_state.json")) == "tu93-0768757b_p0_solved_levels.json",
+       "records_file_name: one file per game in the shared artifacts dir")
+
+
+def compaction_unit_tests() -> None:
+    import importlib.util
+
+    print("\n== compact: unit tests")
+    spec = importlib.util.spec_from_file_location("compaction_unit", HERE / "levers" / "compaction.py")
+    cm = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cm)
+    img = {"type": "image_url", "image_url": {"url": "data:x"}}
+    boiler = "Standing instruction: always use the python tool and keep its output compact."
+    msgs = [{"role": "system", "content": "sys"}]
+    for i in range(8):
+        msgs.append({"role": "user", "content": [{"type": "text", "text": f"Current state: step {i}.\n{boiler}"}, img]})
+        msgs.append({"role": "assistant", "reasoning_content": "r" * 3300,
+                     **({"tool_calls": [{"id": f"c{i}"}]} if i % 2 == 0 else {})})
+        msgs.append({"role": "tool", "content": f"result {i}"})
+    snapshot = copy.deepcopy(msgs)
+    out, stats = cm.compact(msgs, keep_reasoning_tokens=2000, keep_images=2, keep_full_openers=2)
+    assistants = [m for m in out if m["role"] == "assistant"]
+    users = [m for m in out[1:] if m["role"] == "user"]
+    ok(cm.boilerplate_lines(msgs) == {boiler}, "boilerplate_lines: the line repeated in every opener, nothing else")
+    ok(msgs == snapshot, "compact: the input list and its messages are not mutated")
+    ok([bool(m.get("reasoning_content")) for m in assistants] == [False] * 6 + [True] * 2,
+       "compact: the newest ~2000 tokens of thinking (two turns) are kept verbatim, older thinking is stripped")
+    ok(all(m.get("tool_calls") or m.get("content") == cm.STUB for m in assistants if not m.get("reasoning_content")),
+       "compact: a stripped turn keeps its tool calls, or gets the stub when it had none")
+    ok([sum(isinstance(p, dict) and p.get("type") == "image_url" for p in m["content"]) for m in users] == [0] * 6 + [1, 1],
+       "compact: the newest 2 openers keep their images (the budget), older ones lose theirs")
+    ok(all(boiler not in str(m["content"]) for m in users[:6]) and all(boiler in str(m["content"]) for m in users[6:])
+       and all("Current state: step" in str(m["content"]) for m in users),
+       "compact: old openers lose the repeated instruction, keep their own facts; the newest stay whole")
+    ok(stats["stubs"] == 3 and stats["images_stripped"] == 6 and stats["reasoning_chars_stripped"] == 6 * 3300,
+       f"compact: stats {stats}")
+
+
+def schedidx_unit_tests() -> None:
+    import importlib.util
+    import math
+
+    import level_costs
+    import scheduler_replay as sr
+
+    print("\n== schedidx: table reproducibility and unit tests")
+    shipped = (HERE / "levers" / "priority_index_table.json").read_text(encoding="utf-8")
+    model = sr.CostModel(*sr.load(level_costs.collect())[:2])
+    ok(shipped == sr.table_text(model), "levers/priority_index_table.json is exactly scheduler_replay.py's output "
+                                        "over the archived runs (seed and draws pinned)")
+    spec = importlib.util.spec_from_file_location("priority_index_unit", HERE / "levers" / "priority_index.py")
+    pidx = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pidx)
+    table = pidx.load_table(HERE / "levers" / "priority_index_table.json")
+    want = {(L, lvl, b) for L in range(6, 11) for lvl in range(1, L + 1) for b in range(len(table.buckets))}
+    ok(set(table.rate) == want, f"every (levels, level, bucket) cell is present ({len(table.rate)} of {len(want)})")
+    ok(all(table.value(1, L, 0) > table.value(1, L, 150e3) for L in range(6, 11)),
+       "a level 1 that has eaten 150k tokens is worth less than a fresh one, for every level count")
+    ok(all(table.value(1, L, 0, 22e3) <= table.value(1, L, 0) for L in range(6, 11)),
+       "dropping the horizons that no longer fit never raises a level 1's value")
+    ok(table.value(3, 99, 1e9) >= 0 and table.value(-5, 0, -1) >= 0 and math.isfinite(table.value(12, 12, 5e4)),
+       "out-of-range inputs clip into the table instead of raising")
+    try:
+        pidx.IndexTable({"horizons": [1, 2], "buckets": [0], "rate": {"6,1,0": [1.0]}})
+        malformed = False
+    except ValueError:
+        malformed = True
+    ok(malformed, "a malformed table is refused at load, so install() fails at import, not mid-run")
+
+
+def types_ns(**kw):
+    import types
+
+    return types.SimpleNamespace(**kw)
+
+
+# ------------------------------------------------------------------------------- 3 + 4. static checks
+
+def compiles(nb: dict) -> None:
+    from IPython.core.inputtransformer2 import TransformerManager
+
+    tm = TransformerManager()
+    codes = bn.code_cells(nb)
+    bad = []
+    for i, src in enumerate(codes):
+        try:
+            compile(tm.transform_cell(src), f"<cell {i}>", "exec", flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
+        except SyntaxError as exc:
+            bad.append(f"cell {i}: {exc}")
+    ok(not bad, f"all {len(codes)} code cells compile after IPython's transform" + (f" -- {bad}" if bad else ""))
+
+
+def static_checks(arm: str, profile: str) -> Path | None:
+    out_dir = HERE / (arm + bn.PROFILES[profile])
+    nb_path, meta_path = out_dir / bn.NOTEBOOK_NAME, out_dir / "kernel-metadata.json"
+    exists = nb_path.is_file() and meta_path.is_file()
+    ok(exists, f"built files exist (build_notebook.py --arm {arm}{'' if profile == 'submit' else ' --' + profile})")
+    if not exists:
+        return None
+    nb_expected, meta_expected = bn.build(arm, profile, verbose=False)
+    on_disk = nb_path.read_text(encoding="utf-8")
+    ok(on_disk == json.dumps(nb_expected, indent=1, ensure_ascii=True) + "\n", "notebook is exactly the generator's output")
+    ok(json.loads(meta_path.read_text(encoding="utf-8")) == meta_expected, "kernel-metadata is exactly the generator's output")
+    ok(on_disk.isascii(), "notebook file is pure ASCII (the Kaggle CLI reads it with the ANSI codepage)")
+    ok(meta_expected["id"] == f"{bn.OWNER}/{bn.slug(arm, profile)}" and meta_expected["code_file"] == bn.NOTEBOOK_NAME,
+       f"pushes to {meta_expected['id']}")
+    nb = json.loads(on_disk)
+    compiles(nb)
+    if not ARM_LEVERS(arm) and profile == "submit":
+        ok(bn.code_cells(nb) == bn.code_cells(bn.load_upstream()),
+           "every code cell byte-identical to the notebook that drew 27.94")
+    return nb_path
+
+
+def ARM_LEVERS(arm: str) -> tuple[str, ...]:
+    return bn.ARMS[arm]
+
+
+# ------------------------------------------------------------------------- 2. lever machinery self-test
+
+def franzen_new_file(rel: str) -> str:
+    """Content of a file Franzen's patch creates, rebuilt from the patch's `+` lines."""
+    patch = next(c for c in bn.code_cells(bn.load_upstream()) if c.startswith(bn.FRANZEN_PATCH_HEAD))
+    section = patch.split(f"diff --git a/{rel} b/{rel}\n", 1)[1].split("\ndiff --git ", 1)[0]
+    if "new file mode" not in section.split("@@", 1)[0]:
+        raise SystemExit(f"{rel} is not a file Franzen's patch creates")
+    body = section.split("\n@@", 1)[1].split("\n", 1)[1]
+    return "".join(ln[1:] + "\n" for ln in body.split("\n") if ln.startswith("+"))
+
+
+def lever_selftest() -> None:
+    print("\n== lever machinery self-test (synthetic arm, eval profile)")
+    rel = "ARC3-Inference/inference/utils/frame_diff.py"
+    old = franzen_new_file(rel)
+    new = old + "\nFRANZEN_BUILDER_SELFTEST = True\n"
+    diff = "".join(difflib.unified_diff(old.splitlines(keepends=True), new.splitlines(keepends=True),
+                                        fromfile=f"a/{rel}", tofile=f"b/{rel}"))
+    patch_dir = SCRATCH / "selftest_patches"
+    patch_dir.mkdir(parents=True, exist_ok=True)
+    (patch_dir / "selftest.patch").write_text(f"diff --git a/{rel} b/{rel}\n" + diff, encoding="utf-8")
+    specs = {"t-env": {"env": {"ARC3_MAX_ACTIVE_STREAMS": 12}},
+             "t-cfg": {"cfg": {"MAXREQ": 12, "CUDAGRAPH_MAXBS": 12}},
+             "t-patch": {"patch": "selftest.patch"}}
+    saved = (bn.LEVER_SPECS, bn.ARMS, bn.PATCH_DIR)
+    try:
+        bn.LEVER_SPECS, bn.ARMS, bn.PATCH_DIR = specs, {**bn.ARMS, "selftest": tuple(specs)}, patch_dir
+        nb, meta = bn.build("selftest", "eval", verbose=False)
+        # the build-time check must reject a lever whose evidence went missing
+        broken = copy.deepcopy(nb)
+        for c in broken["cells"]:
+            if c["cell_type"] == "code":
+                bn.set_cell(c, bn.cell_text(c).replace("    'ARC3_MAX_ACTIVE_STREAMS': 12,\n", ""))
+        try:
+            bn.check(broken, meta, "selftest", "eval", bn.code_cells(bn.load_upstream()))
+            caught = False
+        except SystemExit:
+            caught = True
+        ok(caught, "check() rejects a build whose lever env line is missing")
+    finally:
+        bn.LEVER_SPECS, bn.ARMS, bn.PATCH_DIR = saved
+    codes = bn.code_cells(nb)
+    cfg = bn.cfg_values(next(c for c in codes if "CFG = dict(" in c))
+    ok(cfg["MAXREQ"] == "12" and cfg["CUDAGRAPH_MAXBS"] == "12", f"cfg lever: MAXREQ={cfg['MAXREQ']} CUDAGRAPH_MAXBS={cfg['CUDAGRAPH_MAXBS']}")
+    heads = [i for i, c in enumerate(codes) if c.startswith("%%writefile ")]
+    ok(len(heads) == 2 and codes[heads[0]].startswith(bn.FRANZEN_PATCH_HEAD) and heads[1] == heads[0] + 1,
+       "patch lever: its %%writefile cell sits right after Franzen's")
+    compiles(nb)
+    nb_path = SCRATCH / "selftest.ipynb"
+    nb_path.write_text(json.dumps(nb, indent=1, ensure_ascii=True) + "\n", encoding="utf-8")
+    res = run_child(nb_path, SCRATCH / "selftest")
+    if res:
+        check_execution(res, "selftest", "eval", tuple(specs), specs)
+        ok(res["selftest_attr"] is True, "patch lever is live: the patched frame_diff.py carries the self-test marker")
+
+
+# ------------------------------------------------------------------------------------------------ main
+
+def main() -> int:
+    if len(sys.argv) == 4 and sys.argv[1] == "--child":
+        return child(Path(sys.argv[2]), Path(sys.argv[3]))
+    parser = argparse.ArgumentParser()
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("arm", nargs="?", choices=sorted(bn.ARMS))
+    group.add_argument("--all", action="store_true", help="every arm, every profile")
+    which = parser.add_mutually_exclusive_group()
+    which.add_argument("--eval", action="store_true", help="validate the eval profile (with an arm)")
+    which.add_argument("--rerun", action="store_true", help="validate the rerun profile (with an arm)")
+    args = parser.parse_args()
+    profile = "eval" if args.eval else "rerun" if args.rerun else "submit"
+    targets = [(a, p) for a in sorted(bn.ARMS) for p in bn.PROFILES] if args.all else [(args.arm, profile)]
+    if not MINGIT.joinpath("git.exe").is_file() and shutil.which("git") is None:
+        print("git not found (MinGit expected at %LOCALAPPDATA%\\Programs\\MinGit)")
+        return 1
+    SCRATCH.mkdir(exist_ok=True)
+    bundle_matches_stock()
+    solvedmem_unit_tests()
+    compaction_unit_tests()
+    schedidx_unit_tests()
+    lever_selftest()
+    for arm, profile in targets:
+        name = bn.slug(arm, profile)
+        print(f"\n== {name}")
+        nb_path = static_checks(arm, profile)
+        if nb_path:
+            res = run_child(nb_path, SCRATCH / name)
+            if res:
+                check_execution(res, arm, profile, bn.ARMS[arm], bn.LEVER_SPECS)
+    print("\n" + ("PASS" if not FAILS else f"FAIL ({len(FAILS)}): " + "; ".join(FAILS)))
+    return 0 if not FAILS else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

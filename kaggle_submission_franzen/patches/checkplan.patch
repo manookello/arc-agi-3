@@ -1,0 +1,168 @@
+diff --git a/ARC3-Inference/inference/agent/python_tool_sandbox.py b/ARC3-Inference/inference/agent/python_tool_sandbox.py
+--- a/ARC3-Inference/inference/agent/python_tool_sandbox.py
++++ b/ARC3-Inference/inference/agent/python_tool_sandbox.py
+@@ -589,6 +589,164 @@
+             ]
+ 
+         runtime_globals["action"] = action
++        # kaggle_submission_franzen lever `checkplan` (2026-10-08): the model's own simulator, checked for free.
++        # Unlike lever `assay` (2026-10-05) nothing is gated: action() is untouched and these two helpers are opt-in.
++        # step(board, action) -> board, where board is a list of row strings (current_frame.ascii.splitlines()) and
++        # action is the move as transitions record it ('UP', 'MOUSE(row=8, col=53)').
++        # Interface cells never count as a mismatch: the band within _CP_BORDER of the edge (the harness's own
++        # gameplay_changed border) and any cell that changed on at least _CP_COUNTER_SHARE of this level's recorded
++        # moves (a timer or counter inside the board). `assay` failed on exactly those: its first mismatch was
++        # usually a counter cell such as (63,63). The interface set is fixed from the recorded moves BEFORE a plan
++        # runs, so a contradiction cannot be excluded after the fact.
++        _CP_PASS = 0.9
++        _CP_MIN_MOVES = 3
++        _CP_BORDER = 4
++        _CP_COUNTER_SHARE = 0.6
++        _CP_COUNTER_MIN_MOVES = 5
++        _CP_SHOW = 6
++
++        def _cp_board(frame):
++            return str(getattr(frame, "ascii", "") or "").splitlines() if frame is not None else []
++
++        def _cp_rows(pred):
++            if isinstance(pred, str):
++                return pred.splitlines()
++            return [row if isinstance(row, str) else "".join(str(cell) for cell in row) for row in pred]
++
++        def _cp_act_text(entry):
++            name = str(entry.get("action", "")).strip()
++            if name.upper() == "MOUSE" and "row" in entry and "col" in entry:
++                return f"MOUSE(row={int(entry['row'])}, col={int(entry['col'])})"
++            return name
++
++        def _cp_level_moves():
++            # this level's ordinary moves: not the clearing move (its board is the next level), not RESET, not deaths
++            level = getattr(runtime_globals.get("current_frame"), "level", None)
++            return [t for t in (runtime_globals.get("transitions") or [])
++                    if t.before_frame is not None and t.after_frame is not None
++                    and t.before_frame.level == level and t.after_frame.level == level
++                    and str(t.action).strip().upper() != "RESET" and not (t.result or {}).get("game_over")]
++
++        def _cp_counters(moves):
++            # A counter changes on most moves AND changes the same way whatever the action: some (before, after)
++            # change of the cell came from two different kinds of action. Frequency alone is not enough: a player
++            # stepping back and forth flips its own cells on every move, and masking those would let a step() that
++            # predicts nothing pass the assay. A cell seen under one kind of action only stays play area.
++            counts, kinds_by_change, n = {}, {}, 0
++            for move in moves:
++                before, after = _cp_board(move.before_frame), _cp_board(move.after_frame)
++                if len(before) != len(after):
++                    continue
++                n += 1
++                kind = str(move.action).split("(")[0].strip().upper()
++                for r, (b_row, a_row) in enumerate(zip(before, after)):
++                    if b_row != a_row:
++                        for c, (x, y) in enumerate(zip(b_row, a_row)):
++                            if x != y:
++                                counts[(r, c)] = counts.get((r, c), 0) + 1
++                                kinds_by_change.setdefault((r, c, x, y), set()).add(kind)
++            if n < _CP_COUNTER_MIN_MOVES:
++                return set()
++            shared = {(r, c) for (r, c, _x, _y), kinds in kinds_by_change.items() if len(kinds) >= 2}
++            return {cell for cell, k in counts.items() if k >= _CP_COUNTER_SHARE * n and cell in shared}
++
++        def _cp_split(actual, pred, counters):
++            # (play-area mismatches, interface mismatches) as '(row,col) actual X predicted Y' strings. No docstring:
++            # this code lives inside the bootstrap's r-triple-double-quoted string.
++            if len(actual) != len(pred):
++                return [f"predicted {len(pred)} rows, actual {len(actual)}"], []
++            play, iface = [], []
++            height = len(actual)
++            for r, (a_row, p_row) in enumerate(zip(actual, pred)):
++                if a_row == p_row:
++                    continue
++                if len(a_row) != len(p_row):
++                    play.append(f"row {r}: predicted {len(p_row)} cols, actual {len(a_row)}")
++                    continue
++                width = len(a_row)
++                for c, (a, p) in enumerate(zip(a_row, p_row)):
++                    if a == p:
++                        continue
++                    edge = r < _CP_BORDER or r >= height - _CP_BORDER or c < _CP_BORDER or c >= width - _CP_BORDER
++                    (iface if edge or (r, c) in counters else play).append(f"({r},{c}) actual {a} predicted {p}")
++            return play, iface
++
++        def _cp_predict(step, board, act):
++            try:
++                return _cp_rows(step(list(board), act)), None
++            except Exception as exc:
++                return None, f"step() raised {type(exc).__name__}: {exc}"
++
++        def assay(step, last=None):
++            level_moves = _cp_level_moves()
++            counters = _cp_counters(level_moves)
++            moves = level_moves[-int(last):] if last else level_moves
++            explained, iface_only, first = 0, 0, None
++            for i, move in enumerate(moves):
++                actual = _cp_board(move.after_frame)
++                pred, err = _cp_predict(step, _cp_board(move.before_frame), move.action)
++                play, iface = ([err], []) if err else _cp_split(actual, pred, counters)
++                if not play:
++                    explained += 1
++                    iface_only += bool(iface)
++                elif first is None:
++                    first = {"move": i, "action": move.action, "mismatch": play[:_CP_SHOW]}
++            n = len(moves)
++            return {"moves": n, "explained": explained, "accuracy": round(explained / n, 3) if n else 0.0,
++                    "first_mismatch": first, "interface_only_differences": iface_only,
++                    "counter_cells": sorted(counters)[:_CP_SHOW], "counter_cell_count": len(counters)}
++
++        def checked_plan(actions, step, goal=None):
++            acts = _normalize_actions(actions)
++            report = assay(step)
++            if report["moves"] >= _CP_MIN_MOVES and report["accuracy"] < _CP_PASS:
++                print(f"[checked_plan] refused: assay(step) explains {report['explained']} of {report['moves']} "
++                      f"recorded moves of this level (a checked plan needs 90%). First mismatch: "
++                      f"{report['first_mismatch']}. Nothing was executed; fix step() or probe with action().")
++                return {"executed": 0, "refused": True, "assay": report}
++            counters = _cp_counters(_cp_level_moves())
++            total, result = len(acts), None
++            for k, entry in enumerate(acts, 1):
++                act = _cp_act_text(entry)
++                pred, err = _cp_predict(step, _cp_board(runtime_globals.get("current_frame")), act)
++                result = action([entry])
++                if result.get("level_completed") or result.get("run_complete") or result.get("done"):
++                    print(f"[checked_plan] level completed by action {k} of {total} ({act}).")
++                    return {"executed": k, "level_completed": True, "result": result}
++                if result.get("game_over"):
++                    print(f"[checked_plan] stopped: the attempt ended at action {k} of {total} ({act}); "
++                          f"{total - k} later actions were not run.")
++                    return {"executed": k, "stopped": "game_over", "result": result}
++                play, iface = ([err], []) if err else _cp_split(_cp_board(runtime_globals.get("current_frame")),
++                                                                pred, counters)
++                if play:
++                    print(f"[checked_plan] stopped after action {k} of {total} ({act}): the board differs from "
++                          f"step()'s prediction inside the play area: {play[:_CP_SHOW]}. The remaining {total - k} "
++                          "actions were not run.")
++                    return {"executed": k, "stopped": "mismatch", "mismatch": play[:_CP_SHOW], "result": result}
++            out = {"executed": total, "stopped": None, "result": result}
++            if goal is None:
++                print(f"[checked_plan] finished: all {total} actions matched step().")
++                return out
++            try:
++                reached = bool(goal(_cp_board(runtime_globals.get("current_frame"))))
++            except Exception as exc:
++                print(f"[checked_plan] finished: all {total} actions matched step(); goal() raised "
++                      f"{type(exc).__name__}: {exc}")
++                out["goal_error"] = f"{type(exc).__name__}: {exc}"
++                return out
++            out["goal_reached"] = reached
++            if reached:
++                out["goal_falsified"] = True
++                print(f"[checked_plan] goal falsified: all {total} actions matched step() and the board satisfies "
++                      "goal(), but the level did not advance. Your movement rules held on this plan; the goal "
++                      "hypothesis is what is wrong. Revise goal(), not step().")
++            else:
++                print(f"[checked_plan] finished: all {total} actions matched step(); goal() is not yet satisfied.")
++            return out
++
++        runtime_globals["assay"] = assay
++        runtime_globals["checked_plan"] = checked_plan
+         if initial.get("animation_enabled"):
+             # Globals rather than attributes on last_transition: after a death
+             # the harness appends a RESET entry, so last_transition is the

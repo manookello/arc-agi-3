@@ -1,0 +1,203 @@
+"""Generate the lever patches in patches/ from their sources in levers/.
+
+    python kaggle_submission_franzen/make_patches.py
+
+A lever patch is a git diff against the tree AFTER Franzen's patch (that is where it is applied, in cell 4),
+so its context lines come from his patched files. This script rebuilds those files by `git apply`-ing his
+patch onto a temporary copy of notebooks/taaf-source-stock (byte-identical to the bundle Kaggle mounts), then
+diffs. _local_validate.py fails if a committed patch differs from what this produces. Edit levers/, never
+patches/.
+"""
+from __future__ import annotations
+
+import difflib
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import build_notebook as bn  # noqa: E402
+
+STOCK_SRC = bn.REPO_ROOT / "notebooks" / "taaf-source-stock" / "src"
+MINGIT = Path(os.path.expandvars(r"%LOCALAPPDATA%\Programs\MinGit\cmd\git.exe"))
+
+LEVERS_HOOK = (
+    "\n"
+    "\n"
+    "# kaggle_submission_franzen levers: each is inert unless its switch is on. Both wrap the trimmer, so the\n"
+    "# order matters: compaction installs first (innermost) and solved-level memory last, so the pin is spliced\n"
+    "# into the system prompt after the history has been compacted and drained.\n"
+    'if _get_env_bool("ARC3_EVICTION_COMPACTION", False):\n'
+    "    from inference.agent.compaction import install as _install_compaction\n"
+    "\n"
+    "    _install_compaction(ToolAgent, log)\n"
+    'if _get_env_bool("ARC3_SOLVED_LEVEL_MEMORY", False):\n'
+    "    from inference.agent.solved_levels import install as _install_solved_levels\n"
+    "\n"
+    "    _install_solved_levels(ToolAgent, log)\n"
+    "# lever `schedidx` reprices the stream gate's waiting games; it touches no prompt and no history\n"
+    'if _get_env_bool("ARC3_PRIORITY_INDEX", False):\n'
+    "    from inference.agent.priority_index import install as _install_priority_index\n"
+    "\n"
+    "    _install_priority_index(_PriorityGate, log)\n"
+    "# lever `brief` appends one line to the END of an opener (outermost, after solved-level memory's ask); lever\n"
+    "# `checkplan` describes its sandbox helpers in the system prompt when an agent is built, before any request\n"
+    'if _get_env_bool("ARC3_BRIEF_TURNS", False):\n'
+    "    from inference.agent.plan_tools import install_brief as _install_brief\n"
+    "\n"
+    "    _install_brief(ToolAgent, log)\n"
+    'if _get_env_bool("ARC3_CHECKED_PLANS", False):\n'
+    "    from inference.agent.plan_tools import install_checkplan_prompt as _install_checkplan_prompt\n"
+    "\n"
+    "    _install_checkplan_prompt(ToolAgent, log)\n"
+)
+
+# Lever `truthfix`: two python-tool failures the failure census found (kaggle_submission_franzen/tool_errors.py
+# over 8 games' request logs). Both edits land inside the sandbox bootstrap -- a raw, dedented string run in an
+# isolated child whose environment carries no ARC3_* switch -- so this lever is its own patch, not an env flag.
+SANDBOX = "ARC3-Inference/inference/agent/python_tool_sandbox.py"
+NAMEERROR_ANCHOR = '        lines.append(f"{exc.__class__.__name__}: {exc}")\n        return "\\n".join(lines)\n'
+NAMEERROR_NOTE = (
+    '        lines.append(f"{exc.__class__.__name__}: {exc}")\n'
+    "        if type(exc) is NameError:\n"
+    "            # kaggle_submission_franzen lever `truthfix`: ~40% of the python-tool errors in our runs were a\n"
+    "            # NameError for a variable or import made in an EARLIER call (`cur`, `start`, `ink`, defaultdict).\n"
+    "            # Only functions are retained, and the error is where the model needs to hear that.\n"
+    "            lines.append(\n"
+    '                "Note: every python call starts with a fresh namespace. Only your retained functions (and "\n'
+    '                "the imports they use) carry over between calls; variables and imports from earlier calls "\n'
+    '                "do not exist here, so recompute or re-import them in this snippet."\n'
+    "            )\n"
+    '        return "\\n".join(lines)\n'
+)
+LAZY_ANCHOR = '            runtime_globals["last_animation_timeline"] = _LazyAnimation("timeline", {})\n'
+LAZY_JSON = (
+    LAZY_ANCHOR
+    + "            # kaggle_submission_franzen lever `truthfix`: json.dumps(last_animation_timeline) raised\n"
+    "            # \"Object of type _LazyAnimation is not JSON serializable\" (franzen_baseline_eval_v1, dc22). The\n"
+    "            # proxy now encodes as the plain data it stands for.\n"
+    "            _json_default_base = json.JSONEncoder.default\n"
+    "\n"
+    "            def _lazy_json_default(self, obj, _base=_json_default_base):\n"
+    "                if isinstance(obj, _LazyAnimation):\n"
+    "                    return obj._get()\n"
+    "                return _base(self, obj)\n"
+    "\n"
+    "            json.JSONEncoder.default = _lazy_json_default\n"
+)
+
+# Lever `assay`: assay(step) plus the stuck-level plan gate, inside the sandbox bootstrap (like truthfix, no env
+# switch reaches the child, so the patch is the switch). The code lives in levers/assay_sandbox.snippet, already at
+# the bootstrap's 8-space indentation, and replaces the line that publishes action() so it can wrap it.
+ASSAY_ANCHOR = '        runtime_globals["action"] = action\n'
+# the bootstrap's final handler names each BaseException refusal; without these two the child dies on them and the
+# model gets "Sandbox process exited unexpectedly" instead of the gate's message
+ASSAY_HANDLER_ANCHOR = "            TerminalStateActionError,\n            Exception,\n        ) as exc:\n"
+ASSAY_HANDLER = ("            TerminalStateActionError,\n            AssayGateError,\n            PlanDeviationError,\n"
+                 "            Exception,\n        ) as exc:\n")
+
+# patch file -> {"new": {tree path: source under this dir}, "append": {tree path: text},
+#                "replace": {tree path: [(anchor, replacement), ...]}}  (each anchor must occur exactly once)
+PATCHES: dict[str, dict] = {
+    "levers.patch": {
+        "new": {"ARC3-Inference/inference/agent/solved_levels.py": "levers/solved_levels.py",
+                "ARC3-Inference/inference/agent/compaction.py": "levers/compaction.py",
+                "ARC3-Inference/inference/agent/priority_index.py": "levers/priority_index.py",
+                "ARC3-Inference/inference/agent/priority_index_table.json": "levers/priority_index_table.json",
+                "ARC3-Inference/inference/agent/plan_tools.py": "levers/plan_tools.py"},
+        "append": {"ARC3-Inference/inference/agent/tool_agent.py": LEVERS_HOOK},
+    },
+    "truthfix.patch": {
+        "replace": {SANDBOX: [(NAMEERROR_ANCHOR, NAMEERROR_NOTE), (LAZY_ANCHOR, LAZY_JSON)]},
+    },
+    "assay.patch": {
+        "replace": {SANDBOX: [(ASSAY_ANCHOR, (HERE / "levers" / "assay_sandbox.snippet").read_text(encoding="utf-8")),
+                              (ASSAY_HANDLER_ANCHOR, ASSAY_HANDLER)]},
+    },
+    # Lever `checkplan`: opt-in assay(step) and checked_plan(actions, step, goal) in the sandbox bootstrap. The snippet
+    # starts with the anchor line itself, so action() stays published unchanged; the helpers raise nothing new, so
+    # the bootstrap's handler list is untouched. Exclusive with `assay` (same anchor).
+    "checkplan.patch": {
+        "replace": {SANDBOX: [(ASSAY_ANCHOR, (HERE / "levers" / "checked_plans.snippet").read_text(encoding="utf-8"))]},
+    },
+}
+
+
+def git() -> str:
+    found = shutil.which("git")
+    if found:
+        return found
+    if MINGIT.is_file():
+        return str(MINGIT)
+    raise SystemExit("git not found (MinGit expected at %LOCALAPPDATA%\\Programs\\MinGit)")
+
+
+def franzen_tree(paths: list[str]) -> dict[str, str]:
+    """Text of each tree path after Franzen's patch (empty for a file neither tree has)."""
+    patch = next(c for c in bn.code_cells(bn.load_upstream()) if c.startswith(bn.FRANZEN_PATCH_HEAD))
+    body = patch[len(bn.FRANZEN_PATCH_HEAD):]
+    body += "" if body.endswith("\n") else "\n"     # IPython adds it before %%writefile runs
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "src"
+        shutil.copytree(STOCK_SRC / "ARC3-Inference", root / "ARC3-Inference")
+        (Path(tmp) / "franzen.patch").write_bytes(body.encode("utf-8"))
+        env = dict(os.environ, GIT_CEILING_DIRECTORIES=tmp)
+        proc = subprocess.run([git(), "apply", "--include=ARC3-Inference/*", str(Path(tmp) / "franzen.patch")],
+                              cwd=root, capture_output=True, text=True, env=env)
+        if proc.returncode:
+            raise SystemExit(f"Franzen's patch did not apply to the stock tree: {proc.stderr.strip()}")
+        return {p: (root / p).read_text(encoding="utf-8") if (root / p).is_file() else "" for p in paths}
+
+
+def file_diff(path: str, old: str, new: str) -> str:
+    head = f"diff --git a/{path} b/{path}\n"
+    if not old:
+        lines = new.splitlines(keepends=True)
+        return (head + "new file mode 100644\n--- /dev/null\n" + f"+++ b/{path}\n"
+                + f"@@ -0,0 +1,{len(lines)} @@\n" + "".join("+" + ln for ln in lines))
+    return head + "".join(difflib.unified_diff(old.splitlines(keepends=True), new.splitlines(keepends=True),
+                                               fromfile=f"a/{path}", tofile=f"b/{path}"))
+
+
+def generate(name: str) -> str:
+    spec = PATCHES[name]
+    base = franzen_tree([*spec.get("new", {}), *spec.get("append", {}), *spec.get("replace", {})])
+    parts = []
+    for path, edits in spec.get("replace", {}).items():
+        text = base[path]
+        if not text:
+            raise SystemExit(f"{name}: {path} does not exist after Franzen's patch")
+        new = text
+        for anchor, replacement in edits:
+            if new.count(anchor) != 1:
+                raise SystemExit(f"{name}: anchor not found exactly once in {path}: {anchor[:60]!r}")
+            new = new.replace(anchor, replacement)
+        parts.append(file_diff(path, text, new))
+    for path, source in spec.get("new", {}).items():
+        if base[path]:
+            raise SystemExit(f"{name}: {path} already exists after Franzen's patch; use `append`")
+        parts.append(file_diff(path, "", (HERE / source).read_text(encoding="utf-8")))
+    for path, text in spec.get("append", {}).items():
+        if not base[path]:
+            raise SystemExit(f"{name}: {path} does not exist after Franzen's patch")
+        if not base[path].endswith("\n"):
+            raise SystemExit(f"{name}: {path} has no trailing newline; an append diff would rewrite its last line")
+        parts.append(file_diff(path, base[path], base[path] + text))
+    return "".join(parts)
+
+
+def main() -> int:
+    bn.PATCH_DIR.mkdir(exist_ok=True)
+    for name in PATCHES:
+        text = generate(name)
+        (bn.PATCH_DIR / name).write_bytes(text.encode("utf-8"))
+        print(f"wrote patches/{name} ({len(text.splitlines())} lines)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
