@@ -91,6 +91,126 @@ versions are unrecoverable via the API (`kernels pull <k>/<version>` 403s even o
 `kernels output` silently ignores the version and returns the latest run). Its only offline
 validation was a 6-game probe that scored 0.00 on every game.
 
+## Csaky's arena, tested item by item -- 2026-10-10 (the user: "we need to test everything here")
+
+What `richardcsaky/arc-agi-3-milestone-2-submission` (LB 20.00) contains, and how each item was tested.
+
+**Adaptive thinking.** Tested 10-08 as `brief`: FAILED, the nudge did not shorten thinking. His per-request effort
+switch breaks the prefix cache on this template.
+
+**Checked plans / executable models.** Tested 10-08 as `checkplan`: FAILED, used in 1 of 50 game-runs. His own
+notes say these "never engaged" with local models.
+
+**Gittins scheduler with the abandon option.** Replayed free (`scheduler_replay.py --abandon`, 120 sims, 5-fold by
+game), paired against our shipped index:
+
+| | 50 in flight | 100 in flight |
+|---|---|---|
+| abandon-option index | **-0.30** score, -0.7 levels | **-0.21** |
+| abandon + own pace | -2.45 | -2.65 |
+| abandon-option index, costs x1.5 | -0.43 | -- |
+| abandon-option index, costs x2 | -1.22 | -- |
+
+It wins about a third of paired sims, so it does not beat our index, which itself did not show on the LB. Closed.
+
+**GPTQ-ARC expert overlay** (`richardcsaky/arc-expert-gptq-arc-v1`).
+- File-compatible: its 192 shards have the same names and byte sizes as keith's RadixArk NVFP4 checkpoint
+  (`layer-000LL-experts-XXXX-YYYY.safetensors`), and Pennyroyal's `qwen4_exp` loads FP8 PLE.
+- Not testable fairly on our stack. The NVFP4 main model is ~68 GB of experts plus ~16 GB of dense layers on the
+  GPU, which leaves a KV pool of ~105K tokens. That is what the sheetu12b vLLM log showed; FP8 KV might double it,
+  against our 1.01 M.
+- `longhist` showed a full pool collapses prefix reuse. Csaky needed his own int4 KV, int8 dense kernels and 12.5%
+  pruning to make NVFP4 serve, and that stack is the notebook that scored 20.
+- Porting GPTQ-ARC to our W4A16 format would mean a calibration capture plus GPTQ over 48 x 512 experts:
+  multi-day work with an unproven payoff (weight error 12.3% -> 9.3%, not levels).
+
+**Expert pruning (12.5%).** It only pays as freed KV, and freed KV buys little here: longhist was +1.5 levels at
+equal tokens, and running streams already average 8.6 of 10. rellik13 found 25% pruning hurt. Not run.
+
+**Cross-game notes.** Built as lever `notes` (below), the one item left that fits our stack.
+
+**Not applicable:** his vLLM kernels, n-gram speculation, the draft-head fine-tune (needs training), and the model
+screen (it confirms Flash-Next).
+
+## Lever `notes` -- pre-registered 2026-10-10, before any push
+
+**What.** `levers/solved_levels.py`, `ARC3_CROSS_GAME_NOTES`, needs solvedmem.
+- The level-up ask adds one 'General lesson:' line that would help on a DIFFERENT game.
+- Lessons join a notebook shared by the process's games: 12 at most, deduplicated.
+- Each game's pin, spliced in at evictions only (cache-safe), carries the OTHER games' lessons.
+- Lessons from the same game code are excluded, so the 4 passes of one game cannot inform each other; the scored
+  rerun plays each game once.
+- The rule reader now stops at a 'General lesson:' line; the validator caught the rule swallowing it.
+
+**Profile `rerun4`** (new): 4 passes, 100 game-runs in flight, 484 min each, ~8.3 h. That is Franzen's own live v3
+setting and the closest to the rerun's ~110. Two passes of one notebook differed by 12 levels, so 2-pass runs cannot
+resolve +3-5 levels.
+
+**Reference.** `franzen_own_v3_4pass`: 104.2 levels per pass, 46.49. The 32-pass pool: 104.8. solvedmem and
+truthfix are neutral.
+
+**Read, in order:**
+1. *Health.* Prefix reuse >= 92% and all 100 game-runs play.
+2. *Mechanism.* Lessons recorded >= 20 (`lessons_added` in the per-game `_solved_levels.json` stats), and a lessons
+   block in the system prompt of >= 25 of 100 game-runs (transcripts).
+3. *Outcome.* Levels per pass over 4 passes:
+   - **KEEP at >= 109** (about 2 se at sd ~5 per pass);
+   - **DROP at <= 105**;
+   - in between, not established.
+
+   Equal-token levels are reported alongside.
+
+**RESULT (`franzen_solvedmem_truth_notes_rerun4_v1`, 2026-10-10): NOT ESTABLISHED, leaning positive.**
+
+| | notes | reference `franzen_own_v3_4pass` |
+|---|---|---|
+| levels per pass | **113 / 104 / 106 / 111 (108.4)** | 102 / 106 / 104 / 105 (104.2) |
+| score per pass | 54.1 / 47.7 / 49.7 / 52.7 (51.08) | 45.8 / 45.6 / 47.5 / 47.1 (46.49) |
+| levels per pass at equal tokens per game | 77.2 | 75.2 |
+| generated tokens | 17.56 M | 17.50 M |
+| prefix reuse / decode tok/s | 93.4% / 670 | 93.5% / 668 |
+| full wins | 35 of 100 game-runs | -- |
+
+(Passes are grouped by each game's game-run order.)
+
+1. Health passed: all 100 game-runs played and cache reuse was unchanged.
+2. Mechanism: `lessons_added` reached 468, and pins fired in 98 of 100 game-runs. The lessons block was checked
+   in g50t's transcripts only, and its 12 lessons were general and sensible. The full transcript count is not done.
+3. Outcome: 108.4 sits in the 105-109 band, about 1.9 se. At equal tokens it is only +2.0.
+4. The movement against the 22-run Franzen pool is concentrated in a few games:
+   - gains: m0r0 +1.9 levels, wa30 +1.3, dc22 and ka59 +1.0;
+   - losses: tn36 -2.0, and g50t 0 in all 4 passes (pool P(0) = 0.41).
+   Gainers got more tokens than in the reference (m0r0 259k vs 182k, wa30 208k vs 141k), and losers fewer (g50t 96k
+   vs 162k). Franzen's gate feeds games that progress, which amplifies early luck either way. g50t starved; its
+   lessons did not mislead it.
+
+## Arm `solvedmem-truth-sched-notes` -- pre-registered 2026-10-10, before any push
+
+**What.** schedidx + notes on solvedmem + truthfix: the shipping candidate. The levers hook different classes:
+schedidx replaces `_PriorityGate._snapshot_priority`, and notes rides solvedmem's trimmer and prompt hooks. The built
+notebook differs from `solvedmem-truth-notes-rerun4` by one line, `'ARC3_PRIORITY_INDEX': '1'`. It validated PASS in
+the rerun4 and submit profiles, and the push dry run passed.
+
+**Why one combined run.** Few 8.3 h runs remain before Nov 2, so we test the notebook we would ship, not notes alone
+again. schedidx is the one confirmed win (+4.0 score over 6 passes).
+
+**Run.** `nancyadhiambo/franzen-solvedmem-truth-sched-notes-rerun4` v1: 4 passes, 100 in flight, 484 min. It was
+pushed 2026-10-10 ~20:45 UTC and started although the GPU quota read 30,107 of 21,600 s used. The quota did not gate
+the start.
+
+**Read, in order:**
+1. *Health.* Prefix reuse >= 92%, and all 100 game-runs play.
+2. *Mechanism.*
+   - The priority index is installed, with 0 fallbacks in its log line.
+   - `lessons_added` >= 20, and pins fire in >= 90 of 100 game-runs.
+3. *Outcome, on score.* schedidx moves tokens to short games, so levels can stay flat while score rises. Compare
+   against `franzen_own_v3_4pass` (46.49); per-pass score sd is ~3-4, so the se of a 4-pass difference is ~2.5:
+   - **KEEP as a final-pick candidate at >= 52.0**;
+   - **DROP at <= 49.0**;
+   - in between, not established.
+   - Against notes alone (51.08): the levers add only at >= 54.0.
+   - Levels per pass and equal-token levels are reported alongside.
+
 ## Levers `brief` + `checkplan` -- pre-registered 2026-10-08, before any push
 
 **What and why.** These come from the user's 10-08 idea review: Csaky's adaptive thinking, plus the "checked
@@ -132,6 +252,36 @@ other turn.
    Two passes resolve only ~±5 levels: the Codex memory-v2 control swung 104 vs 84 on two seeds. Equal-token levels
    (`equal_tokens.py`) are reported alongside, so a token-count shift is not read as a policy effect.
 5. If (2) fails and (3) passes, or the reverse, the outcome is attributed to the lever that fired only.
+
+**RESULT (`franzen_solvedmem_truth_plan_rerun_v1`, 2026-10-08/09): DROP. Neither mechanism engaged.**
+
+| | plan | control `franzen_solvedmem_truth_rerun_v1` |
+|---|---|---|
+| levels per pass | **92 / 104** (98) | 105 / 104 (104.5) |
+| score per pass | 37.97 / 47.57 (42.77) | 46.28 / 48.01 (47.15) |
+| full wins per pass | 5 / 8 | -- |
+| generated tokens | 8.78 M (`plan_census`: 7.99 M) | 8.71 M (7.96 M) |
+| prefix reuse | 93.0% | 93.4% |
+| decode tok/s | 672 | 662 |
+| tokens per nudged turn | **2,288** | -- (2,077 per eligible turn) |
+| tokens per other turn | 3,063 | 2,903 |
+| checkplan game-runs | **1 of 50** (5 turns: 2 stops, 1 goal falsified) | -- |
+
+1. Health passed: the nudge at the end of the opener cost no cache.
+2. **brief failed its mechanism gate.** It fired on 1,361 of 3,102 turns (44%), but nudged turns cost 2,288 tokens,
+   against the gate's 1,560 and the control's 2,077. Every turn type ran ~5-13% longer than in the control, and total
+   tokens were flat. Flash-Next ignores a "keep it short" line at the end of the context. Thinking length is not
+   steerable by text there.
+3. **checkplan failed its engagement gate.** The helpers were used in 1 of 50 game-runs. Offered as an option, the
+   open model does not adopt a simulator workflow, as Csaky's escalation and our AVO also found. The helpers worked
+   when used (2 plan stops, 1 goal falsification).
+4. The outcome is attributed to neither lever. At equal tokens per game (`equal_tokens.py`) the arm cleared 80.0 vs
+   77.0 levels, +3. The whole-run gap comes from one 92-level pass: the same notebook's two passes differ by 12
+   levels. This is more evidence that per-pass sd on this stack is ~5+ levels, not the 1.4 the six early passes
+   suggested.
+
+**Closed:** steering thinking length by prompt text, and optional verification helpers. A hard thinking cap remains
+impossible (cache break or the NEXTN path). Do not rebuild either.
 
 ## 2026-10-08: the 35-40 band is luck, `longhist` fails on the KV pool, and winners vs losers gives no lever
 

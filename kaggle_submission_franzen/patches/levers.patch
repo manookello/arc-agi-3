@@ -2,7 +2,7 @@ diff --git a/ARC3-Inference/inference/agent/solved_levels.py b/ARC3-Inference/in
 new file mode 100644
 --- /dev/null
 +++ b/ARC3-Inference/inference/agent/solved_levels.py
-@@ -0,0 +1,283 @@
+@@ -0,0 +1,357 @@
 +"""Solved-level memory: the facts of every cleared level, and the model's own rule for it, stay in the prompt.
 +
 +kaggle_submission_franzen lever `solvedmem`. A port of rellik13's M85 (Milestone 2 write-up: the one text
@@ -19,10 +19,17 @@ new file mode 100644
 +     a raw last-30 that can straddle a failed attempt.
 +
 +Inert unless ARC3_SOLVED_LEVEL_MEMORY is on; tool_agent.py calls install() at import when it is.
++
++Lever `notes` (ARC3_CROSS_GAME_NOTES, 2026-10-10; needs solvedmem): Csaky's cross-game notes (arena/notes.py),
++rebuilt on this machinery so that it costs no extra request and no extra prefill. The level-up ask also asks for one
++'General lesson:' line that would help on a DIFFERENT game; captured lessons join a notebook shared by every game in
++the process (games run as threads), and each game's pin carries the other games' lessons. Lessons from the same game
++code are excluded: a Save & Run plays each game twice at once, and the scored rerun plays each game only once.
 +"""
 +from __future__ import annotations
 +
 +import json
++import os
 +import re
 +import threading
 +from typing import Any
@@ -37,6 +44,56 @@ new file mode 100644
 +ASK = ("\n\nLEVEL {level} SOLVED. In your reply this turn, before acting, write one short paragraph that starts "
 +       "exactly with 'Rule for level {level}:' -- the goal, what each control/action did, and the plan that won "
 +       "(at most 5 lines). It is kept for the rest of the game.")
++NOTES_ENV = "ARC3_CROSS_GAME_NOTES"
++NOTE_ASK = (" Then add one line that starts exactly with 'General lesson:' -- something this level taught you that "
++            "would help on a DIFFERENT game (a kind of mechanic, a python technique, or a mistake to avoid), with no "
++            "colors, coordinates or names from this game.")
++NOTE_CHARS = 240
++NOTES_MAX = 12
++NOTES_HEADER = ("=== LESSONS FROM OTHER GAMES IN THIS RUN (written by you while playing them; general, not about this "
++                "game) ===")
++NOTES_FOOTER = "=== END LESSONS ==="
++# every game's lessons, shared across the games of this process: {"text", "game", "key"}, oldest first
++NOTES: list[dict[str, str]] = []
++
++
++def notes_on() -> bool:
++    return os.environ.get(NOTES_ENV, "").strip().lower() in {"1", "true", "on", "yes"}
++
++
++def find_lessons(text: str) -> list[str]:
++    out = []
++    for match in re.finditer(r"General lesson\s*:[ \t]*([^\n]+)", text or "", re.I):
++        lesson = " ".join(match.group(1).split())[:NOTE_CHARS]
++        if len(lesson) >= 30:
++            out.append(lesson)
++    return out
++
++
++def add_lessons(texts: list[str], game: str) -> int:
++    added = 0
++    with _LOCK:
++        keys = {n["key"] for n in NOTES}
++        for text in texts:
++            for lesson in find_lessons(text):
++                key = re.sub(r"[^a-z0-9]", "", lesson.lower())
++                if key and key not in keys:
++                    NOTES.append({"text": lesson, "game": game, "key": key})
++                    keys.add(key)
++                    added += 1
++        del NOTES[:-NOTES_MAX]
++        STATS["lessons_added"] += added
++    return added
++
++
++def notes_for(game: str) -> list[str]:
++    with _LOCK:
++        return [n["text"] for n in NOTES if n["game"] != game]
++
++
++def game_code(state: dict[str, Any]) -> str:
++    """The game's 4-letter code (its records file is '<code>-<hash>_p<pass>_solved_levels.json')."""
++    return str(state.get("file") or "")[:4]
 +# Every game's runtime state shares one artifacts dir, so the file is named per game. franzen_solvedmem_eval_v1
 +# wrote one shared `solved_levels.json` that each game overwrote, losing the per-game picture.
 +RECORDS_SUFFIX = "_solved_levels.json"
@@ -49,7 +106,7 @@ new file mode 100644
 +
 +_LOCK = threading.Lock()
 +STATS = {"levels_recorded": 0, "rules_captured": 0, "rules_missing": 0, "asks": 0, "applied": 0,
-+         "block_chars_max": 0, "errors": 0, "last_error": ""}
++         "block_chars_max": 0, "lessons_added": 0, "errors": 0, "last_error": ""}
 +
 +
 +def _bump(key: str, value: int = 1) -> None:
@@ -107,13 +164,24 @@ new file mode 100644
 +                if out:
 +                    break
 +                continue
++            if re.match(r"\s*General lesson\s*:", line, re.I):
++                break                      # lever `notes`: the lesson that follows the rule is not part of it
 +            out.append(line.strip())
 +        rule = " ".join(out)
 +    rule = " ".join(rule.split())[:RULE_CHARS]
 +    return rule if len(rule) >= 20 else None
 +
 +
-+def render_block(records: list[dict[str, Any]]) -> str:
++def render_block(records: list[dict[str, Any]], notes: list[str] | None = None) -> str:
++    text = _render_levels(records)
++    if notes:
++        lessons = [NOTES_HEADER, *(f"- {n}" for n in notes),
++                   "Treat these as hypotheses to test on this game, not as facts about it.", NOTES_FOOTER]
++        text = (text + "\n" if text else "") + "\n".join(lessons)
++    return text
++
++
++def _render_levels(records: list[dict[str, Any]]) -> str:
 +    if not records:
 +        return ""
 +    lines = [HEADER]
@@ -200,11 +268,17 @@ new file mode 100644
 +                            "rule": None, "asks": 0, "checks": 0})
 +            _bump("levels_recorded")
 +            changed = True
++    if records and notes_on():
++        # lessons the model wrote since the ask; add_lessons drops the ones already in the notebook
++        recent = [message_text(m) for m in (getattr(agent, "_history_messages", None) or [])[-6:]
++                  if isinstance(m, dict) and m.get("role") == "assistant"]
++        if add_lessons(recent, game_code(state)):
++            changed = True
 +    last = records[-1] if records else None
 +    if last is not None and not last["rule"] and last["asks"] < ASK_TURNS:
 +        last["asks"] += 1
 +        _bump("asks")
-+        prompt += ASK.format(level=last["level"])
++        prompt += ASK.format(level=last["level"]) + (NOTE_ASK if notes_on() else "")
 +        changed = True
 +    if changed:
 +        _save(agent, state)
@@ -215,7 +289,7 @@ new file mode 100644
 +    """Splice the current block into the system prompt if it changed. Only called when an eviction has just
 +    invalidated the prefix anyway."""
 +    state = _state(agent)
-+    block = render_block(state["records"])
++    block = render_block(state["records"], notes_for(game_code(state)) if notes_on() else None)
 +    if block == state["applied"]:
 +        return False
 +    if state["base_prompt"] is None:

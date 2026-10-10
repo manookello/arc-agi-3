@@ -189,9 +189,12 @@ def child(nb_path: Path, scratch: Path) -> int:
         fn = getattr(fn, "__wrapped__", None)
     solved = {"installed": bool(getattr(ta.ToolAgent, "_solved_levels_installed", False)),
               "qualname": next((q for q in chain if q.startswith("solved_levels")), chain[-1])}
+    notes = {"skipped": True}
     if os.environ.get("ARC3_SOLVED_LEVEL_MEMORY") == "1":
         with contextlib.redirect_stdout(io.StringIO()):
             solved.update(solvedmem_live(ta, scratch))
+        with contextlib.redirect_stdout(io.StringIO()):
+            notes = notes_live(ta, scratch)
     compaction = {"installed": bool(getattr(ta.ToolAgent, "_compaction_installed", False))}
     if os.environ.get("ARC3_EVICTION_COMPACTION") == "1":
         with contextlib.redirect_stdout(io.StringIO()):
@@ -231,6 +234,7 @@ def child(nb_path: Path, scratch: Path) -> int:
         "assay": assay,
         "checkplan": checkplan,
         "brief": brief,
+        "notes": notes,
         "banner": [ln for ln in printed.getvalue().splitlines() if ln.startswith("FRANZEN_ARM")],
         "applied": [ln for ln in printed.getvalue().splitlines() if "applied successfully" in ln],
     }
@@ -288,7 +292,8 @@ def solvedmem_live(ta, scratch: Path) -> dict:
     ta.ToolAgent._ensure_session(agent, scratch / "solvedmem_game_b" / "bp35-0a0ad940_p0_tool_runtime_state.json")
     return {
         "record": {"level": rec["level"], "n_actions": rec["n_actions"], "attempt": rec["attempt"]},
-        "asked_once": p1.rstrip().endswith("It is kept for the rest of the game.") and "Rule for level 1:" in p1,
+        "asked_once": p1.rstrip().endswith(sl.NOTE_ASK.strip() if sl.notes_on() else "It is kept for the rest of the game.")
+                      and "Rule for level 1:" in p1,
         "rule_captured": rule_after_reply == rule + "." and saved_after_reply == rule + ".",
         "no_second_ask": "Rule for level 1:" not in p2,
         "untouched_before_eviction": untouched_before_eviction,
@@ -302,6 +307,55 @@ def solvedmem_live(ta, scratch: Path) -> dict:
         "per_game_file": applied_in_file == 1 and not (game_a / "solved_levels.json").exists(),
         "errors": sl.STATS["errors"], "last_error": sl.STATS["last_error"],
     }
+
+
+def notes_live(ta, scratch: Path) -> dict:
+    """Three REAL agents (ar25 pass 0, bp35, ar25 pass 1): ar25 clears a level and writes a general lesson; then
+    each agent is evicted through the real trimmer. With the lever on, bp35's pin carries the lesson and neither
+    ar25 agent's does (own game, either pass). Runs in every arm with solved-level memory."""
+    import inference.agent.solved_levels as sl
+    from inference.agent.runtime_state import Frame, HistoryEntry
+
+    if not getattr(ta.ToolAgent, "_solved_levels_installed", False):
+        return {"skipped": True}
+    sl.NOTES.clear()
+    grid = tuple(tuple(0 for _ in range(64)) for _ in range(64))
+    frame = lambda level, step: Frame(grid=grid, step=step, level=level)  # noqa: E731
+    lesson = "a bar along the board edge that shrinks with every action is a move budget; plan before acting"
+
+    def agent_for(state_name: str):
+        agent = ta.ToolAgent(dispatch_index=0)
+        (scratch / "notes").mkdir(parents=True, exist_ok=True)
+        ta.ToolAgent._ensure_session(agent, scratch / "notes" / state_name)
+        return agent
+
+    def evict(agent) -> str:
+        filler = "x " * 4000
+        msgs = [{"role": "system", "content": agent._system_prompt}]
+        for i in range(12):
+            msgs += [{"role": "user", "content": f"turn {i} {filler}"}, {"role": "assistant", "content": f"r {i} {filler}"}]
+        msgs.append({"role": "user", "content": "current turn"})
+        agent._context_budget_tokens = 20000
+        return ta.ToolAgent._trim_messages_for_context(agent, msgs, tools=None, preserve_recent=1)[0]["content"]
+
+    a = agent_for("ar25-0c556536_p0_tool_runtime_state.json")
+    b = agent_for("bp35-0a0ad940_p0_tool_runtime_state.json")
+    a2 = agent_for("ar25-0c556536_p1_tool_runtime_state.json")
+    hist = [HistoryEntry("", frame(1, 0)), HistoryEntry("UP", frame(1, 1)), HistoryEntry("RIGHT", frame(2, 2))]
+    p1 = ta.ToolAgent._build_user_prompt(
+        a, 2, valid_actions=["UP", "RIGHT"], current_frame=frame(2, 2), history_entries=hist,
+        previous_step_summary={"executed_count": 1, "executed_actions": ["RIGHT"], "level_transition": True,
+                               "level_completed": True, "level": 2})
+    a._history_messages = [{"role": "user", "content": p1}, {
+        "role": "assistant", "content": "Next.",
+        "reasoning_content": f"Rule for level 1: move the block right onto the target.\nGeneral lesson: {lesson}"}]
+    ta.ToolAgent._build_user_prompt(
+        a, 3, valid_actions=["UP", "RIGHT"], current_frame=frame(2, 3), history_entries=hist + [HistoryEntry("UP", frame(2, 3))],
+        previous_step_summary={"executed_count": 1, "executed_actions": ["UP"], "level": 2})
+    return {"ask_has_note": sl.NOTE_ASK.strip() in p1, "notes": [n["text"] for n in sl.NOTES],
+            "b_sees": lesson in evict(b), "a2_sees": lesson in evict(a2), "a_sees": lesson in evict(a),
+            "header_in_b": sl.NOTES_HEADER in b._system_prompt, "errors": sl.STATS["errors"],
+            "last_error": sl.STATS["last_error"]}
 
 
 def compaction_live(ta, scratch: Path) -> dict:
@@ -726,14 +780,18 @@ def check_execution(res: dict, arm: str, profile: str, levers: tuple[str, ...], 
     ok(rr["concurrency"] == 120 and rr["max_runtime_s_per_game"] == 532 * 60 and rr["save_request_logs"] is False
        and rr["n_passes"] == 1 and rr["excluded"] == [],
        f"scored rerun: concurrency {rr['concurrency']}, {rr['max_runtime_s_per_game'] / 60:.0f} min/game, request logs off, nothing excluded")
-    in_flight = 25 * bn.RERUN_PASSES
     want = {"submit": (25 - DEMO_EXCLUDED, 25 * 60, DEMO_EXCLUDED, 1),
-            "eval": (25, bn.EVAL_MINUTES * 60, 0, 1),
-            # the rerun's per-game stream share (532 min x 10 streams / 110 games) at this many game-runs in flight
-            "rerun": (in_flight, 532 * 60 * in_flight // 110, 0, bn.RERUN_PASSES)}[profile]
+            "eval": (25, bn.EVAL_MINUTES * 60, 0, 1)}
+    for prof, passes in bn.PASSES_BY_PROFILE.items():
+        # the rerun's per-game stream share (532 min x 10 streams / 110 games) at this many game-runs in flight
+        want[prof] = (25 * passes, 532 * 60 * 25 * passes // 110, 0, passes)
+    want = want[profile]
     got = (sr["concurrency"], sr["max_runtime_s_per_game"], len(sr["excluded"]), sr["n_passes"])
     ok(got == want, f"Save & Run: {got[0]} game-runs in flight x {got[1] / 60:.0f} min, {got[2]} excluded, "
                     f"{got[3]} pass(es) ({profile}: {want[0]} x {want[1] / 60:.0f} min, {want[3]} pass(es))")
+    if profile in bn.PASSES_BY_PROFILE:
+        # the Save & Run must end inside Kaggle's 9 h, with ~15 min for server start and teardown
+        ok(want[1] + 15 * 60 <= 32400, f"{want[1] / 3600:.2f} h of play + 15 min setup fits the 9 h notebook limit")
     ok(rr["target_runtime"] == sr["target_runtime"] == 32400.0 and rr["analyzer_timeout"] == 900.0,
        "9 h notebook budget and 900 s analyzer timeout in both branches")
     n_patch = len({p for lv in levers for p in bn.patches_of(specs[lv])})
@@ -866,6 +924,18 @@ def check_execution(res: dict, arm: str, profile: str, levers: tuple[str, ...], 
     ok(sm["applied_once"], "a later trim with nothing new does not re-apply the block")
     ok(sm["reset_on_new_game"], "a new game restores the original system prompt")
     ok(sm["errors"] == 0, f"no swallowed errors in the lever ({sm['last_error'] or 'none'})")
+    nt = res["notes"]
+    if "notes" not in levers:
+        ok(not nt["ask_has_note"] and nt["notes"] == [] and not nt["b_sees"],
+           "cross-game notes are off: no lesson ask, nothing shared, no lessons in another game's pin")
+    else:
+        ok(nt["ask_has_note"], "the level-up ask also asks for one 'General lesson:' line")
+        ok(len(nt["notes"]) == 1 and nt["notes"][0].startswith("a bar along the board edge"),
+           f"the lesson is captured from the reply's reasoning into the shared notebook {nt['notes']}")
+        ok(nt["b_sees"] and nt["header_in_b"], "another game's eviction pins the lesson (bp35 sees ar25's)")
+        ok(not nt["a_sees"] and not nt["a2_sees"],
+           "a game never sees its own lessons, nor those of its other pass (the rerun plays each game once)")
+        ok(nt["errors"] == 0, f"no swallowed errors ({nt['last_error'] or 'none'})")
 
 
 # ------------------------------------------------------------------------- 7. solvedmem unit tests
@@ -1088,8 +1158,9 @@ def main() -> int:
     which = parser.add_mutually_exclusive_group()
     which.add_argument("--eval", action="store_true", help="validate the eval profile (with an arm)")
     which.add_argument("--rerun", action="store_true", help="validate the rerun profile (with an arm)")
+    which.add_argument("--rerun4", action="store_true", help="validate the 4-pass rerun profile (with an arm)")
     args = parser.parse_args()
-    profile = "eval" if args.eval else "rerun" if args.rerun else "submit"
+    profile = "eval" if args.eval else "rerun" if args.rerun else "rerun4" if args.rerun4 else "submit"
     targets = [(a, p) for a in sorted(bn.ARMS) for p in bn.PROFILES] if args.all else [(args.arm, profile)]
     if not MINGIT.joinpath("git.exe").is_file() and shutil.which("git") is None:
         print("git not found (MinGit expected at %LOCALAPPDATA%\\Programs\\MinGit)")

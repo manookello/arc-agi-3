@@ -76,15 +76,18 @@ def census(run: Path) -> dict:
                 nudged_tok += chars
             elif eligible:
                 eligible_tok += chars
+                c["eligible_unnudged"] += 1
             else:
                 other_tok += chars
+                c["other"] += 1
     tok = lambda ch, n: round(ch / 3.3 / n) if n else None  # noqa: E731
-    un_nudged_eligible = c["eligible"] - min(c["eligible"], c["nudged"])
+    # the lever reads the harness's 4-cell gameplay flag and caps streaks; "eligible" here is the 3-cell rule,
+    # so the two sets overlap without one containing the other
     return {"game_runs": c["game_runs"], "turns": c["turns"],
             "brief": {"nudged_turns": c["nudged"], "eligible_turns": c["eligible"],
                       "tokens_per_nudged_turn": tok(nudged_tok, c["nudged"]),
-                      "tokens_per_eligible_unnudged_turn": tok(eligible_tok, un_nudged_eligible),
-                      "tokens_per_other_turn": tok(other_tok, c["turns"] - c["nudged"] - un_nudged_eligible),
+                      "tokens_per_eligible_unnudged_turn": tok(eligible_tok, c["eligible_unnudged"]),
+                      "tokens_per_other_turn": tok(other_tok, c["other"]),
                       "total_generated_tokens_M": round((nudged_tok + eligible_tok + other_tok) / 3.3 / 1e6, 2)},
             "checkplan": {"game_runs_using": c["game_runs_using_plan"], "turns_calling": c["plan_call_turns"],
                           **{name: c[name] for name in MARKERS}}}

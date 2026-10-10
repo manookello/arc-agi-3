@@ -79,7 +79,11 @@ PATCH_DIR = HERE / "patches"
 EVAL_MINUTES = 120
 # rerun profile: game-runs in flight = 25 x RERUN_PASSES (the rerun has ~110 on the same 10 streams)
 RERUN_PASSES = 2
-PROFILES = {"submit": "", "eval": "-eval", "rerun": "-rerun"}  # profile -> dir/slug suffix
+PROFILES = {"submit": "", "eval": "-eval", "rerun": "-rerun", "rerun4": "-rerun4"}  # profile -> dir/slug suffix
+# Save & Run passes per crowded profile. rerun4 (2026-10-10) is Franzen's own live v3 setting: 100 game-runs in
+# flight (the scored rerun has ~110), 483 min each, ~8.3 h. Two passes of one notebook differed by 12 levels
+# (franzen_solvedmem_truth_plan_rerun_v1: 92 / 104), so 2 passes resolve only effects of ~8+ levels.
+PASSES_BY_PROFILE = {"rerun": RERUN_PASSES, "rerun4": 4}
 
 # lever name -> {"env": {KEY: value}, "cfg": {CFG_KEY: python literal}, "patch": "<file in patches/>"}
 LEVER_SPECS: dict[str, dict] = {
@@ -106,6 +110,10 @@ LEVER_SPECS: dict[str, dict] = {
     # 2026-10-08: opt-in assay(step) / checked_plan(actions, step, goal) in the sandbox (levers/checked_plans.snippet,
     # its own patch) plus their description in the system prompt (levers/plan_tools.py, in levers.patch)
     "checkplan": {"patch": ["levers.patch", "checkplan.patch"], "env": {"ARC3_CHECKED_PLANS": "1"}},
+    # 2026-10-10: Csaky's cross-game notes on solvedmem's machinery (levers/solved_levels.py): the level-up ask adds
+    # one 'General lesson:' line, lessons are shared across games in the process, and the pin carries the OTHER
+    # games' lessons, spliced in at evictions only. Needs solvedmem.
+    "notes": {"patch": "levers.patch", "env": {"ARC3_CROSS_GAME_NOTES": "1"}},
 }
 ARMS: dict[str, tuple[str, ...]] = {
     "baseline": (),
@@ -118,6 +126,10 @@ ARMS: dict[str, tuple[str, ...]] = {
     "solvedmem-truth-brief": ("solvedmem", "truthfix", "brief"),
     "solvedmem-truth-checkplan": ("solvedmem", "truthfix", "checkplan"),
     "solvedmem-truth-plan": ("solvedmem", "truthfix", "brief", "checkplan"),
+    "solvedmem-truth-notes": ("solvedmem", "truthfix", "notes"),
+    # 2026-10-10: the shipping candidate. schedidx (+4.0 over 6 passes) with notes (108.4 vs 104.2 levels/pass,
+    # not established); the two hook different classes (the stream gate vs the agent's trimmer and prompts)
+    "solvedmem-truth-sched-notes": ("solvedmem", "truthfix", "schedidx", "notes"),
 }
 
 # The scored-rerun branch of cell 16, and the rest of the solver contract. Every arm and profile keeps
@@ -182,11 +194,12 @@ def profile_patches(arm: str, profile: str) -> list[tuple[str, str, str]]:
                    f"        # (upstream demo: 25 min). Built by kaggle_submission_franzen/build_notebook.py.\n"
                    f"        bm.solver.max_runtime_s_per_game = {EVAL_MINUTES}*60\n")]
     else:
+        passes = PASSES_BY_PROFILE[profile]
         timing = [("rerun-passes", PASSES_LINE,
                    "bm.solver.save_request_logs = True\n"
-                   f"# rerun profile: {RERUN_PASSES} passes of all 25 games in flight at once, closer to the rerun's ~110\n"
+                   f"# {profile} profile: {passes} passes of all 25 games in flight at once, closer to the rerun's ~110\n"
                    "# games on the same 10 streams (Franzen's live v3 runs 4). Built by kaggle_submission_franzen/build_notebook.py.\n"
-                   f"bm.n_passes = {RERUN_PASSES}\n"),
+                   f"bm.n_passes = {passes}\n"),
                   ("rerun-runtime", DEMO_RUNTIME_LINE,
                    "        # rerun profile: upstream's own formula, the rerun's ~48 stream-minutes per game (upstream demo: 25 min)\n"
                    "        bm.solver.max_runtime_s_per_game = 532*60 * bm.solver.concurrency // 110\n")]
@@ -400,9 +413,9 @@ def check(nb: dict, meta: dict, arm: str, profile: str, upstream_codes: list[str
                           ("stdout.log" not in code, "no stdout tee")):
         if present == measuring:
             raise SystemExit(f"{profile} profile: `{what}` should be {'gone' if measuring else 'present'}")
-    if (PASSES_LINE in code) == (profile == "rerun"):
+    if (PASSES_LINE in code) == (profile in PASSES_BY_PROFILE):
         raise SystemExit(f"{profile} profile: the Save & Run pass count should be "
-                         f"{RERUN_PASSES if profile == 'rerun' else 1}")
+                         f"{PASSES_BY_PROFILE.get(profile, 1)}")
 
     # each lever's evidence is present iff the arm has the lever
     launcher = next(c for c in cells if "CFG = dict(" in c)
@@ -446,8 +459,9 @@ def main() -> int:
     which = parser.add_mutually_exclusive_group()
     which.add_argument("--eval", action="store_true", help="build the eval profile (with --arm)")
     which.add_argument("--rerun", action="store_true", help="build the rerun profile (with --arm)")
+    which.add_argument("--rerun4", action="store_true", help="build the 4-pass rerun profile (with --arm)")
     args = parser.parse_args()
-    profile = "eval" if args.eval else "rerun" if args.rerun else "submit"
+    profile = "eval" if args.eval else "rerun" if args.rerun else "rerun4" if args.rerun4 else "submit"
     targets = [(a, p) for a in sorted(ARMS) for p in PROFILES] if args.all else [(args.arm, profile)]
     for arm, profile in targets:
         print(f"arm {arm} profile {profile} (levers: {', '.join(ARMS[arm]) or 'none'})")

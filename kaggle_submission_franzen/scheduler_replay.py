@@ -190,11 +190,57 @@ class IndexTable:
                 "rate": {f"{L},{lvl},{b}": [float(f"{x:.5g}") for x in r] for (L, lvl, b), r in self.rate.items()}}
 
 
+class AbandonIndex(IndexTable):
+    """Csaky's Gittins-style index (arena/gittins.py, 27 September): the best reward RATE over plans "play up to H
+    tokens, giving up on a level once c tokens have been spent on it". Unlike IndexTable the denominator is the
+    tokens the plan actually uses, so a game whose next level is uncertain is worth a bounded try, and a game that
+    clears quickly keeps its value through heavier levels. c = INF is IndexTable's plan (never abandon), up to the
+    denominator. Pooled curves only, as on the unseen games."""
+
+    CAPS = (15e3, 30e3, 60e3, 120e3, INF)
+
+    def __init__(self, pooled: dict[int, KM], rng: random.Random, samples: int = 3000):
+        self.rate = {}
+        for L in range(6, 11):
+            w = [100.0 * i / (L * (L + 1) / 2) for i in range(1, L + 1)]
+            for level in range(1, L + 1):
+                for b, s in enumerate(self.BUCKETS):
+                    draws = []
+                    for _ in range(samples):
+                        km = pooled[min(level, max(pooled))]
+                        seq = [km.sample_above(rng, s) - s]
+                        for nxt in range(level + 1, L + 1):
+                            seq.append(pooled[min(nxt, max(pooled))].sample_above(rng))
+                        draws.append(seq)
+                    rates = []
+                    for H in self.HORIZONS:
+                        best = 0.0
+                        for cap in self.CAPS:
+                            gain = used_total = 0.0
+                            for seq in draws:
+                                used, spent0 = 0.0, s
+                                for k, c in enumerate(seq):
+                                    budget = min(H - used, cap - spent0) if cap < INF else H - used
+                                    if budget <= 0:
+                                        break
+                                    if c <= budget:
+                                        used += c
+                                        gain += w[level - 1 + k]
+                                        spent0 = 0.0
+                                    else:
+                                        used += budget
+                                        break
+                                used_total += max(used, 1.0)
+                            best = max(best, gain / used_total)
+                        rates.append(best)
+                    self.rate[L, level, b] = rates
+
+
 class FoldedIndex:
     """Cross-validated index: a game is ranked by a table built without its own fold of games."""
 
     def __init__(self, per_game: dict, games: list[str], folds: int, rng: random.Random, samples: int,
-                 cap_horizon: bool = True):
+                 cap_horizon: bool = True, table_cls: type = IndexTable):
         names = sorted({g for g, _ in per_game})
         rng_order = names[:]
         random.Random(11).shuffle(rng_order)
@@ -205,7 +251,7 @@ class FoldedIndex:
             for (g, lvl), obs in per_game.items():
                 if self.fold_of[g] != k:
                     pooled[lvl].extend(obs)
-            self.tables.append(IndexTable({l: KM(v) for l, v in pooled.items()}, rng, samples))
+            self.tables.append(table_cls({l: KM(v) for l, v in pooled.items()}, rng, samples))
         self.games, self.cap = games, cap_horizon
 
     def __call__(self, level, L, s, frac_left=1.0, game=0, h_left=INF, **_):
@@ -448,6 +494,8 @@ def main() -> int:
     parser.add_argument("--ideas", action="store_true", help="price the follow-ups (own pace, preemption)")
     parser.add_argument("--signal-value", action="store_true", help="points an in-run predictor of a given AUC buys")
     parser.add_argument("--harder", action="store_true", help="index vs Franzen when every level costs 1.5-3x more")
+    parser.add_argument("--abandon", action="store_true",
+                        help="Csaky's abandon-option Gittins index against the shipped index (2026-10-10)")
     args = parser.parse_args()
     per_game, pooled_obs, levels_of = load(args.costs)
     model = CostModel(per_game, pooled_obs)
@@ -457,6 +505,29 @@ def main() -> int:
     for passes in (() if args.skip_calibration else (1, 2, 4)):
         run_config(f"franzen, {25 * passes} in flight", [g for g in names for _ in range(passes)], levels_of, model,
                    franzen, args.sims, args.seed, passes, **kw)
+    if args.abandon:
+        # Csaky's arena idea: price a game by its best reward rate with the option to give up on a level
+        for passes in (2, 4):
+            games = [g for g in names for _ in range(passes)]
+            print(f"\n{25 * passes} in flight; paired against the shipped index (5-fold by game):")
+            idx = FoldedIndex(per_game, games, 5, random.Random(args.seed), args.samples)
+            base = run_config("index (schedidx as shipped)", games, levels_of, model, idx, args.sims, args.seed,
+                              passes, **kw)
+            run_config("franzen (for scale)", games, levels_of, model, franzen, args.sims, args.seed, passes,
+                       base=base, **kw)
+            gidx = FoldedIndex(per_game, games, 5, random.Random(args.seed), args.samples, table_cls=AbandonIndex)
+            run_config("abandon-option index (Csaky)", games, levels_of, model, gidx, args.sims, args.seed, passes,
+                       base=base, **kw)
+            run_config("abandon-option index + own pace", games, levels_of, model, Paced(gidx), args.sims, args.seed,
+                       passes, base=base, **kw)
+            for scale in (1.5, 2.0):
+                b2 = run_config(f"index, costs x{scale}", games, levels_of, model, idx, args.sims, args.seed, passes,
+                                cost_scale=scale, **kw)
+                run_config(f"abandon-option index, costs x{scale}", games, levels_of, model, gidx, args.sims,
+                           args.seed, passes, base=b2, cost_scale=scale, **kw)
+            run_config("ORACLE", games, levels_of, model, Oracle(levels_of, games), args.sims, args.seed, passes,
+                       base=base, **kw)
+        return 0
     if args.harder:
         # transfer check: does the index (fitted on public costs) still beat Franzen's when every level costs more?
         for passes in (2, 4):

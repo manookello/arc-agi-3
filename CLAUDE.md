@@ -208,6 +208,14 @@ parallel:
     simulator-gated, move-by-move plans after 60 moves on a level. NOT ADOPTED (2026-10-05). It fired in only 3/50
     game-runs, because HUD or counter cells (e.g. (63,63)) change every move and break the 90% assay. A retry must
     mask them.
+  - Arm `solvedmem-truth-notes` (lever `notes`, switch `ARC3_CROSS_GAME_NOTES`, needs solvedmem): Csaky's cross-game
+    notes. Each level-up also asks for a 'General lesson:' line. A game's pin carries the other games' lessons, never
+    its own game code's. Profile `--rerun4` = 4 passes, 100 in flight, ~8.3 h, against `franzen_own_v3_4pass`
+    (104.2 levels, 46.49). RESULT 2026-10-10: 108.4 levels / 51.08, +2.0 at equal tokens. That is NOT ESTABLISHED
+    (KEEP needed >= 109).
+  - Arm `solvedmem-truth-sched-notes` (schedidx + notes): the shipping candidate. Built and validated 2026-10-10,
+    then pushed the same day as v1 (it started despite the spent quota). Pre-registered in the run archive README: on score, KEEP >= 52.0,
+    DROP <= 49.0.
   - Free analysis tools (run on `data/run_traces/<run>`): `serve_stats.py` (prefix reuse, throughput, pool),
     `batch_scaling.py` (tok/s vs running streams: saturated at ~700 at 8-10), `level_curve.py` (levels
     per 15 min), `context_trace.py` / `resume_profile.py` / `tool_profile.py` (per-game request logs:
