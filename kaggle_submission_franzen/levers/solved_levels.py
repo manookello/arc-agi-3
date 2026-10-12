@@ -20,6 +20,22 @@ rebuilt on this machinery so that it costs no extra request and no extra prefill
 'General lesson:' line that would help on a DIFFERENT game; captured lessons join a notebook shared by every game in
 the process (games run as threads), and each game's pin carries the other games' lessons. Lessons from the same game
 code are excluded: a Save & Run plays each game twice at once, and the scored rerun plays each game only once.
+
+Lever `richmem` (ARC3_MEMORY_EMPHASIS, 2026-10-11; needs solvedmem): more of the memory survives. In the sched+notes
+rerun4 run 163 of 398 captured rules (41%) were cut at RULE_CHARS, mid-sentence, and the cut fell in the plan that
+won ('Plan that won: pour orange from the right, purple from the lower-right diagonal, blue from the le').
+With it on, a rule keeps up to RICH_RULE_CHARS and its following lines even when its first line is long, and the
+level-up ask is the structured one from amosokello451/franzen-history-screen's memory.py: objective and controls,
+the winning method, when it applies to a new layout, observed exceptions, observations kept apart from guesses.
+It wants lever `rawhist` too: the harness's normalized history has no blank lines, so without the raw text a rule
+would run on into whatever the model wrote next (up to five lines).
+
+Lever `seednotes` (ARC3_SEED_NOTES_DIR, 2026-10-11; needs notes): lessons from earlier runs, read from an attached
+Kaggle dataset (seed_lessons.json, built by seed_lessons.py from our notes runs). In-run notes start empty, and every
+game of the scored rerun starts within its first ~2 h. The seeds are in the system prompt from a game's first
+request, when there is no prefix to lose yet, and stay in the pin after that, ahead of the in-run lessons. A seed is
+never shown to a game code it was written on, so on the public 25 a game cannot read its own lessons. Missing or
+unreadable data leaves the lever inert (STATS seeds_loaded = 0, last_error says why).
 """
 from __future__ import annotations
 
@@ -27,6 +43,7 @@ import json
 import os
 import re
 import threading
+from pathlib import Path
 from typing import Any
 
 ACTIONS_KEPT = 30
@@ -48,12 +65,31 @@ NOTES_MAX = 12
 NOTES_HEADER = ("=== LESSONS FROM OTHER GAMES IN THIS RUN (written by you while playing them; general, not about this "
                 "game) ===")
 NOTES_FOOTER = "=== END LESSONS ==="
+RICH_ENV = "ARC3_MEMORY_EMPHASIS"
+RICH_RULE_CHARS = 1500
+RICH_ASK = ("\n\nLEVEL {level} SOLVED. In your reply this turn, before acting, write 'Rule for level {level}:' and at "
+            "most five lines: the objective and the controls you inferred, the method that won (its moves in order), "
+            "when it applies to a new layout, and any exception you observed. Separate observations from guesses; do "
+            "not invent exceptions. Name a retained helper function only if you actually used it. It is kept for the "
+            "rest of the game.")
+SEED_ENV = "ARC3_SEED_NOTES_DIR"
+SEED_FILE = "seed_lessons.json"
+SEED_KEEP = 6
+SEED_HEADER = ("=== LESSONS FROM EARLIER RUNS (written by you while playing other games; general, not about this "
+               "game) ===")
+SEED_FOOTER = "=== END LESSONS FROM EARLIER RUNS ==="
 # every game's lessons, shared across the games of this process: {"text", "game", "key"}, oldest first
 NOTES: list[dict[str, str]] = []
+# lever `seednotes`: the dataset's lessons, best first, {"text", "games"}; None until first read
+_SEEDS: list[dict[str, Any]] | None = None
 
 
 def notes_on() -> bool:
     return os.environ.get(NOTES_ENV, "").strip().lower() in {"1", "true", "on", "yes"}
+
+
+def rich_on() -> bool:
+    return os.environ.get(RICH_ENV, "").strip().lower() in {"1", "true", "on", "yes"}
 
 
 def find_lessons(text: str) -> list[str]:
@@ -86,6 +122,31 @@ def notes_for(game: str) -> list[str]:
         return [n["text"] for n in NOTES if n["game"] != game]
 
 
+def load_seeds() -> list[dict[str, Any]]:
+    """The seed dataset's lessons, read once. [] when ARC3_SEED_NOTES_DIR is unset or the file is unreadable."""
+    global _SEEDS
+    with _LOCK:
+        if _SEEDS is None:
+            _SEEDS = []
+            folder = os.environ.get(SEED_ENV, "").strip()
+            if folder:
+                try:
+                    doc = json.loads((Path(folder) / SEED_FILE).read_text(encoding="utf-8"))
+                    _SEEDS = [{"text": " ".join(str(s["text"]).split())[:NOTE_CHARS],
+                               "games": [str(g)[:4] for g in s.get("games", [])]}
+                              for s in doc["lessons"] if str(s.get("text", "")).strip()]
+                except Exception as exc:
+                    STATS["errors"] += 1
+                    STATS["last_error"] = f"seed lessons: {type(exc).__name__}: {exc}"[:200]
+            STATS["seeds_loaded"] = len(_SEEDS)
+        return _SEEDS
+
+
+def seeds_for(game: str) -> list[str]:
+    """The first SEED_KEEP seeds not written on this game code."""
+    return [s["text"] for s in load_seeds() if game not in s["games"]][:SEED_KEEP]
+
+
 def game_code(state: dict[str, Any]) -> str:
     """The game's 4-letter code (its records file is '<code>-<hash>_p<pass>_solved_levels.json')."""
     return str(state.get("file") or "")[:4]
@@ -100,8 +161,9 @@ def records_file_name(state_path: Any) -> str:
     return (name[:-len(STATE_SUFFIX)] if name.endswith(STATE_SUFFIX) else name.rsplit(".", 1)[0]) + RECORDS_SUFFIX
 
 _LOCK = threading.Lock()
-STATS = {"levels_recorded": 0, "rules_captured": 0, "rules_missing": 0, "asks": 0, "applied": 0,
-         "block_chars_max": 0, "lessons_added": 0, "errors": 0, "last_error": ""}
+STATS = {"levels_recorded": 0, "rules_captured": 0, "rules_missing": 0, "rules_at_cap": 0, "asks": 0, "applied": 0,
+         "block_chars_max": 0, "lessons_added": 0, "seeds_loaded": 0, "seed_starts": 0, "errors": 0,
+         "last_error": ""}
 
 
 def _bump(key: str, value: int = 1) -> None:
@@ -144,13 +206,15 @@ def level_actions(history_entries: list[Any], level: int) -> tuple[int, list[str
 
 def find_rule(text: str, level: int) -> str | None:
     """The model's 'Rule for level N:' statement: its own line if that carries >= 40 chars, else up to five
-    following non-empty lines (a bulleted rule), stopping at a blank line."""
+    following non-empty lines (a bulleted rule), stopping at a blank line. Lever `richmem`: the following lines are
+    kept after a long first line too, and the cap is RICH_RULE_CHARS."""
     match = re.search(r"Rule for level\s*%d\s*:[ \t]*" % int(level), text or "", re.I)
     if not match:
         return None
+    rich = rich_on()
     lines = text[match.end():].split("\n")
     first = lines[0].strip()
-    if len(first) >= 40:
+    if len(first) >= 40 and not rich:
         rule = first
     else:
         out = [first] if first else []
@@ -163,12 +227,16 @@ def find_rule(text: str, level: int) -> str | None:
                 break                      # lever `notes`: the lesson that follows the rule is not part of it
             out.append(line.strip())
         rule = " ".join(out)
-    rule = " ".join(rule.split())[:RULE_CHARS]
+    rule = " ".join(rule.split())[:RICH_RULE_CHARS if rich else RULE_CHARS]
     return rule if len(rule) >= 20 else None
 
 
-def render_block(records: list[dict[str, Any]], notes: list[str] | None = None) -> str:
+def render_block(records: list[dict[str, Any]], notes: list[str] | None = None, seeds: list[str] | None = None) -> str:
     text = _render_levels(records)
+    if seeds:
+        lessons = [SEED_HEADER, *(f"- {s}" for s in seeds),
+                   "Treat these as hypotheses to test on this game, not as facts about it.", SEED_FOOTER]
+        text = (text + "\n" if text else "") + "\n".join(lessons)
     if notes:
         lessons = [NOTES_HEADER, *(f"- {n}" for n in notes),
                    "Treat these as hypotheses to test on this game, not as facts about it.", NOTES_FOOTER]
@@ -222,6 +290,8 @@ def _capture_rules(agent: Any, records: list[dict[str, Any]]) -> bool:
                 rec["rule"] = rule
                 captured = True
                 _bump("rules_captured")
+                if len(rule) >= (RICH_RULE_CHARS if rich_on() else RULE_CHARS):
+                    _bump("rules_at_cap")
                 break
         if not rec["rule"] and rec["checks"] >= ASK_TURNS:
             _bump("rules_missing")
@@ -245,6 +315,10 @@ def on_prompt(agent: Any, prompt: str, kwargs: dict[str, Any]) -> str:
     has written since it was asked for, and ask (at most ASK_TURNS times) when the newest rule is missing."""
     state = _state(agent)
     records = state["records"]
+    if (notes_on() and not state["applied"] and not getattr(agent, "_history_messages", None)
+            and seeds_for(game_code(state)) and refresh_system_prompt(agent)):
+        # lever `seednotes`: the game's first request carries the seeds; there is no prefix to lose yet
+        _bump("seed_starts")
     changed = _capture_rules(agent, records)
     summary = kwargs.get("previous_step_summary") or {}
     level_now = getattr(kwargs.get("current_frame"), "level", None)
@@ -273,7 +347,7 @@ def on_prompt(agent: Any, prompt: str, kwargs: dict[str, Any]) -> str:
     if last is not None and not last["rule"] and last["asks"] < ASK_TURNS:
         last["asks"] += 1
         _bump("asks")
-        prompt += ASK.format(level=last["level"]) + (NOTE_ASK if notes_on() else "")
+        prompt += (RICH_ASK if rich_on() else ASK).format(level=last["level"]) + (NOTE_ASK if notes_on() else "")
         changed = True
     if changed:
         _save(agent, state)
@@ -284,7 +358,9 @@ def refresh_system_prompt(agent: Any) -> bool:
     """Splice the current block into the system prompt if it changed. Only called when an eviction has just
     invalidated the prefix anyway."""
     state = _state(agent)
-    block = render_block(state["records"], notes_for(game_code(state)) if notes_on() else None)
+    game = game_code(state)
+    block = render_block(state["records"], notes_for(game) if notes_on() else None,
+                         seeds_for(game) if notes_on() else None)
     if block == state["applied"]:
         return False
     if state["base_prompt"] is None:

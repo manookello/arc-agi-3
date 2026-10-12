@@ -480,6 +480,41 @@ def table_text(model: CostModel, seed: int = TABLE_SEED, samples: int = TABLE_SA
     return text
 
 
+def refit(args, per_game: dict, model: CostModel, names: list[str], levels_of: dict, kw: dict) -> int:
+    """Does the index gain from the runs logged since the table was generated? Both indexes are 5-fold by game, so
+    they differ only in the data behind them. Two simulated worlds: every run, and the shipping config's own rerun4
+    passes (sched+notes and notes), where the old data is out of sample."""
+    import level_costs
+    data = json.loads(args.costs.read_text(encoding="utf-8"))
+    missing = sorted(set(level_costs.NEW_RUNS) - set(data))
+    if missing:
+        print(f"refit: {args.costs} lacks {missing}; build it with `level_costs.py --with-new`")
+        return 1
+    old_per_game = load({r: v for r, v in data.items() if r in level_costs.RUNS})[0]
+    shipping = {r: v for r, v in data.items() if r in level_costs.NEW_RUNS and v["regime"] == "rerun4"}
+    worlds = {"every run": model, "the shipping config's rerun4 passes": CostModel(*load(shipping)[:2])}
+    passes_of = {r: len(v["game_runs"]) // 25 for r, v in data.items() if v["regime"] not in EXCLUDE}
+    print("data: shipped table", sum(n for r, n in passes_of.items() if r in level_costs.RUNS), "passes; refit adds",
+          sum(n for r, n in passes_of.items() if r in level_costs.NEW_RUNS))
+    for wname, world in worlds.items():
+        for passes in (2, 4):
+            games = [g for g in names for _ in range(passes)]
+            print(f"\nworld: {wname}, {25 * passes} in flight; paired against the index on the shipped data:")
+            old = FoldedIndex(old_per_game, games, 5, random.Random(args.seed), args.samples)
+            new = FoldedIndex(per_game, games, 5, random.Random(args.seed), args.samples)
+            base = run_config("index, shipped data (5-fold by game)", games, levels_of, world, old, args.sims,
+                              args.seed, passes, **kw)
+            run_config("franzen (for scale)", games, levels_of, world, franzen, args.sims, args.seed, passes,
+                       base=base, **kw)
+            run_config("index, refit on every run (5-fold by game)", games, levels_of, world, new, args.sims,
+                       args.seed, passes, base=base, **kw)
+            b2 = run_config("index, shipped data, costs x2", games, levels_of, world, old, args.sims, args.seed,
+                            passes, cost_scale=2.0, **kw)
+            run_config("index, refit, costs x2", games, levels_of, world, new, args.sims, args.seed, passes,
+                       base=b2, cost_scale=2.0, **kw)
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("costs", type=Path)
@@ -496,11 +531,16 @@ def main() -> int:
     parser.add_argument("--harder", action="store_true", help="index vs Franzen when every level costs 1.5-3x more")
     parser.add_argument("--abandon", action="store_true",
                         help="Csaky's abandon-option Gittins index against the shipped index (2026-10-10)")
+    parser.add_argument("--refit", action="store_true",
+                        help="costs from `level_costs.py --with-new`: the index refit on NEW_RUNS too, against the "
+                             "shipped data (2026-10-11)")
     args = parser.parse_args()
     per_game, pooled_obs, levels_of = load(args.costs)
     model = CostModel(per_game, pooled_obs)
     names = sorted(levels_of)
     kw = {"e0": args.e0, "e": args.e}
+    if args.refit:
+        return refit(args, per_game, model, names, levels_of, kw)
     print(f"calibration: Franzen's policy at 25 / 50 / 100 in flight (measured 109 / 104.5 / 104.2 levels per pass)")
     for passes in (() if args.skip_calibration else (1, 2, 4)):
         run_config(f"franzen, {25 * passes} in flight", [g for g in names for _ in range(passes)], levels_of, model,

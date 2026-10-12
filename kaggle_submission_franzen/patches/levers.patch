@@ -2,7 +2,7 @@ diff --git a/ARC3-Inference/inference/agent/solved_levels.py b/ARC3-Inference/in
 new file mode 100644
 --- /dev/null
 +++ b/ARC3-Inference/inference/agent/solved_levels.py
-@@ -0,0 +1,357 @@
+@@ -0,0 +1,433 @@
 +"""Solved-level memory: the facts of every cleared level, and the model's own rule for it, stay in the prompt.
 +
 +kaggle_submission_franzen lever `solvedmem`. A port of rellik13's M85 (Milestone 2 write-up: the one text
@@ -25,6 +25,22 @@ new file mode 100644
 +'General lesson:' line that would help on a DIFFERENT game; captured lessons join a notebook shared by every game in
 +the process (games run as threads), and each game's pin carries the other games' lessons. Lessons from the same game
 +code are excluded: a Save & Run plays each game twice at once, and the scored rerun plays each game only once.
++
++Lever `richmem` (ARC3_MEMORY_EMPHASIS, 2026-10-11; needs solvedmem): more of the memory survives. In the sched+notes
++rerun4 run 163 of 398 captured rules (41%) were cut at RULE_CHARS, mid-sentence, and the cut fell in the plan that
++won ('Plan that won: pour orange from the right, purple from the lower-right diagonal, blue from the le').
++With it on, a rule keeps up to RICH_RULE_CHARS and its following lines even when its first line is long, and the
++level-up ask is the structured one from amosokello451/franzen-history-screen's memory.py: objective and controls,
++the winning method, when it applies to a new layout, observed exceptions, observations kept apart from guesses.
++It wants lever `rawhist` too: the harness's normalized history has no blank lines, so without the raw text a rule
++would run on into whatever the model wrote next (up to five lines).
++
++Lever `seednotes` (ARC3_SEED_NOTES_DIR, 2026-10-11; needs notes): lessons from earlier runs, read from an attached
++Kaggle dataset (seed_lessons.json, built by seed_lessons.py from our notes runs). In-run notes start empty, and every
++game of the scored rerun starts within its first ~2 h. The seeds are in the system prompt from a game's first
++request, when there is no prefix to lose yet, and stay in the pin after that, ahead of the in-run lessons. A seed is
++never shown to a game code it was written on, so on the public 25 a game cannot read its own lessons. Missing or
++unreadable data leaves the lever inert (STATS seeds_loaded = 0, last_error says why).
 +"""
 +from __future__ import annotations
 +
@@ -32,6 +48,7 @@ new file mode 100644
 +import os
 +import re
 +import threading
++from pathlib import Path
 +from typing import Any
 +
 +ACTIONS_KEPT = 30
@@ -53,12 +70,31 @@ new file mode 100644
 +NOTES_HEADER = ("=== LESSONS FROM OTHER GAMES IN THIS RUN (written by you while playing them; general, not about this "
 +                "game) ===")
 +NOTES_FOOTER = "=== END LESSONS ==="
++RICH_ENV = "ARC3_MEMORY_EMPHASIS"
++RICH_RULE_CHARS = 1500
++RICH_ASK = ("\n\nLEVEL {level} SOLVED. In your reply this turn, before acting, write 'Rule for level {level}:' and at "
++            "most five lines: the objective and the controls you inferred, the method that won (its moves in order), "
++            "when it applies to a new layout, and any exception you observed. Separate observations from guesses; do "
++            "not invent exceptions. Name a retained helper function only if you actually used it. It is kept for the "
++            "rest of the game.")
++SEED_ENV = "ARC3_SEED_NOTES_DIR"
++SEED_FILE = "seed_lessons.json"
++SEED_KEEP = 6
++SEED_HEADER = ("=== LESSONS FROM EARLIER RUNS (written by you while playing other games; general, not about this "
++               "game) ===")
++SEED_FOOTER = "=== END LESSONS FROM EARLIER RUNS ==="
 +# every game's lessons, shared across the games of this process: {"text", "game", "key"}, oldest first
 +NOTES: list[dict[str, str]] = []
++# lever `seednotes`: the dataset's lessons, best first, {"text", "games"}; None until first read
++_SEEDS: list[dict[str, Any]] | None = None
 +
 +
 +def notes_on() -> bool:
 +    return os.environ.get(NOTES_ENV, "").strip().lower() in {"1", "true", "on", "yes"}
++
++
++def rich_on() -> bool:
++    return os.environ.get(RICH_ENV, "").strip().lower() in {"1", "true", "on", "yes"}
 +
 +
 +def find_lessons(text: str) -> list[str]:
@@ -91,6 +127,31 @@ new file mode 100644
 +        return [n["text"] for n in NOTES if n["game"] != game]
 +
 +
++def load_seeds() -> list[dict[str, Any]]:
++    """The seed dataset's lessons, read once. [] when ARC3_SEED_NOTES_DIR is unset or the file is unreadable."""
++    global _SEEDS
++    with _LOCK:
++        if _SEEDS is None:
++            _SEEDS = []
++            folder = os.environ.get(SEED_ENV, "").strip()
++            if folder:
++                try:
++                    doc = json.loads((Path(folder) / SEED_FILE).read_text(encoding="utf-8"))
++                    _SEEDS = [{"text": " ".join(str(s["text"]).split())[:NOTE_CHARS],
++                               "games": [str(g)[:4] for g in s.get("games", [])]}
++                              for s in doc["lessons"] if str(s.get("text", "")).strip()]
++                except Exception as exc:
++                    STATS["errors"] += 1
++                    STATS["last_error"] = f"seed lessons: {type(exc).__name__}: {exc}"[:200]
++            STATS["seeds_loaded"] = len(_SEEDS)
++        return _SEEDS
++
++
++def seeds_for(game: str) -> list[str]:
++    """The first SEED_KEEP seeds not written on this game code."""
++    return [s["text"] for s in load_seeds() if game not in s["games"]][:SEED_KEEP]
++
++
 +def game_code(state: dict[str, Any]) -> str:
 +    """The game's 4-letter code (its records file is '<code>-<hash>_p<pass>_solved_levels.json')."""
 +    return str(state.get("file") or "")[:4]
@@ -105,8 +166,9 @@ new file mode 100644
 +    return (name[:-len(STATE_SUFFIX)] if name.endswith(STATE_SUFFIX) else name.rsplit(".", 1)[0]) + RECORDS_SUFFIX
 +
 +_LOCK = threading.Lock()
-+STATS = {"levels_recorded": 0, "rules_captured": 0, "rules_missing": 0, "asks": 0, "applied": 0,
-+         "block_chars_max": 0, "lessons_added": 0, "errors": 0, "last_error": ""}
++STATS = {"levels_recorded": 0, "rules_captured": 0, "rules_missing": 0, "rules_at_cap": 0, "asks": 0, "applied": 0,
++         "block_chars_max": 0, "lessons_added": 0, "seeds_loaded": 0, "seed_starts": 0, "errors": 0,
++         "last_error": ""}
 +
 +
 +def _bump(key: str, value: int = 1) -> None:
@@ -149,13 +211,15 @@ new file mode 100644
 +
 +def find_rule(text: str, level: int) -> str | None:
 +    """The model's 'Rule for level N:' statement: its own line if that carries >= 40 chars, else up to five
-+    following non-empty lines (a bulleted rule), stopping at a blank line."""
++    following non-empty lines (a bulleted rule), stopping at a blank line. Lever `richmem`: the following lines are
++    kept after a long first line too, and the cap is RICH_RULE_CHARS."""
 +    match = re.search(r"Rule for level\s*%d\s*:[ \t]*" % int(level), text or "", re.I)
 +    if not match:
 +        return None
++    rich = rich_on()
 +    lines = text[match.end():].split("\n")
 +    first = lines[0].strip()
-+    if len(first) >= 40:
++    if len(first) >= 40 and not rich:
 +        rule = first
 +    else:
 +        out = [first] if first else []
@@ -168,12 +232,16 @@ new file mode 100644
 +                break                      # lever `notes`: the lesson that follows the rule is not part of it
 +            out.append(line.strip())
 +        rule = " ".join(out)
-+    rule = " ".join(rule.split())[:RULE_CHARS]
++    rule = " ".join(rule.split())[:RICH_RULE_CHARS if rich else RULE_CHARS]
 +    return rule if len(rule) >= 20 else None
 +
 +
-+def render_block(records: list[dict[str, Any]], notes: list[str] | None = None) -> str:
++def render_block(records: list[dict[str, Any]], notes: list[str] | None = None, seeds: list[str] | None = None) -> str:
 +    text = _render_levels(records)
++    if seeds:
++        lessons = [SEED_HEADER, *(f"- {s}" for s in seeds),
++                   "Treat these as hypotheses to test on this game, not as facts about it.", SEED_FOOTER]
++        text = (text + "\n" if text else "") + "\n".join(lessons)
 +    if notes:
 +        lessons = [NOTES_HEADER, *(f"- {n}" for n in notes),
 +                   "Treat these as hypotheses to test on this game, not as facts about it.", NOTES_FOOTER]
@@ -227,6 +295,8 @@ new file mode 100644
 +                rec["rule"] = rule
 +                captured = True
 +                _bump("rules_captured")
++                if len(rule) >= (RICH_RULE_CHARS if rich_on() else RULE_CHARS):
++                    _bump("rules_at_cap")
 +                break
 +        if not rec["rule"] and rec["checks"] >= ASK_TURNS:
 +            _bump("rules_missing")
@@ -250,6 +320,10 @@ new file mode 100644
 +    has written since it was asked for, and ask (at most ASK_TURNS times) when the newest rule is missing."""
 +    state = _state(agent)
 +    records = state["records"]
++    if (notes_on() and not state["applied"] and not getattr(agent, "_history_messages", None)
++            and seeds_for(game_code(state)) and refresh_system_prompt(agent)):
++        # lever `seednotes`: the game's first request carries the seeds; there is no prefix to lose yet
++        _bump("seed_starts")
 +    changed = _capture_rules(agent, records)
 +    summary = kwargs.get("previous_step_summary") or {}
 +    level_now = getattr(kwargs.get("current_frame"), "level", None)
@@ -278,7 +352,7 @@ new file mode 100644
 +    if last is not None and not last["rule"] and last["asks"] < ASK_TURNS:
 +        last["asks"] += 1
 +        _bump("asks")
-+        prompt += ASK.format(level=last["level"]) + (NOTE_ASK if notes_on() else "")
++        prompt += (RICH_ASK if rich_on() else ASK).format(level=last["level"]) + (NOTE_ASK if notes_on() else "")
 +        changed = True
 +    if changed:
 +        _save(agent, state)
@@ -289,7 +363,9 @@ new file mode 100644
 +    """Splice the current block into the system prompt if it changed. Only called when an eviction has just
 +    invalidated the prefix anyway."""
 +    state = _state(agent)
-+    block = render_block(state["records"], notes_for(game_code(state)) if notes_on() else None)
++    game = game_code(state)
++    block = render_block(state["records"], notes_for(game) if notes_on() else None,
++                         seeds_for(game) if notes_on() else None)
 +    if block == state["applied"]:
 +        return False
 +    if state["base_prompt"] is None:
@@ -1313,10 +1389,137 @@ new file mode 100644
 +    cls._checkplan_installed = True
 +    if log is not None:
 +        log.warning("checkplan: installed (ARC3_CHECKED_PLANS on; assay/checked_plan described in the system prompt)")
+diff --git a/ARC3-Inference/inference/agent/raw_history.py b/ARC3-Inference/inference/agent/raw_history.py
+new file mode 100644
+--- /dev/null
++++ b/ARC3-Inference/inference/agent/raw_history.py
+@@ -0,0 +1,122 @@
++"""Raw history: keep the model's own reply text in the conversation, not the harness's normalized copy.
++
++kaggle_submission_franzen lever `rawhist`, a port of history.py from amosokello451/franzen-history-screen (2026-10-10).
++The harness stores each assistant reply after _normalize_message_content: think tags removed, blank lines dropped,
++ends stripped. The next request then renders text that differs from the tokens the model generated, so the server's
++prefix cache misses from the first changed line of the previous reply onward, and that reply's reasoning is prefilled
++again. In the screen, normalization changed all 842 of the control's replies; with the raw text, prefix reuse rose
++from 93.0% to 95.1% and uncached prefill fell 30% (~1,100 tokens per turn). It drew 52 vs 42 levels in its one
++35-min pair (paired t ~1.8): promising, not established.
++
++A field is restored only when the harness stored exactly the normalized form of what the server returned, so stubs
++(repetition, dead reasoning), messages whose tool-call markup was stripped from the text, and anything a later
++change rewrote are left alone. Only think tags are taken out of the restored text.
++
++Inert unless ARC3_RAW_HISTORY is on; tool_agent.py calls install() at import when it is.
++"""
++from __future__ import annotations
++
++import copy
++import threading
++from typing import Any
++
++RAW_KEY = "_raw_history_reply"
++GAME_KEY = "_raw_history_game"
++
++_LOCK = threading.Lock()
++STATS = {"replies": 0, "assistant_appends": 0, "fields_restored": 0, "markup_skipped": 0, "errors": 0,
++         "last_error": ""}
++# the counters live in this process only, so the run's log carries them: one line per LOG_EVERY assistant appends
++LOG_EVERY = 500
++
++
++def _bump(key: str, value: int = 1) -> None:
++    with _LOCK:
++        STATS[key] += value
++
++
++def restore(message: dict[str, Any], raw: dict[str, Any], module: Any) -> tuple[dict[str, Any], int]:
++    """(the message with every field the harness only normalized put back to the server's text, fields changed).
++    `module` is tool_agent, whose own normalizer decides what counts as unmodified."""
++    result = copy.deepcopy(message)
++    reasoning = raw.get("reasoning")
++    if reasoning in (None, ""):
++        reasoning = raw.get("reasoning_content", "")
++    content = raw.get("content", "")
++    norm = module._normalize_message_content
++    if module._contains_tool_call_markup(norm(reasoning), norm(content)):
++        _bump("markup_skipped")
++        return result, 0
++    changed = 0
++    for key, value in [("content", content)] + [(k, reasoning) for k in module._reasoning_history_keys()]:
++        if not isinstance(value, str) or not value.strip():
++            continue
++        normalized = norm(value)
++        if not normalized or key not in result or result[key] != normalized:
++            continue
++        clean = module._THINK_TAG_RE.sub("", value)
++        if clean != result[key]:
++            result[key] = clean
++            changed += 1
++    return result, changed
++
++
++def install(cls: type, log: Any = None) -> None:
++    """Wrap ToolAgent's chat call (keep the reply as the server sent it), the history append (restore it) and the
++    session reset (forget it on a new game). Idempotent per class."""
++    if getattr(cls, "_raw_history_installed", False):
++        return
++    import sys
++
++    module = sys.modules[cls.__module__]
++    inner_chat = cls._chat_completion
++    inner_append = cls._append_context_message
++    inner_session = cls._ensure_session
++
++    def _chat_completion(self, *args, **kwargs):
++        self.__dict__.pop(RAW_KEY, None)
++        # the inner call is looked up on the wrapper, so the validator can put a fake server underneath
++        result = _chat_completion.__wrapped__(self, *args, **kwargs)
++        message = getattr(result, "message", None)
++        if isinstance(message, dict):
++            self.__dict__[RAW_KEY] = copy.deepcopy(message)
++            _bump("replies")
++        return result
++
++    def _append_context_message(self, messages, message):
++        raw = self.__dict__.pop(RAW_KEY, None) if isinstance(message, dict) and message.get("role") == "assistant" else None
++        if raw is not None:
++            _bump("assistant_appends")
++            try:
++                message, changed = restore(message, raw, module)
++                if changed:
++                    _bump("fields_restored", changed)
++            except Exception as exc:
++                _bump("errors")
++                STATS["last_error"] = f"{type(exc).__name__}: {exc}"[:200]
++            # warning, not info: the run's logger drops info, so the 10-11 richmem run printed none of these
++            if log is not None and STATS["assistant_appends"] % LOG_EVERY == 0:
++                log.warning("raw-history: %d assistant appends, %d fields restored, %d markup skipped, %d errors (%s)",
++                         STATS["assistant_appends"], STATS["fields_restored"], STATS["markup_skipped"],
++                         STATS["errors"], STATS["last_error"] or "none")
++        return inner_append(self, messages, message)
++
++    def _ensure_session(self, state_path):
++        key = str(state_path)
++        if self.__dict__.get(GAME_KEY) != key:
++            self.__dict__.pop(RAW_KEY, None)
++            self.__dict__[GAME_KEY] = key
++        return inner_session(self, state_path)
++
++    _chat_completion.__qualname__ = "raw_history._chat_completion"
++    _chat_completion.__wrapped__ = inner_chat
++    _append_context_message.__qualname__ = "raw_history._append_context_message"
++    _append_context_message.__wrapped__ = inner_append
++    _ensure_session.__qualname__ = "raw_history._ensure_session"
++    _ensure_session.__wrapped__ = inner_session
++    cls._chat_completion = _chat_completion
++    cls._append_context_message = _append_context_message
++    cls._ensure_session = _ensure_session
++    cls._raw_history_installed = True
++    if log is not None:
++        log.warning("raw-history: installed (ARC3_RAW_HISTORY on)")
 diff --git a/ARC3-Inference/inference/agent/tool_agent.py b/ARC3-Inference/inference/agent/tool_agent.py
 --- a/ARC3-Inference/inference/agent/tool_agent.py
 +++ b/ARC3-Inference/inference/agent/tool_agent.py
-@@ -7257,3 +7257,31 @@
+@@ -7257,3 +7257,36 @@
              reasoning=captured_reasoning,
              yielded_control=yielded_control_reason is not None,
          )
@@ -1348,3 +1551,8 @@ diff --git a/ARC3-Inference/inference/agent/tool_agent.py b/ARC3-Inference/infer
 +    from inference.agent.plan_tools import install_checkplan_prompt as _install_checkplan_prompt
 +
 +    _install_checkplan_prompt(ToolAgent, log)
++# lever `rawhist` stores the model's own reply text in history, not the normalized copy (prefix cache)
++if _get_env_bool("ARC3_RAW_HISTORY", False):
++    from inference.agent.raw_history import install as _install_raw_history
++
++    _install_raw_history(ToolAgent, log)

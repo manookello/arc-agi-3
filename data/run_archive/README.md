@@ -211,6 +211,241 @@ the start.
    - Against notes alone (51.08): the levers add only at >= 54.0.
    - Levels per pass and equal-token levels are reported alongside.
 
+**RESULT (`franzen_solvedmem_truth_sched_notes_rerun4_v1`, 2026-10-11): KEEP. It is our best 4-pass run. The levers
+are not shown to add up.** The highest single number is still schedidx v1's 53.84 over 2 passes at 50 in flight, but
+its byte-identical repeat drew 50.20.
+
+| | sched+notes | notes | Franzen `franzen_own_v3_4pass` |
+|---|---|---|---|
+| score per pass | **54.2 / 56.1 / 51.1 / 50.0 (52.86)** | 51.08 | 46.49 |
+| levels per pass | 115 / 117 / 106 / 109 (111.8) | 108.5 | 104.2 |
+| full wins | 38 of 100 | 35 | 33 |
+| levels at equal tokens per game | vs Franzen 76.5 vs 75.8 (+0.8); vs notes 76.0 vs 75.8 (+0.2) | | |
+| generated tokens | 17.31 M | 17.56 M | 17.50 M |
+| prefix reuse / decode tok/s | 93.75% / 658 | 93.4% / 670 | 93.5% / 668 |
+
+(Passes are grouped by each game's game-run order.)
+
+1. Health passed: all 100 game-runs played.
+2. Mechanism passed.
+   - priority index: 25,500 priced, 0 fell back.
+   - lessons_added: max 468, median 340. Pins fired in 97 of 100 game-runs.
+3. Outcome: 52.86 >= 52.0 is KEEP, at +6.4 over Franzen. Against notes alone it is +1.8, below the 54.0 additivity line.
+4. The gain is allocation, not cheaper levels. Equal-token levels are flat (+0.8). Tokens moved from long games to short
+   ones, exactly schedidx's design:
+   - su15 108k vs 238k, wa30 61k vs 208k, bp35 58k vs 156k, tu93 238k vs 319k;
+   - m0r0 280k, re86 331k, g50t 191k vs 96k (notes run).
+   Short games banked: m0r0 6/6/6/6, vc33 7/7/7/7, tr87 and r11l 6 in every pass. g50t (2.25) and tn36 (5.25)
+   recovered from their starvation in the notes run. Long games paid: su15 2.0 vs 4.25, wa30 1.0 vs 3.0 (notes run).
+
+**The LB disagrees, weakly.**
+- schedidx's two draws are 25.70 and 28.19, mean 26.95.
+- The 8 other Franzen-era draws are 27.94, 30.17, 26.87, 28.86, 31.83, 27.58 (unlabelled), 31.87 and 30.04. Their
+  mean is 29.40, sd 1.9.
+- That is -2.45, about -1.6 se on our own draws' sd, or -0.8 se on the field's 3.93.
+- Offline, schedidx won every comparison (6 passes +4.0, now +6.4). Whether it transfers to the hidden 110 is the
+  open question; the index table is priced from public-25 level costs.
+- notes alone drew 30.04 (10-10): inside the band, as expected.
+- **Submitted 2026-10-11, at the user's request:** `franzen-solvedmem-truth-sched-notes-rerun4` v1, ref 57086790,
+  the third LB draw of schedidx. If it lands below ~28 again, hedge the final picks with one non-schedidx notebook
+  (notes).
+- **It drew 28.43** (read 10-12). schedidx's three draws: 25.70, 28.19, 28.43, mean 27.44, against 29.40 for the
+  eight others. That is -1.96: about -1.5 se on our own draws' sd 1.9, or -0.7 se on the field's 3.93. The ~28
+  trigger was not hit, but the gap holds. Hedge the two final picks anyway: sched+notes (best offline) plus one
+  non-schedidx notebook, selected by hand (Kaggle's auto-pick would take 31.87 and 31.83).
+
+## Arm `sched-notes-rawhist-richmem` -- pre-registered 2026-10-11, before any push
+
+**What.** Two levers on the shipping candidate, sched+notes. The arm names drop "solvedmem-truth-" (always on from
+here) so the rerun4 slug stays within Kaggle's 50-char title.
+- `rawhist` (`levers/raw_history.py`, `ARC3_RAW_HISTORY`). History keeps the model's own reply text, not the
+  harness's normalized copy (think tags out, blank lines dropped, ends stripped). It ports history.py from the user's
+  `amosokello451/franzen-history-screen` (archived in `data/run_traces/history_screen_amos_v1`). Its one 35-min
+  pair measured the mechanism (prefix reuse 93.0 -> 95.1%, uncached prefill -30%, ~1,100 tokens per turn) and drew
+  52 vs 42 levels (paired t ~1.8): not established.
+- `richmem` (`levers/solved_levels.py`, `ARC3_MEMORY_EMPHASIS`): the user's "more emphasis on the memory". In
+  sched+notes, 163 of 398 captured rules (41%) were cut at 600 chars mid-sentence, and the cut fell in the plan that
+  won. A rule now keeps its following lines and up to 1,500 chars. The level-up ask is the screen's memory.py one:
+  objective and controls, the method that won, when it applies to a new layout, observed exceptions, observations
+  apart from guesses. Descriptive only: after a cut rule the next level was cleared 70% of the time, after a whole
+  one 82%, but long rules come from harder levels.
+- Built and validated PASS in the rerun4 profile: `sched-notes-rawhist-richmem` (both) and `sched-notes-rawhist`
+  (rawhist alone, for attribution if the pair wins). The push dry run passed.
+
+**Why both in one run.** As for sched+notes: few 8.3 h runs remain before Nov 2, so we test the notebook we would
+ship. rawhist claims cheaper levels (the screen used 19% fewer tokens per action), which no lever has shown yet.
+
+**Run.** `nancyadhiambo/franzen-sched-notes-rawhist-richmem-rerun4` v1, pushed by the user 2026-10-11 and RUNNING at
+once, although the GPU quota read 60,303 of 21,600 s used (refresh 10-17). Save & Run only, not submitted.
+
+**Read, in order:**
+1. *Health.* All 100 game-runs play. Prefix reuse >= 94.5% (sched+notes 93.75%; the screen moved +2.1 pp). If reuse
+   is up less than 0.75 pp, rawhist did not fire as it did in the screen.
+2. *Mechanism.*
+   - The "raw-history:" log line shows fields restored and 0 errors.
+   - `rules_at_cap` is <= 10% of `rules_captured` (it was 41% at 600), and rules are captured for >= 90% of
+     recorded levels (it was 97%).
+   - As before: 0 priority-index fallbacks, `lessons_added` >= 20, pins in >= 90 of 100 game-runs.
+3. *Outcome, on score, against sched+notes (52.86).* Per-pass sd is ~3-4, so the se of a 4-pass difference is ~2.5:
+   - **KEEP as the shipping candidate at >= 55.5**;
+   - **DROP at <= 50.5**;
+   - in between, not established, and sched+notes stays the candidate.
+   - Levels per pass, tokens per action, and equal-token levels against sched+notes (`equal_tokens.py`) are reported
+     alongside. rawhist's claim is cheaper levels, so equal-token levels should rise by >= 2. If score rises and they
+     do not, the gain is allocation luck.
+
+**RESULT (`franzen_sched_notes_rawhist_richmem_rerun4_v1`, COMPLETE 2026-10-11 21:24, 8h11m): DROP.**
+
+| | richmem arm | sched+notes |
+|---|---|---|
+| score (per pass) | **50.36** (54.28 / 43.56 / 49.10 / 54.51) | 52.86 |
+| levels per pass | 106.8 | 111.8 |
+| levels at equal tokens | 73.5 | 77.5 (**-4.0**) |
+| prefix reuse | 94.31% | 93.75% |
+| decode tok/s | 691 | 658 |
+| rules captured / at cap | 362 of 390 (93%) / **0** | 398 of 409 / 41% at 600 |
+| median rule | 858 chars | 578 |
+| pinned block, median | 9,091 chars | 8,715 |
+
+1. *Health.* 100 of 100 played.
+   - Reuse rose only +0.56 pp, against the screen's +2.1, which misses the 94.5% bar.
+   - rawhist's own counter lines never printed: it logged at info, which this run's logger drops. That is fixed to
+     warning, so a rawhist-alone run would show its restores.
+2. *Mechanism.* richmem fired as designed: no rule cut, and longer rules.
+   - lessons_added 433;
+   - pins in 100 of 100 game-runs;
+   - 0 lever errors;
+   - 0 priority-index fallbacks (26,500 priced).
+3. *Outcome.* 50.36 <= 50.5 (the DROP line), and -4.0 levels at equal tokens. So the levels are dearer, not just
+   unluckier. rawhist and richmem are confounded in this run. The likelier cost is richmem's longer level-up reply
+   and rules, while rawhist bought ~5% more decode throughput. `sched-notes-rawhist` (rawhist alone) is built but
+   not run.
+
+sched+notes stays the shipping candidate, so lever `seednotes` goes on it (`sched-notes-seed`).
+
+## Scheduler table refit on the runs since 10-05 -- NOT ADOPTED, 2026-10-11 (no GPU)
+
+**Question.** schedidx's table was fitted on 9 passes (`level_costs.RUNS`). Since then, 14 more passes logged level
+costs (`level_costs.NEW_RUNS`: sched v1/v2, the assay run, notes rerun4, sched+notes rerun4). Left out:
+- plan (brief changed tokens per turn);
+- longhist (its context changed);
+- the 25-min truth run.
+
+Does a table fitted on all 23 passes allocate better? This was the user's "add more data to the inputs", tested on
+the one lever that ever won.
+
+**Method.** `level_costs.py --with-new --out ...`, then `scheduler_replay.py ... --refit`.
+- Both indexes are 5-fold by game, so they differ only in the data behind them.
+- 200 paired simulations per cell, run in two worlds: every run, and the shipping config's own rerun4 passes. In the
+  second world the old data is fully out of sample.
+
+**Result: the refit is worse everywhere.** Score of the refit minus the shipped data:
+
+| world | in flight | refit vs shipped | at costs x2 | Franzen's gate vs shipped |
+|---|---|---|---|---|
+| every run | 50 | -1.08 (se 0.08) | -0.50 (0.11) | -2.17 |
+| every run | 100 | -1.27 (0.07) | -0.83 (0.08) | -2.04 |
+| shipping config | 50 | -0.80 (0.08) | -0.94 (0.12) | -1.80 |
+| shipping config | 100 | -1.37 (0.06) | -1.46 (0.09) | -2.09 |
+
+- Levels drop by 1.8-2.9 per pass too.
+- The index is a heuristic (best score per token over a few horizons), not the optimal policy, so better cost
+  estimates need not allocate better. The shipped table stays, and the validator still pins it to `RUNS`.
+- `NEW_RUNS` and `--refit` stay in the code for the next look.
+
+## Lever `seednotes` -- pre-registered 2026-10-11, before any push
+
+**What.** The user asked to add datasets to the inputs. Every public 28-34 notebook attaches exactly Franzen's four
+inputs, the same as ours. A dataset can only reach this model as prompt text, a table, or a different model:
+- no stronger model fits;
+- the table refit lost (above).
+
+That leaves prompt text, and the notes lever already makes the model write general lessons.
+- `harvest_lessons.py` pulled the 'General lesson:' lines out of all 200 request logs of the two notes rerun4 runs:
+  981 rows, 809 distinct.
+- `seed_lessons.py` keeps the lessons that several different games taught.
+  - A lesson's support is the number of game codes with a similar lesson (TF-IDF cosine >= 0.20, read off the pairs).
+  - Candidates must be whole (under the 240-char cut) and must have reached the visible reply.
+  - They are ranked by support, and a seed must differ from every seed above it (cosine < 0.10).
+  - The result is 12 seeds with support 3-6, e.g. "An animated action that leaves the board unchanged is not
+    necessarily a no-op -- read the animation timeline".
+- They ship as the private dataset `nancyadhiambo/arc3-seed-lessons` (folder `kaggle_submission_franzen/seed_lessons/`),
+  mounted at `/kaggle/input/datasets/...` and named by `ARC3_SEED_NOTES_DIR`.
+- The lever (in `levers/solved_levels.py`, needs notes) shows the first 6 seeds a game may see.
+  - They go into the system prompt at the game's first request, when there is no prefix to lose yet. They stay in the
+    pin, ahead of the in-run lessons.
+  - A seed is never shown to a game code that supports it. On the public 25, every game still sees >= 6 (re86
+    exactly 6); the scored rerun's games see the top 6.
+  - With the dataset missing, the lever stays inert and says why in `last_error`.
+- Arms: `sched-notes-seed` (on sched+notes) and `sched-notes-rawhist-richmem-seed` (on the richmem arm). Both validated
+  PASS in the rerun4 profile. The validator mounts the local folder where Kaggle would, and drives real agents through
+  a first request, a next turn and an eviction.
+
+**Why it might help when text nudges have not.** Today a game sees no lesson before its first eviction, ~50K
+generated tokens in, which is about a level 1. The pin is spliced in only at evictions, and in-run notes start empty.
+With the lever, the first request carries the seeds, plus whatever in-run lessons other games have written by then.
+These are the model's own words, from games it cleared, and they are not instructions.
+
+**Why it may not.**
+- In-run notes gave +2.0 levels at equal tokens, which we never established.
+- Lessons cannot change what a level costs once the model has found the mechanic (`why-levers-fail`).
+- On the public 25, the seeds come from the other 24 public games, which share mechanic families. So an offline
+  gain overstates what transfers to the hidden set.
+
+**Run (needs the user's OK).**
+1. Upload the dataset (private), then check that the uploaded `seed_lessons.json` is byte-identical to the local one.
+2. Push one rerun4 arm on whichever base the richmem run keeps. The richmem run read DROP (above), so the arm is
+   **`sched-notes-seed`, against B = 52.86**.
+
+The push script probes the dataset, so a missing upload stops it before the GPU starts.
+
+**Done 2026-10-11, at the user's OK:**
+- Dataset `nancyadhiambo/arc3-seed-lessons` created (private). The downloaded `seed_lessons.json` is byte-identical
+  to the local one (sha256 E08A29D4...).
+- `nancyadhiambo/franzen-sched-notes-seed-rerun4` v1 pushed and RUNNING. The pulled metadata shows the dataset
+  attached.
+- Save & Run only, not submitted.
+
+**Read, in order:**
+1. *Health.* All 100 game-runs play, and prefix reuse is no worse than the base's -0.5 pp.
+2. *Mechanism.*
+   - `seeds_loaded` = 12 and `seed_starts` >= 95 (one per game-run) in the `_solved_levels.json` stats;
+   - 0 lever errors;
+   - pins as in the base run.
+3. *Outcome, on score, against the base's own rerun4 score B* (52.86 for sched+notes). The se of a 4-pass
+   difference is ~2.5:
+   - **KEEP at >= B + 2.6**;
+   - **DROP at <= B - 2.4**;
+   - in between, not established, and the base stays the candidate.
+   - Equal-token levels against the base are reported alongside.
+   - Per game: the claim is earlier first-level clears, so time to level 1 (`level_curve.py`) should fall.
+
+**RESULT (`franzen_sched_notes_seed_rerun4_v1`, COMPLETE 2026-10-12 06:58, 8h11m): NOT ESTABLISHED, and its one
+specific prediction failed. Do not ship it; sched+notes stays the candidate.**
+
+| | seed arm | sched+notes |
+|---|---|---|
+| score (per pass) | **51.10** (58.81 / 49.95 / 47.94 / 47.68, sd 5.2) | 52.86 (54.24 / 56.14 / 51.09 / 49.98) |
+| levels per pass | 106.8 (119 / 102 / 105 / 101) | 111.8 |
+| levels at equal tokens | 72.5 | 76.2 (**-3.8**) |
+| level 1 cleared | 90 of 100 | 96 of 100 (notes alone: 91) |
+| tokens to level 1 | median 18.6K; faster on 12 of 25 games, geo-mean x1.08 | median 17.3K |
+| prefix reuse / decode tok/s | 93.5% / 649 | 93.75% / 658 |
+| generated tokens | 17.14M | 17.31M |
+
+1. *Health.* 100 of 100 played. Reuse -0.25 pp, inside the -0.5 pp bar; throughput is unchanged.
+2. *Mechanism.* It fired exactly as designed: `seeds_loaded` 12, `seed_starts` 100 of 100, 0 lever errors, pins
+   and lessons as in the base (applied 454, lessons_added 418). The counters are process-global, so read the max over
+   the `_solved_levels.json` files, not the sum.
+3. *Outcome.* 51.10 sits between DROP (50.5) and KEEP (55.5): -1.76, about -0.7 se. Levels at equal tokens fell 3.8.
+   The lever's own claim was earlier first-level clears, and they did not come: level 1 cost 8% more tokens and was
+   cleared in 6 fewer game-runs.
+
+**The series.** Three 4-pass runs on the sched+notes base now read 52.86 (base), 51.10 (seed) and 50.36 (richmem),
+and notes alone read 51.08. The base's 52.86 is the high draw of the family, so every comparison against it starts
+~1-2 points behind. Prompt-text levers (rules, lessons, seeds) have not moved levels at equal tokens in any run,
+consistent with `why-levers-fail`.
+
 ## Levers `brief` + `checkplan` -- pre-registered 2026-10-08, before any push
 
 **What and why.** These come from the user's 10-08 idea review: Csaky's adaptive thinking, plus the "checked

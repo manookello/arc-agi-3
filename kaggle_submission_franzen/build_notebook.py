@@ -85,7 +85,13 @@ PROFILES = {"submit": "", "eval": "-eval", "rerun": "-rerun", "rerun4": "-rerun4
 # (franzen_solvedmem_truth_plan_rerun_v1: 92 / 104), so 2 passes resolve only effects of ~8+ levels.
 PASSES_BY_PROFILE = {"rerun": RERUN_PASSES, "rerun4": 4}
 
-# lever name -> {"env": {KEY: value}, "cfg": {CFG_KEY: python literal}, "patch": "<file in patches/>"}
+# Kaggle datasets a lever reads (its "dataset" key), with the local folder each is uploaded from. Kaggle mounts one
+# at /kaggle/input/datasets/<owner>/<slug>, the path the lever's env names; the validator mounts the local folder there.
+SEED_DATASET = "nancyadhiambo/arc3-seed-lessons"
+LEVER_DATASET_DIRS = {SEED_DATASET: HERE / "seed_lessons"}
+
+# lever name -> {"env": {KEY: value}, "cfg": {CFG_KEY: python literal}, "patch": "<file in patches/>",
+#                "dataset": "<owner>/<slug>" (attached to the kernel)}
 LEVER_SPECS: dict[str, dict] = {
     # levers.patch adds every lever module plus one import-time hook in tool_agent.py; each lever's env switch
     # is what turns it on, so the patch alone changes nothing
@@ -114,6 +120,17 @@ LEVER_SPECS: dict[str, dict] = {
     # one 'General lesson:' line, lessons are shared across games in the process, and the pin carries the OTHER
     # games' lessons, spliced in at evictions only. Needs solvedmem.
     "notes": {"patch": "levers.patch", "env": {"ARC3_CROSS_GAME_NOTES": "1"}},
+    # 2026-10-11, levers/raw_history.py: history keeps the model's own reply text instead of the normalized copy,
+    # so the next request re-uses the cached prefix (amosokello451's screen: reuse 93.0 -> 95.1%, 52 vs 42 levels)
+    "rawhist": {"patch": "levers.patch", "env": {"ARC3_RAW_HISTORY": "1"}},
+    # 2026-10-11, levers/solved_levels.py: whole rules (41% were cut at 600 chars, in the plan that won) and the
+    # screen's structured level-up ask. Needs solvedmem; wants rawhist (blank lines end a rule)
+    "richmem": {"patch": "levers.patch", "env": {"ARC3_MEMORY_EMPHASIS": "1"}},
+    # 2026-10-11, levers/solved_levels.py: lessons from our earlier notes runs (seed_lessons.py), read from an attached
+    # dataset and in the system prompt from a game's first request; never shown to a game code that wrote them.
+    # Needs notes
+    "seednotes": {"patch": "levers.patch", "env": {"ARC3_SEED_NOTES_DIR": f"/kaggle/input/datasets/{SEED_DATASET}"},
+                  "dataset": SEED_DATASET},
 }
 ARMS: dict[str, tuple[str, ...]] = {
     "baseline": (),
@@ -130,6 +147,13 @@ ARMS: dict[str, tuple[str, ...]] = {
     # 2026-10-10: the shipping candidate. schedidx (+4.0 over 6 passes) with notes (108.4 vs 104.2 levels/pass,
     # not established); the two hook different classes (the stream gate vs the agent's trimmer and prompts)
     "solvedmem-truth-sched-notes": ("solvedmem", "truthfix", "schedidx", "notes"),
+    # 2026-10-11: on top of the shipping candidate. The names drop "solvedmem-truth-" (always on from here) to keep
+    # the rerun4 slug within Kaggle's 50-char title
+    "sched-notes-rawhist": ("solvedmem", "truthfix", "schedidx", "notes", "rawhist"),
+    "sched-notes-rawhist-richmem": ("solvedmem", "truthfix", "schedidx", "notes", "rawhist", "richmem"),
+    # seeded lessons on whichever of the two bases the richmem run keeps
+    "sched-notes-seed": ("solvedmem", "truthfix", "schedidx", "notes", "seednotes"),
+    "sched-notes-rawhist-richmem-seed": ("solvedmem", "truthfix", "schedidx", "notes", "rawhist", "richmem", "seednotes"),
 }
 
 # The scored-rerun branch of cell 16, and the rest of the solver contract. Every arm and profile keeps
@@ -360,7 +384,9 @@ def build(arm: str, profile: str = "submit", *, verbose: bool = True) -> tuple[d
         "enable_tpu": False,
         "enable_internet": False,
         "keywords": ["gpu"],
-        "dataset_sources": list(upstream_meta["dataset_sources"]),
+        "dataset_sources": list(dict.fromkeys([*upstream_meta["dataset_sources"],
+                                               *(LEVER_SPECS[lv]["dataset"] for lv in ARMS[arm]
+                                                 if "dataset" in LEVER_SPECS[lv])])),
         "kernel_sources": [],
         "competition_sources": list(upstream_meta["competition_sources"]),
         "model_sources": list(upstream_meta["model_sources"]),
@@ -428,6 +454,8 @@ def check(nb: dict, meta: dict, arm: str, profile: str, upstream_codes: list[str
         for key, value in spec.get("env", {}).items():
             if (f"    {key!r}: {value!r},\n" in code) != on:
                 raise SystemExit(f"lever {lever}: env {key} present={not on}, arm {arm} levers={levers}")
+        if "dataset" in spec and (spec["dataset"] in meta["dataset_sources"]) != on:
+            raise SystemExit(f"lever {lever}: dataset {spec['dataset']} attached={not on}, arm {arm} levers={levers}")
     # each patch file is written and applied exactly once iff some lever of the arm uses it
     used = arm_patches(arm)
     for name in {p for spec in LEVER_SPECS.values() for p in patches_of(spec)}:

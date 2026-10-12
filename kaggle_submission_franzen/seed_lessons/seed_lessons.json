@@ -1,0 +1,131 @@
+{
+ "method": "Input: RUN_DIR/lessons.jsonl from harvest_lessons.py, for every run in RUNS. Most lessons belong to one game (ar25's are all about mirrors), so a lesson's generality is measured, not judged: its SUPPORT is the number of distinct game codes on which the model wrote a similar lesson (TF-IDF cosine >= SIM over stemmed content words). Candidates must be complete (under the lever's 240-char cut) and must have reached the visible reply. They are ranked by support; one that resembles a lesson already picked (cosine >= DISTINCT) is skipped. Each seed carries every game code that supports it, and the lever never shows a seed to those games, so on the public 25 a game cannot read what it taught (the scored rerun's games are all new, so they see every seed).",
+ "runs": [
+  "franzen_solvedmem_truth_notes_rerun4_v1",
+  "franzen_solvedmem_truth_sched_notes_rerun4_v1"
+ ],
+ "sim": 0.2,
+ "lessons": [
+  {
+   "text": "An animated action that leaves the board unchanged is not necessarily a no-op — read the animation timeline, since transient frames often reveal the real mechanic (here, a program execution that rewinds when it fails).",
+   "games": [
+    "cd82",
+    "dc22",
+    "lf52",
+    "sc25",
+    "sp80",
+    "tn36"
+   ],
+   "support": 6
+  },
+  {
+   "text": "A click that only recolors an object is often a *selection* indicator, not the puzzle itself — after selecting, immediately probe movement/rotation controls on that object before concluding the game is about colors.",
+   "games": [
+    "ar25",
+    "cn04",
+    "ka59",
+    "sb26",
+    "sp80"
+   ],
+   "support": 5
+  },
+  {
+   "text": "A cluster of small glyph \"buttons\" is usually a per-object control panel keyed by color; identify which object each panel drives before probing, and read the button semantics from which object changes on a single click.",
+   "games": [
+    "ar25",
+    "dc22",
+    "re86",
+    "s5i5",
+    "vc33"
+   ],
+   "support": 5
+  },
+  {
+   "text": "A single shared cursor that can be teleported between avatars (via an \"interact\" key) is a common mechanic — before assuming arrows control one fixed player, test whether the interact key reassigns which object the arrows move.",
+   "games": [
+    "ar25",
+    "ls20",
+    "m0r0",
+    "re86",
+    "sb26"
+   ],
+   "support": 5
+  },
+  {
+   "text": "Before assuming a control's granularity, make one cheap test move and diff the frames — the same probe reveals step size, blocked-move semantics, and which border strips are just HUD.",
+   "games": [
+    "re86",
+    "s5i5",
+    "sc25",
+    "su15",
+    "tu93"
+   ],
+   "support": 5
+  },
+  {
+   "text": "When two agents share one control stream, model them as a single joint state and search that space; also test whether controls are transformed (mirrored/rotated) per agent before assuming symmetric inputs.",
+   "games": [
+    "ar25",
+    "m0r0",
+    "re86",
+    "wa30"
+   ],
+   "support": 4
+  },
+  {
+   "text": "When a resource bar refills on pickup, treat pickups as mandatory waypoints and search the state space including \"moves since last refill\" — shortest-path distance alone will pick routes that die of starvation.",
+   "games": [
+    "ls20",
+    "r11l",
+    "re86",
+    "sc25"
+   ],
+   "support": 4
+  },
+  {
+   "text": "when several local keys describe overlapping regions, verify the overlap agrees — cheap confirmation of a decoding hypothesis before committing actions.",
+   "games": [
+    "ft09",
+    "sc25",
+    "tr87"
+   ],
+   "support": 3
+  },
+  {
+   "text": "When controls only permute cells, track the few special tokens' positions instead of the whole board — the state space collapses to combinations of token cells, making exact BFS trivial.",
+   "games": [
+    "ft09",
+    "lp85",
+    "tn36"
+   ],
+   "support": 3
+  },
+  {
+   "text": "When several containers each start with a fixed known token, use those tokens as anchors to segment the target sequence into blocks — the assignment then becomes a matching problem rather than a search.",
+   "games": [
+    "lp85",
+    "re86",
+    "sb26"
+   ],
+   "support": 3
+  },
+  {
+   "text": "Decompose a target silhouette into \"piece shape\" + \"flipped piece shape\" and solve for the mirror axis algebraically (axis = (piece_span + target_span)/2) instead of nudging and hoping.",
+   "games": [
+    "ar25",
+    "lp85",
+    "r11l"
+   ],
+   "support": 3
+  },
+  {
+   "text": "A goal marker's color is part of the goal — when several markers exist, verify which token belongs to which marker instead of accepting any permutation that fills all markers.",
+   "games": [
+    "lp85",
+    "ls20",
+    "sb26"
+   ],
+   "support": 3
+  }
+ ]
+}

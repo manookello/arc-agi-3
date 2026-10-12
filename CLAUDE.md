@@ -215,7 +215,32 @@ parallel:
     (KEEP needed >= 109).
   - Arm `solvedmem-truth-sched-notes` (schedidx + notes): the shipping candidate. Built and validated 2026-10-10,
     then pushed the same day as v1 (it started despite the spent quota). Pre-registered in the run archive README: on score, KEEP >= 52.0,
-    DROP <= 49.0.
+    DROP <= 49.0. RESULT 2026-10-11: KEEP, 52.86 / 111.8 levels, our best 4-pass run (schedidx v1's 2-pass 53.84
+    did not repeat: 50.20). It is all allocation (+0.8 at
+    equal tokens). schedidx's three LB draws (25.70, 28.19, and 28.43 for this arm) sit below the other Franzen-era
+    draws (mean 29.40), so hedge the final picks.
+  - Arms `sched-notes-rawhist` and `sched-notes-rawhist-richmem` (2026-10-11; the names drop "solvedmem-truth-" to fit
+    Kaggle's 50-char title). Lever `rawhist` (`levers/raw_history.py`, `ARC3_RAW_HISTORY`) keeps the model's own reply
+    text in history instead of the normalized copy, which the prefix cache misses. It is a port of the user's
+    `amosokello451/franzen-history-screen`: reuse 93.0 -> 95.1%, 52 vs 42 levels in one 35-min pair. Lever `richmem`
+    (`ARC3_MEMORY_EMPHASIS`, in `solved_levels.py`) keeps whole rules: 41% were cut at 600 chars, in the plan that won.
+    It also uses the screen's structured level-up ask. Pre-registered against sched+notes: KEEP >= 55.5, DROP <= 50.5.
+    RESULT 2026-10-11: DROP, 50.36 / 106.8 levels, -4.0 levels at equal tokens. Both levers fired: reuse +0.56 pp,
+    0 rules cut. sched+notes stays the candidate.
+    The validator drives rawhist through a fake server under its wrapper (`__wrapped__` is looked up per call).
+  - Lever `seednotes` (2026-10-11, `ARC3_SEED_NOTES_DIR`, in `solved_levels.py`, needs notes). This is the first lever
+    with its own Kaggle dataset: a LEVER_SPECS `dataset` key adds it to `dataset_sources`, and
+    `LEVER_DATASET_DIRS` names the local folder it uploads from, which the validator mounts in its place.
+    - `harvest_lessons.py` pulls 'General lesson:' lines from a run's request logs. It does one bulk download, because
+      each `kernels output` call pages the whole ~1,000-file listing. It retries cut downloads.
+    - `seed_lessons.py` keeps the 12 lessons that the most different games taught, into `seed_lessons/`.
+    - Seeds enter at a game's first request and are never shown to a game code that wrote them.
+    - Arms `sched-notes-seed` and `sched-notes-rawhist-richmem-seed`. Pre-registered in the run archive.
+    - RESULT 2026-10-12: NOT ESTABLISHED, not shipped. 51.10 / 106.8 levels vs 52.86, -3.8 levels at equal tokens.
+      It fired fully (12 seeds, 100/100 starts), but level 1 got no cheaper (x1.08 tokens). Lever counters are
+      process-global: take the max over `_solved_levels.json` files, never the sum.
+  - The schedidx table refit on 14 newer passes (`level_costs.py --with-new`, `scheduler_replay.py --refit`) LOST
+    0.5-1.5 in every replay world. The shipped table stays.
   - Free analysis tools (run on `data/run_traces/<run>`): `serve_stats.py` (prefix reuse, throughput, pool),
     `batch_scaling.py` (tok/s vs running streams: saturated at ~700 at 8-10), `level_curve.py` (levels
     per 15 min), `context_trace.py` / `resume_profile.py` / `tool_profile.py` (per-game request logs:

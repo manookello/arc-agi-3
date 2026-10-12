@@ -54,6 +54,11 @@ LEVERS_HOOK = (
     "    from inference.agent.plan_tools import install_checkplan_prompt as _install_checkplan_prompt\n"
     "\n"
     "    _install_checkplan_prompt(ToolAgent, log)\n"
+    "# lever `rawhist` stores the model's own reply text in history, not the normalized copy (prefix cache)\n"
+    'if _get_env_bool("ARC3_RAW_HISTORY", False):\n'
+    "    from inference.agent.raw_history import install as _install_raw_history\n"
+    "\n"
+    "    _install_raw_history(ToolAgent, log)\n"
 )
 
 # Lever `truthfix`: two python-tool failures the failure census found (kaggle_submission_franzen/tool_errors.py
@@ -108,7 +113,8 @@ PATCHES: dict[str, dict] = {
                 "ARC3-Inference/inference/agent/compaction.py": "levers/compaction.py",
                 "ARC3-Inference/inference/agent/priority_index.py": "levers/priority_index.py",
                 "ARC3-Inference/inference/agent/priority_index_table.json": "levers/priority_index_table.json",
-                "ARC3-Inference/inference/agent/plan_tools.py": "levers/plan_tools.py"},
+                "ARC3-Inference/inference/agent/plan_tools.py": "levers/plan_tools.py",
+                "ARC3-Inference/inference/agent/raw_history.py": "levers/raw_history.py"},
         "append": {"ARC3-Inference/inference/agent/tool_agent.py": LEVERS_HOOK},
     },
     "truthfix.patch": {

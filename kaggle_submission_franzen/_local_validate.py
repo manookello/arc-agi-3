@@ -143,6 +143,15 @@ def child(nb_path: Path, scratch: Path) -> int:
     ])
     for target in written:
         cell4 = cell4.replace(f'"{target}"', repr(str(kaggle / target[len("/kaggle/"):])))
+    # a lever's dataset (lever seednotes): mount the local folder it is uploaded from where Kaggle would mount it
+    mounts = {}
+    for ds, folder in bn.LEVER_DATASET_DIRS.items():
+        mounted = f"'/kaggle/input/datasets/{ds}'"
+        if mounted in cell4:
+            local = kaggle / "input" / "datasets" / ds
+            shutil.copytree(folder, local)
+            cell4 = cell4.replace(mounted, repr(str(local)))
+            mounts[str(local)] = mounted.strip("'")
     stray = re.findall(r'"/kaggle/[^"]*\.patch"', cell4)
     if stray:
         raise SystemExit(f"cell 4 applies patches no %%writefile cell writes: {stray}")
@@ -189,12 +198,14 @@ def child(nb_path: Path, scratch: Path) -> int:
         fn = getattr(fn, "__wrapped__", None)
     solved = {"installed": bool(getattr(ta.ToolAgent, "_solved_levels_installed", False)),
               "qualname": next((q for q in chain if q.startswith("solved_levels")), chain[-1])}
-    notes = {"skipped": True}
+    notes = seednotes = {"skipped": True}
     if os.environ.get("ARC3_SOLVED_LEVEL_MEMORY") == "1":
         with contextlib.redirect_stdout(io.StringIO()):
             solved.update(solvedmem_live(ta, scratch))
         with contextlib.redirect_stdout(io.StringIO()):
             notes = notes_live(ta, scratch)
+        with contextlib.redirect_stdout(io.StringIO()):
+            seednotes = seednotes_live(ta, scratch)
     compaction = {"installed": bool(getattr(ta.ToolAgent, "_compaction_installed", False))}
     if os.environ.get("ARC3_EVICTION_COMPACTION") == "1":
         with contextlib.redirect_stdout(io.StringIO()):
@@ -212,6 +223,18 @@ def child(nb_path: Path, scratch: Path) -> int:
     if os.environ.get("ARC3_PRIORITY_INDEX") == "1":
         with contextlib.redirect_stdout(io.StringIO()):
             schedidx.update(schedidx_live(ta))
+    # lever rawhist's precondition, in every arm: the turn loop still stores the server's reply through the two
+    # normalizers that raw_history.restore() inverts
+    ta_src = Path(ta.__file__).read_text(encoding="utf-8")
+    rawhist = {"installed": bool(getattr(ta.ToolAgent, "_raw_history_installed", False)),
+               "qualname": ta.ToolAgent._chat_completion.__qualname__,
+               "harness_builds": all(s in ta_src for s in (
+                   "raw_reasoning = _extract_reasoning_text(result.message)\n",
+                   'raw_content = _normalize_message_content(result.message.get("content", ""))\n',
+                   "assistant_message[_reasoning_key] = reasoning\n"))}
+    if os.environ.get("ARC3_RAW_HISTORY") == "1":
+        with contextlib.redirect_stdout(io.StringIO()):
+            rawhist.update(rawhist_live(ta, scratch))
     result = {
         "tool_agent_file": str(Path(ta.__file__).resolve()),
         "share": str(share.resolve()),
@@ -223,7 +246,8 @@ def child(nb_path: Path, scratch: Path) -> int:
         "streams": ta._max_active_streams(),
         "yield_tokens": getattr(ta, "_LOCAL_ANALYZER_YIELD_TOKENS", None),
         "temperature": getattr(ta, "_LOCAL_ANALYZER_TEMPERATURE", None),
-        "env": {k: os.environ.get(k) for k in sorted(keys)},
+        # a mounted dataset's local path reads back as the Kaggle path the notebook exported
+        "env": {k: mounts.get(os.environ.get(k), os.environ.get(k)) for k in sorted(keys)},
         "branches": branches,
         "unread_env": unread,
         "selftest_attr": selftest,
@@ -235,6 +259,8 @@ def child(nb_path: Path, scratch: Path) -> int:
         "checkplan": checkplan,
         "brief": brief,
         "notes": notes,
+        "seednotes": seednotes,
+        "rawhist": rawhist,
         "banner": [ln for ln in printed.getvalue().splitlines() if ln.startswith("FRANZEN_ARM")],
         "applied": [ln for ln in printed.getvalue().splitlines() if "applied successfully" in ln],
     }
@@ -266,6 +292,8 @@ def solvedmem_live(ta, scratch: Path) -> dict:
         previous_step_summary={"executed_count": 2, "executed_actions": ["DOWN", "RIGHT"], "level_transition": True,
                                "level_completed": True, "level": 2})
     rec = dict(agent.__dict__["_solved_levels"]["records"][0])
+    # lever seednotes changes the system prompt at the game's first request (no prefix yet); nothing else may
+    start = agent._system_prompt
     rule = "push the blue block right onto the red target; DOWN then RIGHT clears it"
     agent._history_messages = [{"role": "user", "content": p1},
                                {"role": "assistant", "content": "Probing.", "reasoning_content": f"Rule for level 1: {rule}."}]
@@ -274,7 +302,7 @@ def solvedmem_live(ta, scratch: Path) -> dict:
         previous_step_summary={"executed_count": 1, "executed_actions": ["UP"], "level": 2})
     rule_after_reply = agent.__dict__["_solved_levels"]["records"][0]["rule"]
     saved_after_reply = json.loads(records_file.read_text(encoding="utf-8"))["records"][0]["rule"]
-    untouched_before_eviction = agent._system_prompt == base
+    untouched_before_eviction = agent._system_prompt == start
     # an eviction: a long history over a small budget, through the real trimmer
     filler = "x " * 4000
     msgs = [{"role": "system", "content": agent._system_prompt}]
@@ -294,9 +322,13 @@ def solvedmem_live(ta, scratch: Path) -> dict:
         "record": {"level": rec["level"], "n_actions": rec["n_actions"], "attempt": rec["attempt"]},
         "asked_once": p1.rstrip().endswith(sl.NOTE_ASK.strip() if sl.notes_on() else "It is kept for the rest of the game.")
                       and "Rule for level 1:" in p1,
+        # lever richmem swaps the ask for the structured one
+        "ask_kind": ("rich" if sl.RICH_ASK.format(level=1) in p1 else "plain" if sl.ASK.format(level=1) in p1 else "none"),
         "rule_captured": rule_after_reply == rule + "." and saved_after_reply == rule + ".",
         "no_second_ask": "Rule for level 1:" not in p2,
         "untouched_before_eviction": untouched_before_eviction,
+        "start_seeded": start != base and start.startswith(base.rstrip("\n")) and sl.SEED_HEADER in start,
+        "start_base": start == base,
         "evicted": len(out) < len(msgs),
         "pinned": sl.HEADER in pinned and f"Your rule: {rule}" in pinned and "cleared it: DOWN, RIGHT" in pinned
                   and pinned.startswith(base.rstrip("\n")),
@@ -304,7 +336,8 @@ def solvedmem_live(ta, scratch: Path) -> dict:
         "applied_once": applied1 - applied0 == 1 and sl.STATS["applied"] == applied1 and again[0]["content"] == pinned,
         "reset_on_new_game": agent._system_prompt == base and agent.__dict__["_solved_levels"]["records"] == []
                              and agent.__dict__["_solved_levels"]["file"] == "bp35-0a0ad940_p0_solved_levels.json",
-        "per_game_file": applied_in_file == 1 and not (game_a / "solved_levels.json").exists(),
+        # one application per eviction, plus the seeds at the game's first request (lever seednotes)
+        "per_game_file": applied_in_file == 1 + (start != base) and not (game_a / "solved_levels.json").exists(),
         "errors": sl.STATS["errors"], "last_error": sl.STATS["last_error"],
     }
 
@@ -356,6 +389,124 @@ def notes_live(ta, scratch: Path) -> dict:
             "b_sees": lesson in evict(b), "a2_sees": lesson in evict(a2), "a_sees": lesson in evict(a),
             "header_in_b": sl.NOTES_HEADER in b._system_prompt, "errors": sl.STATS["errors"],
             "last_error": sl.STATS["last_error"]}
+
+
+def seednotes_live(ta, scratch: Path) -> dict:
+    """Two REAL agents at a game's first request: a code that wrote the first seed, and a code no seed came from.
+    Each takes a first turn, a second turn and an eviction through the real trimmer. With lever seednotes the first
+    request already carries the seeds the game may see; the next turn keeps the prompt as it is, and the pin keeps
+    them. Runs in every arm with solved-level memory."""
+    import inference.agent.solved_levels as sl
+    from inference.agent.runtime_state import Frame, HistoryEntry
+
+    if not getattr(ta.ToolAgent, "_solved_levels_installed", False):
+        return {"skipped": True}
+    seeds = sl.load_seeds()
+    grid = tuple(tuple(0 for _ in range(64)) for _ in range(64))
+    frame = lambda level, step: Frame(grid=grid, step=step, level=level)  # noqa: E731
+    own = seeds[0]["games"][0] if seeds and seeds[0]["games"] else "ar25"
+    games = {}
+    for code in (own, "zz99"):
+        agent = ta.ToolAgent(dispatch_index=0)
+        (scratch / "seednotes").mkdir(parents=True, exist_ok=True)
+        ta.ToolAgent._ensure_session(agent, scratch / "seednotes" / f"{code}-00000000_p0_tool_runtime_state.json")
+        base, starts0 = agent._system_prompt, sl.STATS["seed_starts"]
+        hist = [HistoryEntry("", frame(1, 0))]
+        p = ta.ToolAgent._build_user_prompt(agent, 0, valid_actions=["UP"], current_frame=frame(1, 0),
+                                            history_entries=hist, previous_step_summary=None)
+        first = agent._system_prompt
+        agent._history_messages = [{"role": "user", "content": p}, {"role": "assistant", "content": "Probing."}]
+        ta.ToolAgent._build_user_prompt(agent, 1, valid_actions=["UP"], current_frame=frame(1, 1),
+                                        history_entries=hist + [HistoryEntry("UP", frame(1, 1))],
+                                        previous_step_summary={"executed_count": 1, "executed_actions": ["UP"], "level": 1})
+        second = agent._system_prompt
+        filler = "x " * 4000
+        msgs = [{"role": "system", "content": agent._system_prompt}]
+        for i in range(12):
+            msgs += [{"role": "user", "content": f"turn {i} {filler}"}, {"role": "assistant", "content": f"r {i} {filler}"}]
+        msgs.append({"role": "user", "content": "current turn"})
+        agent._context_budget_tokens = 20000
+        pinned = ta.ToolAgent._trim_messages_for_context(agent, msgs, tools=None, preserve_recent=1)[0]["content"]
+        shown = [s["text"] for s in seeds if f"- {s['text']}\n" in first]
+        games[code] = {"shown": shown, "expected": sl.seeds_for(code), "header": sl.SEED_HEADER in first,
+                       "starts": sl.STATS["seed_starts"] - starts0, "starts_with_base": first.startswith(base.rstrip("\n")),
+                       "kept_next_turn": second == first, "kept_in_pin": all(f"- {t}\n" in pinned for t in shown)}
+    return {"loaded": len(seeds), "keep": sl.SEED_KEEP, "own": own, "first_seed": seeds[0]["text"] if seeds else None,
+            "games": games, "errors": sl.STATS["errors"], "last_error": sl.STATS["last_error"]}
+
+
+def rawhist_live(ta, scratch: Path) -> dict:
+    """A REAL ToolAgent with a fake server under the lever's chat wrapper. Each reply is stored the way the turn loop
+    stores it (the harness's own normalizers, the exported reasoning key) through the real, wrapped history append.
+    Runs in the child."""
+    import types
+
+    import inference.agent.raw_history as rh
+
+    raw = {"role": "assistant", "content": "  Moving right.\n\nThen down.\n",
+           "reasoning_content": "<think>\nThe block is at (3,4).\n\nRIGHT moves it 3 cells.\n</think>",
+           "tool_calls": [{"id": "c1", "type": "function",
+                           "function": {"name": "python", "arguments": json.dumps({"code": "action(['RIGHT'])"})}}]}
+
+    def stored(msg: dict) -> dict:
+        # tool_agent's turn loop: raw_reasoning / raw_content, then one copy per reasoning history key
+        out = {"role": "assistant"}
+        reasoning = ta._extract_reasoning_text(msg)
+        content = ta._normalize_message_content(msg.get("content", ""))
+        if ta._contains_tool_call_markup(reasoning, content):
+            reasoning, content = ta._strip_tool_call_markup(reasoning), ta._strip_tool_call_markup(content)
+        for key in ta._reasoning_history_keys() if reasoning else ():
+            out[key] = reasoning
+        if content:
+            out["content"] = content
+        out["tool_calls"] = copy.deepcopy(msg["tool_calls"])
+        return out
+
+    def turn(agent, reply: dict, message: dict | None = None, new_game: Path | None = None) -> dict:
+        queue.append(reply)
+        ta.ToolAgent._chat_completion(agent, [], tools=[])
+        if new_game is not None:
+            ta.ToolAgent._ensure_session(agent, new_game)
+        hist: list = []
+        ta.ToolAgent._append_context_message(agent, hist, stored(reply) if message is None else message)
+        return hist[-1]
+
+    agent = ta.ToolAgent(dispatch_index=0)
+    (scratch / "rawhist").mkdir(parents=True, exist_ok=True)
+    ta.ToolAgent._ensure_session(agent, scratch / "rawhist" / "ar25-0c556536_p0_tool_runtime_state.json")
+    wrapper = ta.ToolAgent._chat_completion
+    inner, queue = wrapper.__wrapped__, []
+    wrapper.__wrapped__ = lambda self, *a, **k: types.SimpleNamespace(
+        message=copy.deepcopy(queue.pop(0)), usage={}, finish_reason="tool_calls")
+    before = dict(rh.STATS)
+    try:
+        restored = turn(agent, raw)
+        stub = turn(agent, raw, {"role": "assistant", "content": ta._DEGENERATE_CONTENT_STUB})
+        markup_reply = dict(raw, content='<tool_call>{"name": "python", "arguments": {}}</tool_call>')
+        markup = turn(agent, markup_reply)
+        new_game = turn(agent, raw, new_game=scratch / "rawhist" / "bp35-0a0ad940_p0_tool_runtime_state.json")
+        tool_msg = {"role": "tool", "tool_call_id": "c1", "content": "  result\n\n"}
+        hist: list = []
+        queue.append(raw)
+        ta.ToolAgent._chat_completion(agent, [], tools=[])
+        ta.ToolAgent._append_context_message(agent, hist, dict(tool_msg))
+        tool_untouched = hist[-1] == tool_msg and rh.RAW_KEY in agent.__dict__
+    finally:
+        wrapper.__wrapped__ = inner
+    key = ta._reasoning_history_keys()[0]
+    return {
+        "keys": list(ta._reasoning_history_keys()),
+        "normalized_differs": stored(raw)[key] != "\nThe block is at (3,4).\n\nRIGHT moves it 3 cells.\n",
+        "restored": restored.get(key) == "\nThe block is at (3,4).\n\nRIGHT moves it 3 cells.\n"
+                    and restored.get("content") == raw["content"] and restored["tool_calls"] == raw["tool_calls"],
+        "stub_kept": stub == {"role": "assistant", "content": ta._DEGENERATE_CONTENT_STUB},
+        "markup_kept": markup == stored(markup_reply),
+        "new_game_kept": new_game == stored(raw),
+        "tool_untouched": tool_untouched,
+        "stats": {k: rh.STATS[k] - before[k] for k in ("replies", "assistant_appends", "fields_restored",
+                                                        "markup_skipped", "errors")},
+        "last_error": rh.STATS["last_error"],
+    }
 
 
 def compaction_live(ta, scratch: Path) -> dict:
@@ -906,11 +1057,33 @@ def check_execution(res: dict, arm: str, profile: str, levers: tuple[str, ...], 
         ok(sx["pump_admits_deep"], "the gate's own _pump admits the higher-index waiting game")
         ok(sx["stats"]["errors"] == 0 and sx["stats"]["priced"] > 0,
            f"no fallbacks to Franzen's value ({sx['stats']['last_error'] or 'none'}), {sx['stats']['priced']} priced")
+    rh = res["rawhist"]
+    ok(rh["harness_builds"], "the turn loop still stores replies through _extract_reasoning_text and "
+                             "_normalize_message_content (what lever rawhist inverts)")
+    if "rawhist" not in levers:
+        ok(not rh["installed"] and not rh["qualname"].startswith("raw_history"),
+           "raw history is not installed (history keeps the normalized replies)")
+    else:
+        ok(rh["installed"] and rh["qualname"].startswith("raw_history"), "raw history wraps the real ToolAgent chat call")
+        ok(rh["keys"] == ["reasoning_content"] and rh["normalized_differs"],
+           f"the harness stores reasoning under {rh['keys']} and its normalizer changes the reply (blank lines, tags)")
+        ok(rh["restored"], "a reply goes into history as the server sent it: blank lines and padding kept, think tags "
+                           "removed, tool calls untouched")
+        ok(rh["stub_kept"] and rh["markup_kept"],
+           "a stub stored in place of the reply, and a reply whose tool-call markup was stripped, are left alone")
+        ok(rh["new_game_kept"] and rh["tool_untouched"],
+           "a new game drops a pending reply; tool messages pass untouched and do not consume it")
+        ok(rh["stats"] == {"replies": 5, "assistant_appends": 3, "fields_restored": 2, "markup_skipped": 1, "errors": 0},
+           f"lever counters {rh['stats']} ({rh['last_error'] or 'no errors'})")
     sm = res["solvedmem"]
     if "solvedmem" not in levers:
         ok(not sm["installed"] and not sm["qualname"].startswith("solved_levels"),
            "solved-level memory is not installed (ToolAgent unwrapped)")
+        ok("richmem" not in levers, "lever richmem needs solvedmem")
+        ok("seednotes" not in levers, "lever seednotes needs solvedmem")
         return
+    ok(sm["ask_kind"] == ("rich" if "richmem" in levers else "plain"),
+       f"the level-up ask is the {'structured (richmem)' if 'richmem' in levers else 'plain'} one ({sm['ask_kind']})")
     ok(sm["installed"] and sm["qualname"].startswith("solved_levels"), "solved-level memory wraps the real ToolAgent")
     ok(sm["record"] == {"level": 1, "n_actions": 5, "attempt": ["DOWN", "RIGHT"]},
        f"level-up through the real prompt builder records level 1: 5 actions, winning attempt after the RESET {sm['record']}")
@@ -918,7 +1091,11 @@ def check_execution(res: dict, arm: str, profile: str, levers: tuple[str, ...], 
     ok(sm["rule_captured"], "the rule is captured from the reply's reasoning and saved to the game's records file")
     ok(sm["per_game_file"], "records go to <game>_solved_levels.json with this game's own applied count (v1 shared one file)")
     ok(sm["no_second_ask"], "no second ask once the rule is in")
-    ok(sm["untouched_before_eviction"], "system prompt untouched until an eviction (no extra prefill)")
+    ok(sm["start_seeded"] if "seednotes" in levers else sm["start_base"],
+       "the game's first request carries " + ("the seed lessons after the base prompt" if "seednotes" in levers
+                                              else "the base system prompt, unchanged"))
+    ok(sm["untouched_before_eviction"], "system prompt untouched after the first request until an eviction "
+                                        "(no extra prefill)")
     ok(sm["evicted"] and sm["pinned"] and sm["fits"],
        "the real trimmer's eviction pins the block (rule + winning attempt) and the request still fits the budget")
     ok(sm["applied_once"], "a later trim with nothing new does not re-apply the block")
@@ -936,6 +1113,22 @@ def check_execution(res: dict, arm: str, profile: str, levers: tuple[str, ...], 
         ok(not nt["a_sees"] and not nt["a2_sees"],
            "a game never sees its own lessons, nor those of its other pass (the rerun plays each game once)")
         ok(nt["errors"] == 0, f"no swallowed errors ({nt['last_error'] or 'none'})")
+    sn = res["seednotes"]
+    if "seednotes" not in levers:
+        ok(sn["loaded"] == 0 and not any(g["header"] or g["starts"] for g in sn["games"].values()),
+           "seed lessons are off: none loaded, no seed block at a game's start")
+        return
+    ok("notes" in levers, "lever seednotes needs notes")
+    new, own = sn["games"]["zz99"], sn["games"][sn["own"]]
+    ok(sn["loaded"] >= sn["keep"], f"the mounted dataset's seed_lessons.json loads ({sn['loaded']} seeds)")
+    ok(new["header"] and new["shown"] == new["expected"] and len(new["shown"]) == sn["keep"],
+       f"a new game code's first request carries the first {sn['keep']} seeds")
+    ok(own["shown"] == own["expected"] and sn["first_seed"] not in own["shown"],
+       f"a game never sees a seed written on its own code ({sn['own']} misses the first seed)")
+    ok(all(g["starts"] == 1 and g["starts_with_base"] and g["kept_next_turn"] and g["kept_in_pin"]
+           for g in (new, own)),
+       "seeds go in once, after the base prompt; the next turn leaves the prompt alone and the eviction pin keeps them")
+    ok(sn["errors"] == 0, f"no swallowed errors ({sn['last_error'] or 'none'})")
 
 
 # ------------------------------------------------------------------------- 7. solvedmem unit tests
@@ -958,6 +1151,29 @@ def solvedmem_unit_tests() -> None:
        == "- goal: reach the exit door - LEFT pushes crates", "find_rule: bulleted rule stops at the blank line")
     ok(sl.find_rule(f"Rule for level 3: {rule}", 4) is None and sl.find_rule("Rule for level 4: short", 4) is None,
        "find_rule: wrong level or a too-short rule is not captured")
+    # lever richmem: a long first line no longer ends the rule, and the cap is RICH_RULE_CHARS
+    head = "Goal: cover the yellow target with the piece and its reflections; SPACE cycles the active object"
+    tail = ["Plan that won: H-line DOWN x2, V-line RIGHT x9, piece UP x6.", "Applies whenever a mirror line is present."]
+    multi = f"Rule for level 2: {head}\n{tail[0]}\n{tail[1]}\n\nNow acting on level 3."
+    lesson = f"Rule for level 2: {head}\n{tail[0]}\nGeneral lesson: plan offline before acting"
+    huge = "Rule for level 5: " + "word " * 500
+    plain = (sl.find_rule(multi, 2), len(sl.find_rule(huge, 5)))
+    os.environ[sl.RICH_ENV] = "1"
+    try:
+        rich = (sl.find_rule(multi, 2), sl.find_rule(lesson, 2), len(sl.find_rule(huge, 5)),
+                sl.find_rule(f"thinking...\nRule for level 3: {rule}\nnext", 3))
+    finally:
+        os.environ.pop(sl.RICH_ENV)
+    ok(plain[0] == head and plain[1] == sl.RULE_CHARS, "find_rule (richmem off): a long first line is the whole rule, "
+                                                       f"cut at {sl.RULE_CHARS}")
+    ok(rich[0] == " ".join([head, *tail]), "find_rule (richmem on): the following lines are kept, up to the blank line")
+    ok(rich[1] == f"{head} {tail[0]}", "find_rule (richmem on): the 'General lesson:' line is not part of the rule")
+    ok(rich[2] == sl.RICH_RULE_CHARS and rich[3] == f"{rule} next",
+       f"find_rule (richmem on): cut at {sl.RICH_RULE_CHARS}; without a blank line the next line runs on "
+       "(why richmem wants rawhist)")
+    ok(sl.RICH_ASK.format(level=4).startswith("\n\nLEVEL 4 SOLVED.") and "'Rule for level 4:'" in sl.RICH_ASK.format(level=4)
+       and sl.RICH_ASK.endswith("It is kept for the rest of the game."),
+       "RICH_ASK names the level's rule header and ends like ASK (the notes ask follows it)")
     frame = lambda lv: types_ns(level=lv)  # noqa: E731
     entry = lambda a, lv: types_ns(action=a, frame=frame(lv))  # noqa: E731
     hist = [entry("", 1), entry("A", 1), entry("RESET", 1), entry("B", 1), entry("C", 2), entry("D", 2), entry("E", 3)]
@@ -973,6 +1189,29 @@ def solvedmem_unit_tests() -> None:
     ok(sl.render_block([]) == "", "render_block: nothing to pin, empty block")
     ok(sl.records_file_name(Path("artifacts/tu93-0768757b_p0_tool_runtime_state.json")) == "tu93-0768757b_p0_solved_levels.json",
        "records_file_name: one file per game in the shared artifacts dir")
+
+
+def seednotes_unit_tests() -> None:
+    import seed_lessons
+
+    print("\n== seednotes: the dataset")
+    folder = bn.LEVER_DATASET_DIRS[bn.SEED_DATASET]
+    path = folder / seed_lessons.OUT_FILE
+    ok(path.is_file(), f"{path.relative_to(REPO_ROOT)} exists (seed_lessons.py --write)")
+    if not path.is_file():
+        return
+    lessons = json.loads(path.read_text(encoding="utf-8"))["lessons"]
+    ok(len(lessons) >= 6 and all(30 <= len(l["text"]) < seed_lessons.CUT for l in lessons)
+       and all(l["games"] and all(re.fullmatch(r"[a-z0-9]{4}", g) for g in l["games"]) for l in lessons),
+       f"{len(lessons)} seeds, each a whole lesson (under the {seed_lessons.CUT}-char cut) with the game codes behind it")
+    meta = json.loads((folder / "dataset-metadata.json").read_text(encoding="utf-8"))
+    ok(meta["id"] == bn.SEED_DATASET and sorted(p.name for p in folder.iterdir()) == ["dataset-metadata.json", path.name],
+       f"the folder uploads as {bn.SEED_DATASET} and holds only the seeds and the metadata")
+    if all((seed_lessons.TRACES / r / "lessons.jsonl").is_file() for r in seed_lessons.RUNS):
+        ok(path.read_text(encoding="utf-8") == seed_lessons.render(seed_lessons.select(seed_lessons.load())),
+           "seed_lessons.json is exactly seed_lessons.py's output over the harvested lessons")
+    else:
+        print("  skip  reproducibility (no harvested lessons.jsonl under data/run_traces)")
 
 
 def compaction_unit_tests() -> None:
@@ -1168,6 +1407,7 @@ def main() -> int:
     SCRATCH.mkdir(exist_ok=True)
     bundle_matches_stock()
     solvedmem_unit_tests()
+    seednotes_unit_tests()
     compaction_unit_tests()
     schedidx_unit_tests()
     lever_selftest()

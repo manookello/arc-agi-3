@@ -51,6 +51,8 @@ foreach ($k in $meta.kernel_sources)  { $probes += ,@("kernel $k",  { param($s) 
 $failed = $false
 foreach ($p in $probes) {
     $out = (& $p[1] $p[2] 2>&1 | Out-String)
+    # a paginated listing starts with a random page token, which can contain "403" (2026-10-11: "...U4403aJT...")
+    $out = (($out -split "`n") | Where-Object { $_ -notmatch "^Next Page Token = " }) -join "`n"
     $bad = ($LASTEXITCODE -ne 0) -or ($out -match "403|404|Forbidden|Not Found|not found|Permission")
     if ($bad) {
         $failed = $true
