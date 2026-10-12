@@ -446,6 +446,87 @@ and notes alone read 51.08. The base's 52.86 is the high draw of the family, so 
 ~1-2 points behind. Prompt-text levers (rules, lessons, seeds) have not moved levels at equal tokens in any run,
 consistent with `why-levers-fail`.
 
+## In-run levers re-checked -- NOT BUILT, 2026-10-12 (no GPU)
+
+**Question.** The user asked for more, open-minded strategies. Two in-run ideas came out of the sched+notes and seed
+logs:
+- **Stretch-aware gate.** Thinking stretches (tokens between two actions) of >= 12K are 7% of stretches and ~1/3 of
+  tokens. A level clear follows within 10 actions after only 3-4% of them, against 16-17% after stretches < 4K. In 6
+  request logs they are not loops: a median of 8 python calls in a row, no repeated text, rarely a reply at the 12K
+  cap. The idea was to let the gate move a game in a long stretch down the queue, instead of waiting for a trim.
+- **Fill the GPU.** Running streams fall from 9.5 (hours 0-2, ~700 tok/s) to 7.5-8 (hours 3-7, ~620 tok/s), with no
+  SGLang queue. Franzen's gate holds a slot through python and env work. Overbooking the gate looked worth ~5% of
+  tokens.
+
+**Check.** `forward_yield.py`, on 700 game-runs from the 9 rerun-profile runs.
+
+1. *The stretch signal is confounded with tokens on the level.* At equal tokens on the level, a game deep in a
+   stretch banks about the same in its next 20-80K tokens as one that just acted:
+
+   | tokens on level | next 40K tokens, stretch 0-4K | 12-24K | 24K+ |
+   |---|---|---|---|
+   | 10-30K | 12.5 points | 13.7 | 13.1 |
+   | 30-60K | 11.1 | 11.7 | 12.0 |
+   | 60-120K | 11.8 | 9.5 | 8.6 |
+
+   Only past 60K on a level is there a modest drop, where schedidx's own value is already low. The replay already
+   priced early handover by value (`--ideas`: -0.1 to -1.3). The 3-4% vs 16-17% was the s effect plus a window
+   counted in actions.
+2. *More tokens are worth little.* Unfinished game-runs banked 0-0.8 score in their last 5% of tokens (mean ~0.2) and
+   0.2-1.2 in their last 10%. So +5% throughput buys ~0.2-0.5, far under the ~2.5 se of a 4-pass run. Running fill
+   also competes with the KV pool once contexts pass ~85K (`longhist`).
+
+**Also closed (10-10, above):** the GPTQ-ARC expert overlay only fits the NVFP4 checkpoint.
+
+**What it means.** The runs are saturated on capability: the unfinished games sit on levels that more tokens, better
+ordering or more text do not clear. Allocation (schedidx) took what scheduling had. The remaining decisions are
+outside the run: the two final picks, and whether to merge before Oct 26.
+
+## Lever `temp10` -- pre-registered 2026-10-12, before any push
+
+**What.** The user asked how to make the model itself play better, with training and new models ruled out.
+- What it sees, how much it thinks, its memory, its tools and its scheduling have all been measured here.
+- Its sampling never has been. Corvid's `analyzer-temp-03` (0.6 -> 0.3, 09-16) was cancelled before it ran.
+- The Qwen3.8-Flash-Next model card recommends temperature **1.0**, top_p 0.95, top_k 20 for thinking mode, and 0.7
+  for non-thinking mode. Franzen runs **0.7** (code default 0.6) with thinking on, and his write-ups give no reason.
+- Lever `temp10` sets `LOCAL_ANALYZER_TEMPERATURE=1.0` in the setup env, merged last. Nothing else moves.
+- Arm `sched-notes-temp10` = sched+notes + temp10. Its rerun4 notebook differs from sched+notes rerun4 in that one env
+  line, plus the banner and a comment.
+- Validated PASS (submit and rerun4). The validator now expects the arm's own temperature, 0.7 elsewhere. The push dry
+  run passed.
+
+**Why it might help.** The losses are lottery levels the model sometimes clears. The model card's sampling is what
+the model was tuned to think with, and more varied hypotheses may find a mechanic that 0.7 keeps circling past.
+
+**Why it may not.**
+- Higher temperature lowers MTP draft acceptance, so decode tok/s falls; extra tokens are worth little (above), so
+  this costs ~0.5 at most.
+- More malformed tool calls or code errors are possible.
+- Sampling changes rarely move agent benchmarks by more than a few points. Prior: neutral, small either way.
+
+**Read, in order:**
+1. *Health.* 100 of 100 game-runs play.
+   - MTP accept length and decode tok/s are reported against sched+notes (2.69 / 658). A drop is expected, and it
+     confirms the temperature reached the server.
+   - Prefix reuse is unchanged (+-0.5 pp).
+2. *Mechanism.*
+   - The banner names `temp10`.
+   - `tool_errors.py` on 2 request logs: the python-error rate is within 2x of sched+notes.
+3. *Outcome, on score, against B = 52.86 (sched+notes)*, with the se of a 4-pass difference ~2.5:
+   - **KEEP at >= 55.5**;
+   - **DROP at <= 50.5**;
+   - in between, not established, and sched+notes stays the candidate.
+   - Reported alongside: equal-token levels (`equal_tokens.py`), and the family's later 4-pass runs (seed 51.10,
+     richmem 50.36) for context, since 52.86 looks like the high draw.
+
+**Run.** Pushed 2026-10-12 at the user's request **as amosokello451** (not nancyadhiambo):
+`amosokello451/franzen-sched-notes-temp10-rerun4` v1, RUNNING, Save & Run only, not submitted.
+- Staged in `kaggle_submission_franzen/_push_amos/`. The notebook is byte-identical to the build; the metadata id names
+  amosokello451.
+- The pulled metadata shows every source attached, GPU on, internet off, RTX PRO 6000.
+- Read it with amosokello451's token (`D:\kaggle_creds_amos\token.txt`). Pull to
+  `data/run_traces/franzen_sched_notes_temp10_rerun4_v1`.
+
 ## Levers `brief` + `checkplan` -- pre-registered 2026-10-08, before any push
 
 **What and why.** These come from the user's 10-08 idea review: Csaky's adaptive thinking, plus the "checked

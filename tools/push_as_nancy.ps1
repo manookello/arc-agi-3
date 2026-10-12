@@ -14,11 +14,18 @@
 #             launched an unplanned GPU run, because that notebook's metadata already named
 #             nancyadhiambo.
 
-param([Parameter(Mandatory = $true)][string]$Dir, [switch]$DryRun)
+#   -Account / -TokenFile   push as another account. The kernel-metadata.json id must name that account.
+#             -TokenFile none drops KAGGLE_API_TOKEN for this process and uses the CLI's own login
+#             (~\.kaggle\credentials.json, OAuth). On 2026-10-12 that was the user's amosokello451, while the
+#             user-level KAGGLE_API_TOKEN and even ~\.kaggle\access_token.amosokello451.bak authenticated as
+#             nancyadhiambo. The username check below catches any such mix-up before a push.
+
+param([Parameter(Mandatory = $true)][string]$Dir, [switch]$DryRun,
+      [string]$Account = "nancyadhiambo", [string]$TokenFile = "D:\kaggle_creds_nancy\token.txt")
 
 $ErrorActionPreference = "Continue"
-$tokenFile = "D:\kaggle_creds_nancy\token.txt"
-$expected = "nancyadhiambo"
+$tokenFile = $TokenFile
+$expected = $Account
 $here = (Resolve-Path (Join-Path (Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)) $Dir) -ErrorAction SilentlyContinue)
 if (-not $here -or -not (Test-Path (Join-Path $here "kernel-metadata.json"))) {
     Write-Host "ABORT: no kernel-metadata.json under $Dir"; exit 1
@@ -28,10 +35,15 @@ if ((Get-Content (Join-Path $here "kernel-metadata.json") -Raw | ConvertFrom-Jso
     Write-Host "ABORT: kernel-metadata.json id is not under $expected"; exit 1
 }
 
-if (-not (Test-Path $tokenFile)) { Write-Host "ABORT: no token at $tokenFile"; exit 1 }
-# The file may hold more than one token, one per line (2026-09-28 it held two, both valid for
-# nancyadhiambo). Reading it as one string sent both in a single header and the CLI died -- use the first.
-$env:KAGGLE_API_TOKEN = ((Get-Content $tokenFile) | Where-Object { $_.Trim() } | Select-Object -First 1).Trim()
+if (-not $tokenFile -or $tokenFile -eq "none") {
+    # `powershell -File` drops an empty-string argument, so "none" is the spelling that survives the command line
+    Remove-Item Env:KAGGLE_API_TOKEN -ErrorAction SilentlyContinue
+} else {
+    if (-not (Test-Path $tokenFile)) { Write-Host "ABORT: no token at $tokenFile"; exit 1 }
+    # The file may hold more than one token, one per line (2026-09-28 it held two, both valid for
+    # nancyadhiambo). Reading it as one string sent both in a single header and the CLI died -- use the first.
+    $env:KAGGLE_API_TOKEN = ((Get-Content $tokenFile) | Where-Object { $_.Trim() } | Select-Object -First 1).Trim()
+}
 
 $config = (kaggle config view | Out-String)
 if ($config -notmatch "username:\s*$expected") {

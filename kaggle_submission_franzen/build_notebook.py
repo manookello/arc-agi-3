@@ -131,6 +131,9 @@ LEVER_SPECS: dict[str, dict] = {
     # Needs notes
     "seednotes": {"patch": "levers.patch", "env": {"ARC3_SEED_NOTES_DIR": f"/kaggle/input/datasets/{SEED_DATASET}"},
                   "dataset": SEED_DATASET},
+    # 2026-10-12: the model card's thinking-mode sampling (temperature 1.0, top_p 0.95, top_k 20); upstream runs 0.7,
+    # the card's non-thinking value. The one model-side setting never measured here (Corvid's temp-03 was cancelled)
+    "temp10": {"env": {"LOCAL_ANALYZER_TEMPERATURE": "1.0"}},
 }
 ARMS: dict[str, tuple[str, ...]] = {
     "baseline": (),
@@ -154,6 +157,8 @@ ARMS: dict[str, tuple[str, ...]] = {
     # seeded lessons on whichever of the two bases the richmem run keeps
     "sched-notes-seed": ("solvedmem", "truthfix", "schedidx", "notes", "seednotes"),
     "sched-notes-rawhist-richmem-seed": ("solvedmem", "truthfix", "schedidx", "notes", "rawhist", "richmem", "seednotes"),
+    # the shipping candidate at the model card's thinking temperature
+    "sched-notes-temp10": ("solvedmem", "truthfix", "schedidx", "notes", "temp10"),
 }
 
 # The scored-rerun branch of cell 16, and the rest of the solver contract. Every arm and profile keeps

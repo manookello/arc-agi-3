@@ -921,8 +921,10 @@ def check_execution(res: dict, arm: str, profile: str, levers: tuple[str, ...], 
     ok(drain > 0 and kept >= 56 * 1024,
        f"history fills to ~{budget // 1024}K and a trim drains to ~{kept // 1024}K (upstream: ~115K -> ~57K)")
     ok(res["streams"] == streams, f"priority gate admits {res['streams']} streams (expected {streams})")
-    ok(res["yield_tokens"] == 2048 and res["temperature"] == 0.7,
-       f"yield every {res['yield_tokens']} generated tokens, temperature {res['temperature']}")
+    # the harness reads its sampling temperature at import: upstream's 0.7 unless a lever sets it
+    temperature = float(env.get("LOCAL_ANALYZER_TEMPERATURE", 0.7))
+    ok(res["yield_tokens"] == 2048 and res["temperature"] == temperature,
+       f"yield every {res['yield_tokens']} generated tokens, temperature {res['temperature']} (expected {temperature})")
     wrong = {k: (res["env"].get(k), v) for k, v in env.items() if res["env"].get(k) != v}
     ok(not wrong, f"lever env exported as specified {wrong or ''}".rstrip())
     unread = sorted(set(res["unread_env"]) - NOT_HARNESS_KEYS)

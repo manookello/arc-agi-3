@@ -239,11 +239,15 @@ parallel:
     - RESULT 2026-10-12: NOT ESTABLISHED, not shipped. 51.10 / 106.8 levels vs 52.86, -3.8 levels at equal tokens.
       It fired fully (12 seeds, 100/100 starts), but level 1 got no cheaper (x1.08 tokens). Lever counters are
       process-global: take the max over `_solved_levels.json` files, never the sum.
+  - Lever `temp10` (2026-10-12, env only: `LOCAL_ANALYZER_TEMPERATURE=1.0`, the model card's thinking-mode value;
+    Franzen runs 0.7). Arm `sched-notes-temp10`, pre-registered in the run archive against 52.86. Sampling is the one
+    model-side setting never measured here. The validator expects each arm's own temperature.
   - The schedidx table refit on 14 newer passes (`level_costs.py --with-new`, `scheduler_replay.py --refit`) LOST
     0.5-1.5 in every replay world. The shipped table stays.
   - Free analysis tools (run on `data/run_traces/<run>`): `serve_stats.py` (prefix reuse, throughput, pool),
     `batch_scaling.py` (tok/s vs running streams: saturated at ~700 at 8-10), `level_curve.py` (levels
-    per 15 min), `context_trace.py` / `resume_profile.py` / `tool_profile.py` (per-game request logs:
+    per 15 min), `forward_yield.py` (what a game's next tokens bank, by tokens on the level and stretch length; and
+    what the last 5-10% of tokens bought: ~0.2-0.5 score, so throughput and long-stretch gate levers are closed), `context_trace.py` / `resume_profile.py` / `tool_profile.py` (per-game request logs:
     evictions, context composition, tool errors), `compaction_replay.py` (real evictions with vs without the
     lever). `tools/kaggle_quota.py` prints the GPU quota and its refresh time. Pull only what you need with
     `--file-pattern`; a game's request log is ~100 MB.
