@@ -241,7 +241,9 @@ parallel:
       process-global: take the max over `_solved_levels.json` files, never the sum.
   - Lever `temp10` (2026-10-12, env only: `LOCAL_ANALYZER_TEMPERATURE=1.0`, the model card's thinking-mode value;
     Franzen runs 0.7). Arm `sched-notes-temp10`, pre-registered in the run archive against 52.86. Sampling is the one
-    model-side setting never measured here. The validator expects each arm's own temperature.
+    model-side setting never measured here. The validator expects each arm's own temperature. RESULT 2026-10-12
+    (pushed as amosokello451): DROP, 47.63 / 102.5 levels, -4.2 levels at equal tokens. It fired: MTP accept
+    2.69 -> 2.48. Keep 0.7.
   - The schedidx table refit on 14 newer passes (`level_costs.py --with-new`, `scheduler_replay.py --refit`) LOST
     0.5-1.5 in every replay world. The shipped table stays.
   - Free analysis tools (run on `data/run_traces/<run>`): `serve_stats.py` (prefix reuse, throughput, pool),

@@ -323,6 +323,31 @@ once, although the GPU quota read 60,303 of 21,600 s used (refresh 10-17). Save 
 
 sched+notes stays the shipping candidate, so lever `seednotes` goes on it (`sched-notes-seed`).
 
+**The user's confirmation run (2026-10-12): mechanism confirmed, outcome not.** `amosokello451/franzen-history-confirmation`
+(archived in `data/run_traces/history_confirmation_amos_v1`) re-ran the screen's change on the solvedmem base (no
+schedidx, no notes).
+- Four sequential 110-minute trials of the public 25, 25 in flight on 10 streams: control-29, candidate-29,
+  candidate-43, control-43 (ABBA, two sampling seeds).
+- The candidate keeps the model's raw reply text when normalization changed only whitespace.
+- All four trials were valid: 0 inference failures, 0 recovery checkpoints.
+
+| | control (29 / 43) | candidate (29 / 43) |
+|---|---|---|
+| score | 43.39 / 48.09 (mean 45.74) | 49.16 / 45.90 (mean 47.53) |
+| levels | 97 / 108 | 107 / 101 |
+| generated tokens | 3.99M / 3.96M | 4.28M / 4.25M (**+7.2%**) |
+| prefix reuse (serve.log by trial window) | 93.65 / 93.45% | 94.37 / 94.47% (+0.9 pp) |
+| uncached prefill | 9.92M / 9.41M | 8.11M / 7.59M (-19%) |
+| decode tok/s | 677 / 686 | 708 / 700 (+4.5%) |
+
+- *The mechanism holds.* The cache misses less, so the GPU spends less time re-reading history and generates ~7%
+  more tokens in the same time.
+- *The outcome is noise.* The two seeds disagree in sign: +5.76 / +10 levels, then -2.19 / -7 levels. Pooled per game
+  (50 pairs): levels +0.06 (t 0.2), score +1.79 (se 4.6, t 0.4). At equal tokens the seeds read +4 and -14 levels.
+- The screen's 42 -> 52 levels was a lucky pair. +7% tokens is worth ~0.3-0.7 score by `forward_yield.py`, which no run
+  we can afford resolves. rawhist is safe and slightly positive in expectation, but not a reason to change the final
+  picks.
+
 ## Scheduler table refit on the runs since 10-05 -- NOT ADOPTED, 2026-10-11 (no GPU)
 
 **Question.** schedidx's table was fitted on 9 passes (`level_costs.RUNS`). Since then, 14 more passes logged level
@@ -526,6 +551,34 @@ the model was tuned to think with, and more varied hypotheses may find a mechani
 - The pulled metadata shows every source attached, GPU on, internet off, RTX PRO 6000.
 - Read it with amosokello451's token (`D:\kaggle_creds_amos\token.txt`). Pull to
   `data/run_traces/franzen_sched_notes_temp10_rerun4_v1`.
+
+**RESULT (`franzen_sched_notes_temp10_rerun4_v1`, COMPLETE 2026-10-12 19:10, 8h12m): DROP. Temperature 1.0 is
+worse for this agent; 0.7 stays.**
+
+| | temp10 | sched+notes |
+|---|---|---|
+| score (per pass) | **47.63** (44.84 / 49.75 / 50.89 / 45.05) | 52.86 (54.24 / 56.14 / 51.09 / 49.98) |
+| levels per pass | 102.5 | 111.8 |
+| levels at equal tokens | 68.2 | 72.5 (**-4.2**) |
+| games won (of 100) | 33 | 38 |
+| MTP accept length / decode tok/s | 2.48 / 632 | 2.69 / 658 |
+| generated tokens | 16.63M | 17.31M (-4%) |
+| prefix reuse | 93.3% | 93.75% |
+| python errors (cn04 p2 + sp80 p1) | 30 of 150 tool results (20%) | 60 of 288 (21%) |
+
+1. *Health.* 100 of 100 played. Reuse -0.45 pp, inside the bar.
+2. *Mechanism.* It fired: MTP acceptance and decode speed fell as predicted, and the banner names temp10. The python
+   error rate is unchanged.
+3. *Outcome.* 47.63 <= 50.5, the DROP line: -5.2, about 2 se. It is also below every other run of the family (seed
+   51.10, richmem 50.36). Levels fell 4.2 at equal tokens, so the loss is policy, not the 4% throughput cost (which
+   is worth ~0.2-0.5 by `forward_yield.py`).
+   - The biggest per-game drops are tn36 (5.2 -> 0.8 levels), vc33 (7.0 -> 4.0), re86 (6.5 -> 5.2) and ar25 (8.0 -> 7.2).
+   - cd82 (5.0 -> 6.0) and ka59 (3.5 -> 5.0) rose.
+
+**Reading.** Sampling does matter here: the model card's thinking temperature cost ~5 points against Franzen's 0.7.
+The card's value suits single-shot benchmarks. A 100-turn agent compounds every sampled slip, so a cooler setting
+plays better. Whether below 0.7 helps is untested. 0.6 is too close to resolve in one run, and lower raises the
+repetition risk the card warns about.
 
 ## Levers `brief` + `checkplan` -- pre-registered 2026-10-08, before any push
 
