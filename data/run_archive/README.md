@@ -580,6 +580,114 @@ The card's value suits single-shot benchmarks. A 100-turn agent compounds every 
 plays better. Whether below 0.7 helps is untested. 0.6 is too close to resolve in one run, and lower raises the
 repetition risk the card warns about.
 
+## Lever `temp05` -- pre-registered 2026-10-12, before any push
+
+**What.** The other side of upstream's 0.7: `LOCAL_ANALYZER_TEMPERATURE=0.5`, env only. Arm `sched-notes-temp05`.
+- Its rerun4 notebook differs from sched+notes rerun4 in that one env line, plus the banner and a comment.
+- Validated PASS (submit and rerun4).
+- Staged for amosokello451 in `_push_amos/`; the push dry run passed.
+
+**Why.** Sampling is the only model-side setting that has moved the score here: 0.7 -> 1.0 cost 5.2 points and 9
+levels per pass. It is also game-agnostic, so a gain should carry to the hidden set, unlike a table priced on the
+public 25. If fewer sampled slips are what matters, cooler sampling helps further. 0.5 is the smallest step a single
+run can resolve.
+
+**Why it may not.** 0.7 may already sit near the optimum, since Franzen chose it over his code's 0.6. Lower
+temperatures make a thinking model repeat itself: Qwen warns against greedy decoding for that reason. A model that
+explores less may also stop finding mechanics on lottery levels.
+
+**Read, in order:**
+1. *Health.* 100 of 100 game-runs play.
+   - MTP accept length should RISE above sched+notes' 2.69, the mirror of temp10's fall; that confirms it fired.
+   - Prefix reuse unchanged (+-0.5 pp).
+2. *Repetition check.* Long stretches (>= 12K tokens) stay within 1.5x of sched+notes' share of tokens (33.5%,
+   `where_points_go`-style). The python error rate stays within 2x.
+3. *Outcome, against B = 52.86*, with the se of a 4-pass difference ~2.5:
+   - **KEEP at >= 55.5**;
+   - **DROP at <= 50.5**;
+   - in between, not established, and sched+notes stays the candidate.
+   - Equal-token levels and the family's other runs (51.10, 50.36, 47.63) are reported alongside.
+
+## Lever `lean` -- pre-registered 2026-10-12, before any push
+
+**What.** The user asked for "less prompting the model". Measured first:
+- Every opener Franzen's harness builds ends with the same ten standing lines: the tool's globals, compact output,
+  how to diff frames, batch your actions, the tool-call format, MOUSE arguments.
+- All ten restate rules the system prompt already gives.
+- They were in all 609 openers sampled from six sched+notes game logs, ~1,400 characters (~430 tokens) each.
+- Because openers stay in history, in a full late-game request (~113K tokens) they were 13-15% of the context:
+  m0r0 16.2K, cn04 14.3K, re86 16.6K tokens. Old board images were another 12-17%, and the model's own reasoning
+  37-47%.
+- Franzen's own pruning switches (`ARC3_PRUNE_*`) cover nudges, resume prompts and dead stubs, not this block.
+
+**The lever.** `levers/lean_prompts.py`, switch `ARC3_LEAN_OPENERS`, in levers.patch.
+- It wraps `_build_user_prompt` innermost, installed before the other prompt levers.
+- A game's first opener (action_num 0) keeps everything. Every later opener drops the ten lines, matched exactly.
+  The facts stay: actions executed, state, valid actions, the level-up text, and the solved-level ask.
+- Cache-safe: an opener is shortened before it is ever sent.
+- The validator checks, in every arm, that all ten lines still occur in the patched harness's opener. Otherwise the
+  lever would silently remove nothing.
+- Arm `sched-notes-lean` = sched+notes + lean.
+
+**Why it might help.** It is longhist's benefit without longhist's cost. longhist kept +38% history and read +1.5
+levels at equal tokens, but it filled the KV pool and broke reuse. Lean keeps the same window and the same KV
+footprint, and fills ~12% more of it with the model's own reasoning and results. Trims come later and less often, so
+re-prefill falls slightly. The model also reads fewer repeated instructions.
+
+**Why it may not.** The reminders sit at the END of every request, closest to where the model answers. Without them,
+compliance may slip late in a game: full-board prints, wrong frame diffs, malformed tool calls. Every text change on
+this stack so far has been neutral. And more history (longhist) has bought little at equal tokens.
+
+**Read, in order:**
+1. *Health.* 100 of 100 game-runs play; prefix reuse unchanged (+-0.5 pp).
+2. *Mechanism.*
+   - The "lean openers:" log lines show lean openers in the thousands, ~10 lines removed each, and 0 errors.
+   - On 2 request logs, the standing lines are < 1% of a full late request (vs 13-15%), and the full request holds
+     more assistant turns than sched+notes' (m0r0 / cn04: 101 / 112 messages).
+3. *Compliance.*
+   - The python error rate stays within 1.5x of sched+notes' (21%), via `tool_errors.py` on the same 2 game-runs.
+   - Replies at the 12K output cap don't double.
+4. *Outcome, against B = 52.86*, with the se of a 4-pass difference ~2.5:
+   - **KEEP at >= 55.5**;
+   - **DROP at <= 50.5**;
+   - in between, not established.
+   - Equal-token levels and the family's other runs (51.10, 50.36, 47.63) are reported alongside.
+
+## 2-hour prompt screens -- pre-registered 2026-10-12, before any push
+
+**Why the change.** The user asked for more prompt engineering, and for ~2 h runs to save GPU hours. A rerun4 costs
+8.3 h, and nancyadhiambo's quota is 6 h/week (34,035 s used, refresh 10-17). The rerun4 rule above is superseded for
+lean before it ran. temp05 is shelved: it is env-only, and its likely effect is smaller than a 2-hour pair resolves.
+
+**Design.** A same-day pair in the eval profile (25 games x 120 min, 1 pass), pushed together on two accounts:
+- control `nancyadhiambo/franzen-solvedmem-truth-sched-notes-eval`;
+- treatment `amosokello451/franzen-sched-notes-lean-eval`.
+- Both validated PASS and both dry runs passed. The notebooks differ only in the lean lever.
+- No 2-hour number exists yet for the shipping config, so the control is needed.
+- The 120-min profile reads ~5 levels / ~3 points above the rerun regime and can misjudge levers that move tokens
+  between games. A prompt lever acts on what a level costs, and on totals the two regimes agree.
+
+**Noise.** The three older 120-min runs (baseline, solvedmem x2) gave 50.76 / 50.25 / 48.52 and 109 / 111 / 108
+levels: sd ~1.2 points and ~1.5 levels. Three runs pin an sd poorly, so assume up to ~2.5 per run. A pair difference
+then has an se of ~1.7-3.5 points, so one pair can only flag a gain of about +4 or more.
+
+**Read, in order:**
+1. *Health.* 25 of 25 game-runs play in both. Prefix reuse is within +-0.5 pp of each other.
+2. *Mechanism* (lean only). The "lean openers:" log lines show lean openers in the hundreds, ~10 lines removed each,
+   and 0 errors.
+3. *Compliance.* The python error rate stays within 1.5x of the control's, and replies at the 12K cap don't double.
+4. *Outcome.* d = lean - control, same day:
+   - **ADVANCE** (worth a confirming pair, or a ship decision) at d >= +4.0 points AND >= +3 levels;
+   - **DROP** at d <= 0;
+   - in between: inconclusive. Repeat the pair at most once, and only if no better prompt candidate is waiting.
+5. *Control reuse.* Later prompt screens reuse this control, so each costs one 2-hour run, until a second control
+   run lands more than ~3 points away from it. After that, every screen gets its own same-day control.
+
+**Pushed 2026-10-13: lean only** (`amosokello451/franzen-sched-notes-lean-eval` v1, RUNNING). The user approved
+the prompt arm alone, and the control was not pushed. Until a sched+notes-eval run exists, lean can only be read
+against the older 120-min runs (49.8 mean, 109.3 levels). Those lack schedidx and notes, so that read is an
+indication, not the pair rule.
+
 ## Levers `brief` + `checkplan` -- pre-registered 2026-10-08, before any push
 
 **What and why.** These come from the user's 10-08 idea review: Csaky's adaptive thinking, plus the "checked

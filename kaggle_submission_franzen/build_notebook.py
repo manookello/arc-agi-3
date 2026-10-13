@@ -134,6 +134,11 @@ LEVER_SPECS: dict[str, dict] = {
     # 2026-10-12: the model card's thinking-mode sampling (temperature 1.0, top_p 0.95, top_k 20); upstream runs 0.7,
     # the card's non-thinking value. The one model-side setting never measured here (Corvid's temp-03 was cancelled)
     "temp10": {"env": {"LOCAL_ANALYZER_TEMPERATURE": "1.0"}},
+    # 2026-10-12: temp10 DROPPED (47.63 vs 52.86, -4.2 levels at equal tokens), so the other side of upstream's 0.7
+    "temp05": {"env": {"LOCAL_ANALYZER_TEMPERATURE": "0.5"}},
+    # 2026-10-12, levers/lean_prompts.py: "less prompting". Ten standing tool rules repeated in every opener (all
+    # restating the system prompt) were 13-15% of a full late-game context; openers after a game's first drop them
+    "lean": {"patch": "levers.patch", "env": {"ARC3_LEAN_OPENERS": "1"}},
 }
 ARMS: dict[str, tuple[str, ...]] = {
     "baseline": (),
@@ -159,6 +164,8 @@ ARMS: dict[str, tuple[str, ...]] = {
     "sched-notes-rawhist-richmem-seed": ("solvedmem", "truthfix", "schedidx", "notes", "rawhist", "richmem", "seednotes"),
     # the shipping candidate at the model card's thinking temperature
     "sched-notes-temp10": ("solvedmem", "truthfix", "schedidx", "notes", "temp10"),
+    "sched-notes-temp05": ("solvedmem", "truthfix", "schedidx", "notes", "temp05"),
+    "sched-notes-lean": ("solvedmem", "truthfix", "schedidx", "notes", "lean"),
 }
 
 # The scored-rerun branch of cell 16, and the rest of the solver contract. Every arm and profile keeps

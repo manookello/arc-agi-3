@@ -31,6 +31,12 @@ LEVERS_HOOK = (
     "# kaggle_submission_franzen levers: each is inert unless its switch is on. Both wrap the trimmer, so the\n"
     "# order matters: compaction installs first (innermost) and solved-level memory last, so the pin is spliced\n"
     "# into the system prompt after the history has been compacted and drained.\n"
+    "# lever `lean` drops the standing tool rules from every opener after a game's first; it installs first, so it is\n"
+    "# the innermost opener wrapper and the lines other levers append are never candidates\n"
+    'if _get_env_bool("ARC3_LEAN_OPENERS", False):\n'
+    "    from inference.agent.lean_prompts import install as _install_lean_prompts\n"
+    "\n"
+    "    _install_lean_prompts(ToolAgent, log)\n"
     'if _get_env_bool("ARC3_EVICTION_COMPACTION", False):\n'
     "    from inference.agent.compaction import install as _install_compaction\n"
     "\n"
@@ -114,7 +120,8 @@ PATCHES: dict[str, dict] = {
                 "ARC3-Inference/inference/agent/priority_index.py": "levers/priority_index.py",
                 "ARC3-Inference/inference/agent/priority_index_table.json": "levers/priority_index_table.json",
                 "ARC3-Inference/inference/agent/plan_tools.py": "levers/plan_tools.py",
-                "ARC3-Inference/inference/agent/raw_history.py": "levers/raw_history.py"},
+                "ARC3-Inference/inference/agent/raw_history.py": "levers/raw_history.py",
+                "ARC3-Inference/inference/agent/lean_prompts.py": "levers/lean_prompts.py"},
         "append": {"ARC3-Inference/inference/agent/tool_agent.py": LEVERS_HOOK},
     },
     "truthfix.patch": {

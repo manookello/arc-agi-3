@@ -218,6 +218,8 @@ def child(nb_path: Path, scratch: Path) -> int:
         checkplan = checkplan_live(scratch)
     with contextlib.redirect_stdout(io.StringIO()):
         brief = brief_live(ta, scratch)
+    with contextlib.redirect_stdout(io.StringIO()):
+        lean = lean_live(ta, scratch, chain)
     schedidx = {"installed": bool(getattr(ta._PriorityGate, "_priority_index_installed", False)),
                 "qualname": ta._PriorityGate._snapshot_priority.__qualname__}
     if os.environ.get("ARC3_PRIORITY_INDEX") == "1":
@@ -258,6 +260,7 @@ def child(nb_path: Path, scratch: Path) -> int:
         "assay": assay,
         "checkplan": checkplan,
         "brief": brief,
+        "lean": lean,
         "notes": notes,
         "seednotes": seednotes,
         "rawhist": rawhist,
@@ -842,6 +845,52 @@ def brief_live(ta, scratch: Path) -> dict:
             "qualname": ta.ToolAgent._build_user_prompt.__qualname__, "stats": stats}
 
 
+def lean_live(ta, scratch: Path, chain: list[str]) -> dict:
+    """A game's first opener and a later one through the REAL prompt builder (every wrapper), plus the later one
+    through Franzen's own builder alone. Runs in every arm: the lever's exact lines must still occur in the patched
+    harness's opener, or the lever would silently remove nothing."""
+    import importlib.util
+
+    from inference.agent.runtime_state import Frame, HistoryEntry
+
+    try:
+        import inference.agent.lean_prompts as lp
+    except ImportError:                     # arms without levers.patch: read the line list from the lever source
+        spec = importlib.util.spec_from_file_location("lean_prompts_src", HERE / "levers" / "lean_prompts.py")
+        lp = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(lp)
+    grid = tuple(tuple(0 for _ in range(64)) for _ in range(64))
+    agent = ta.ToolAgent(dispatch_index=0)
+    ta.ToolAgent._ensure_session(agent, scratch / "lean_game" / "tr87-cd924810_p0_tool_runtime_state.json")
+    agent._history_messages = []
+    later = {"executed_count": 2, "executed_actions": ["UP", "MOUSE"], "gameplay_changed": True,
+             "board_changed": True, "level": 1}
+    kwargs = dict(valid_actions=["UP", "DOWN", "MOUSE"], current_frame=Frame(grid=grid, step=3, level=1),
+                  history_entries=[HistoryEntry("", Frame(grid=grid, step=0, level=1))])
+    first = ta.ToolAgent._build_user_prompt(agent, 0, **{**kwargs, "previous_step_summary": None})
+    second = ta.ToolAgent._build_user_prompt(agent, 3, **{**kwargs, "previous_step_summary": later})
+    base = ta.ToolAgent._build_user_prompt
+    while getattr(base, "__wrapped__", None) is not None:
+        base = base.__wrapped__
+    base_second = base(agent, 3, **{**kwargs, "previous_step_summary": later})
+    # Franzen's first opener says "Ground yourself..." where later ones say "Focus on what changed...", so the first
+    # opener is compared with his own first opener, not with all ten lines
+    base_first = base(agent, 0, **{**kwargs, "previous_step_summary": None})
+    first_lines, second_lines, base_lines = (set(p.split("\n")) for p in (first, second, base_second))
+    stats = dict(getattr(lp, "STATS", {})) if getattr(ta.ToolAgent, "_lean_openers_installed", False) else {}
+    return {"installed": bool(getattr(ta.ToolAgent, "_lean_openers_installed", False)),
+            "in_chain": any(q.startswith("lean_prompts") for q in chain),
+            "standing_in_base": [ln in base_lines for ln in lp.STANDING_LINES],
+            "first_has": sum(ln in first_lines for ln in lp.STANDING_LINES),
+            "first_expected": sum(ln in set(base_first.split("\n")) for ln in lp.STANDING_LINES),
+            "second_has": sum(ln in second_lines for ln in lp.STANDING_LINES),
+            "n_lines": len(lp.STANDING_LINES),
+            "second_dynamic": all(any(ln.startswith(p) for ln in second_lines)
+                                  for p in ("The code executed 2 actions", "Current state:", "Valid actions right now:")),
+            "chars": [len(base_second), len(second)],
+            "stats": {k: stats.get(k) for k in ("full_openers", "lean_openers", "lines_removed", "errors", "last_error")}}
+
+
 def truthfix_live(scratch: Path) -> dict:
     """Run the REAL sandbox (the patched bootstrap, in a child process) on the two failures `truthfix` targets.
     Runs in every arm: without the lever the old behaviour must reproduce (no note, the JSON TypeError).
@@ -1041,6 +1090,22 @@ def check_execution(res: dict, arm: str, profile: str, levers: tuple[str, ...], 
     ok(br["described"] == ("checkplan" in levers),
        f"the system prompt {'describes' if 'checkplan' in levers else 'does not describe'} the checkplan helpers")
     ok(br["stats"]["errors"] == 0, f"no swallowed errors in plan_tools ({br['stats']['last_error'] or 'none'})")
+    le = res["lean"]
+    ok(all(le["standing_in_base"]),
+       f"every standing line of lever lean occurs in the patched harness's opener {le['standing_in_base']}")
+    ok(le["first_has"] == le["first_expected"] >= le["n_lines"] - 1,
+       f"a game's first opener keeps its standing lines ({le['first_has']} of Franzen's {le['first_expected']})")
+    ok(le["second_dynamic"], "a later opener keeps its facts: actions executed, current state, valid actions")
+    if "lean" not in levers:
+        ok(not le["installed"] and not le["in_chain"] and le["second_has"] == le["n_lines"],
+           f"lean openers are off: a later opener repeats all {le['n_lines']} standing lines")
+    else:
+        ok(le["installed"] and le["in_chain"], "lean openers wrap the real prompt builder")
+        ok(le["second_has"] == 0 and le["chars"][0] - le["chars"][1] > 1200,
+           f"a later opener drops every standing line: {le['chars'][0]} -> {le['chars'][1]} chars")
+        st = le["stats"]
+        ok(st["errors"] == 0 and st["full_openers"] >= 1 and st["lean_openers"] >= 1
+           and st["lines_removed"] >= le["n_lines"], f"lean counters {st}")
     sx = res.get("schedidx", {})
     if "schedidx" not in levers:
         ok(not sx.get("installed") and not sx.get("qualname", "").startswith("priority_index"),

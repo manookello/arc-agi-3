@@ -244,6 +244,14 @@ parallel:
     model-side setting never measured here. The validator expects each arm's own temperature. RESULT 2026-10-12
     (pushed as amosokello451): DROP, 47.63 / 102.5 levels, -4.2 levels at equal tokens. It fired: MTP accept
     2.69 -> 2.48. Keep 0.7.
+  - Lever `lean` (2026-10-12, `levers/lean_prompts.py`, `ARC3_LEAN_OPENERS`): the user's "less prompting". Ten
+    standing tool rules that every opener repeats (all restating the system prompt) were 13-15% of a full late-game
+    context. Openers after a game's first drop them, cache-safe. The validator checks in every arm that the exact
+    lines still occur in the patched opener. Arm `sched-notes-lean`. A temperature 0.5 arm, `sched-notes-temp05`
+    (lever `temp05`), is built but shelved.
+  - 2-hour prompt screens (2026-10-12, the user's call, to save quota): new arms run in the `--eval` profile as a
+    same-day pair against `solvedmem-truth-sched-notes-eval` on the other account. A pair flags only gains of ~+4 or
+    more. Rule: "2-hour prompt screens" in the run archive README.
   - The schedidx table refit on 14 newer passes (`level_costs.py --with-new`, `scheduler_replay.py --refit`) LOST
     0.5-1.5 in every replay world. The shipped table stays.
   - Free analysis tools (run on `data/run_traces/<run>`): `serve_stats.py` (prefix reuse, throughput, pool),

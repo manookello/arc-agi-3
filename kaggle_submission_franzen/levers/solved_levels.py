@@ -422,6 +422,8 @@ def install(cls: type, log: Any = None) -> None:
             state["file"] = records_file_name(state_path)
 
     _build_user_prompt.__qualname__ = "solved_levels._build_user_prompt"
+    # so the validator can walk the builder's wrappers down to Franzen's own (lever `lean` sits underneath)
+    _build_user_prompt.__wrapped__ = inner_prompt
     _trim_messages_for_context.__qualname__ = "solved_levels._trim_messages_for_context"
     _trim_messages_for_context.__wrapped__ = inner_trim
     _ensure_session.__qualname__ = "solved_levels._ensure_session"
