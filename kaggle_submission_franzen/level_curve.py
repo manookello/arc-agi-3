@@ -41,14 +41,18 @@ def main() -> int:
     for arg in sys.argv[1:]:
         run = Path(arg)
         _, done = completions(run)
-        marks = [15, 30, 45, 60, 75, 90, 105, 120, 135]
+        # 15-min marks for the 2 h profiles; hourly marks for the long profile (500 min)
+        last = max((t for t, *_ in done), default=0.0)
+        step = 15 if last <= 150 else 60
+        marks = list(range(step, max(135, int(last // step + 1) * step) + 1, step))
         cum = [sum(1 for t, *_ in done if t <= m) for m in marks]
-        late = [(g, lv) for t, g, lv in done if t > 90]
+        late_from = 90 if step == 15 else marks[-1] - 120
+        late = [(g, lv) for t, g, lv in done if t > late_from]
         print(f"{run.name}: {len(done)} completions")
         print("  minute:  " + " ".join(f"{m:>4}" for m in marks))
         print("  levels:  " + " ".join(f"{c:>4}" for c in cum))
-        print("  per 15m: " + " ".join(f"{b - a:>4}" for a, b in zip([0] + cum, cum)))
-        print(f"  after minute 90: {len(late)} levels in {len({g for g, _ in late})} games: "
+        print(f"  per {step}m: " + " ".join(f"{b - a:>4}" for a, b in zip([0] + cum, cum)))
+        print(f"  after minute {late_from}: {len(late)} levels in {len({g for g, _ in late})} games: "
               + ", ".join(f"{g}->L{lv}" for g, lv in late))
     return 0
 

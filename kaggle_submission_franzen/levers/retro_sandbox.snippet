@@ -1,0 +1,170 @@
+        runtime_globals["action"] = action
+        # kaggle_submission_franzen lever `retro` (2026-10-15): the sandbox half of Retrodict's framework. action()
+        # passes each action dict's `expect` / `expect_level` to the host, which checks the board after that action
+        # and stops the batch at the first prediction that fails (stop_reason "prediction_mismatch"); here that stop
+        # becomes PredictionMismatchError, a BaseException like the harness's other refusals, so a model's
+        # `except Exception:` cannot swallow it and keep acting on the falsified belief. Four helpers cost no
+        # in-game action: board_objects() (C3 of the 2026-10-13 prompt audit: nodes carried only a boundary
+        # polygon, so 18% of replies parsed it and 15% scanned the ascii against the rules), cell_diff(),
+        # level_moves() and retrodict(step). retrodict is lever checkplan's assay(): interface cells (the 4-cell edge
+        # band, and cells that change on most moves under two kinds of action) never count as a mismatch.
+        # No docstrings below: this code lives inside the bootstrap's r-triple-double-quoted string.
+        class PredictionMismatchError(BaseException):
+            pass  # an action's board differed from its `expect`; the host skipped the rest of the batch
+
+        runtime_globals["PredictionMismatchError"] = PredictionMismatchError
+        _rt_plain_action = action
+
+        def action(actions):
+            result = _rt_plain_action(actions)
+            if isinstance(result, dict) and result.get("stop_reason") == "prediction_mismatch":
+                raise PredictionMismatchError(str(result.get("stop_detail") or "an expectation failed"))
+            return result
+
+        runtime_globals["action"] = action
+
+        _RT_PASS_BORDER = 4
+        _RT_COUNTER_SHARE = 0.6
+        _RT_COUNTER_MIN_MOVES = 5
+        _RT_SHOW = 6
+
+        def _rt_rows(board):
+            # a frame view, a newline-joined board string, or a list of row strings / cell lists
+            if board is None:
+                return []
+            if hasattr(board, "ascii"):
+                return str(board.ascii or "").splitlines()
+            if isinstance(board, str):
+                return board.splitlines()
+            return [row if isinstance(row, str) else "".join(str(cell) for cell in row) for row in board]
+
+        def board_objects(frame=None, colors=None, background=None):
+            # 4-connected same-colour objects with all their cells, ordered top-most then left-most. The most common
+            # colour is background unless `background` names one ("" keeps every colour); `colors` keeps only those.
+            rows = _rt_rows(runtime_globals.get("current_frame") if frame is None else frame)
+            if not rows:
+                return []
+            if background is None:
+                counts = {}
+                for row in rows:
+                    for ch in row:
+                        counts[ch] = counts.get(ch, 0) + 1
+                background = max(counts, key=counts.get)
+            keep = None if colors is None else set(colors)
+            height, seen, found = len(rows), set(), []
+            for r in range(height):
+                for c in range(len(rows[r])):
+                    ch = rows[r][c]
+                    if (r, c) in seen or ch == background or (keep is not None and ch not in keep):
+                        continue
+                    stack, cells = [(r, c)], []
+                    seen.add((r, c))
+                    while stack:
+                        y, x = stack.pop()
+                        cells.append((y, x))
+                        for ny, nx in ((y + 1, x), (y - 1, x), (y, x + 1), (y, x - 1)):
+                            if (0 <= ny < height and 0 <= nx < len(rows[ny]) and (ny, nx) not in seen
+                                    and rows[ny][nx] == ch):
+                                seen.add((ny, nx))
+                                stack.append((ny, nx))
+                    cells.sort()
+                    ys = [y for y, _ in cells]
+                    xs = [x for _, x in cells]
+                    found.append({"color": ch, "cells": cells, "bbox": (min(ys), min(xs), max(ys), max(xs)),
+                                  "size": len(cells),
+                                  "center": (round(sum(ys) / len(cells), 2), round(sum(xs) / len(cells), 2))})
+            found.sort(key=lambda obj: (obj["bbox"][0], obj["bbox"][1]))
+            return found
+
+        def cell_diff(before=None, after=None):
+            # changed cells as (row, col, old, new); defaults previous_frame -> current_frame
+            old = _rt_rows(runtime_globals.get("previous_frame") if before is None else before)
+            new = _rt_rows(runtime_globals.get("current_frame") if after is None else after)
+            if len(old) != len(new):
+                raise ValueError(f"cell_diff: the boards have {len(old)} and {len(new)} rows")
+            out = []
+            for r, (row_old, row_new) in enumerate(zip(old, new)):
+                if row_old != row_new:
+                    for c, (a, b) in enumerate(zip(row_old, row_new)):
+                        if a != b:
+                            out.append((r, c, a, b))
+            return out
+
+        def level_moves():
+            # this level's ordinary recorded moves: not the clearing move (its board is the next level), not RESET,
+            # not deaths
+            level = getattr(runtime_globals.get("current_frame"), "level", None)
+            return [t for t in (runtime_globals.get("transitions") or [])
+                    if t.before_frame is not None and t.after_frame is not None
+                    and t.before_frame.level == level and t.after_frame.level == level
+                    and str(t.action).strip().upper() != "RESET" and not (t.result or {}).get("game_over")]
+
+        def _rt_counters(moves):
+            # a counter changes on most moves AND changes the same way whatever the action (some (before, after)
+            # change of the cell came from two kinds of action), so a player flipping its own cells stays play area
+            counts, kinds_by_change, n = {}, {}, 0
+            for move in moves:
+                before, after = _rt_rows(move.before_frame), _rt_rows(move.after_frame)
+                if len(before) != len(after):
+                    continue
+                n += 1
+                kind = str(move.action).split("(")[0].strip().upper()
+                for r, (b_row, a_row) in enumerate(zip(before, after)):
+                    if b_row != a_row:
+                        for c, (x, y) in enumerate(zip(b_row, a_row)):
+                            if x != y:
+                                counts[(r, c)] = counts.get((r, c), 0) + 1
+                                kinds_by_change.setdefault((r, c, x, y), set()).add(kind)
+            if n < _RT_COUNTER_MIN_MOVES:
+                return set()
+            shared = {(r, c) for (r, c, _x, _y), kinds in kinds_by_change.items() if len(kinds) >= 2}
+            return {cell for cell, k in counts.items() if k >= _RT_COUNTER_SHARE * n and cell in shared}
+
+        def _rt_split(actual, pred, counters):
+            # (play-area mismatches, interface mismatches) as '(row,col) actual X predicted Y'
+            if len(actual) != len(pred):
+                return [f"predicted {len(pred)} rows, actual {len(actual)}"], []
+            play, iface = [], []
+            height = len(actual)
+            for r, (a_row, p_row) in enumerate(zip(actual, pred)):
+                if a_row == p_row:
+                    continue
+                if len(a_row) != len(p_row):
+                    play.append(f"row {r}: predicted {len(p_row)} cols, actual {len(a_row)}")
+                    continue
+                width = len(a_row)
+                for c, (a, p) in enumerate(zip(a_row, p_row)):
+                    if a == p:
+                        continue
+                    edge = (r < _RT_PASS_BORDER or r >= height - _RT_PASS_BORDER or c < _RT_PASS_BORDER
+                            or c >= width - _RT_PASS_BORDER)
+                    (iface if edge or (r, c) in counters else play).append(f"({r},{c}) actual {a} predicted {p}")
+            return play, iface
+
+        def retrodict(step, last=None):
+            # replay this level's recorded moves through the model's simulator step(board, action) -> board
+            moves_all = level_moves()
+            counters = _rt_counters(moves_all)
+            moves = moves_all[-int(last):] if last else moves_all
+            explained, iface_only, first = 0, 0, None
+            for i, move in enumerate(moves):
+                actual = _rt_rows(move.after_frame)
+                try:
+                    pred, err = _rt_rows(step(list(_rt_rows(move.before_frame)), move.action)), None
+                except Exception as exc:
+                    pred, err = None, f"step() raised {type(exc).__name__}: {exc}"
+                play, iface = ([err], []) if err else _rt_split(actual, pred, counters)
+                if not play:
+                    explained += 1
+                    iface_only += bool(iface)
+                elif first is None:
+                    first = {"move": i, "action": move.action, "mismatch": play[:_RT_SHOW]}
+            n = len(moves)
+            return {"moves": n, "explained": explained, "accuracy": round(explained / n, 3) if n else 0.0,
+                    "first_mismatch": first, "interface_only_differences": iface_only,
+                    "counter_cells": sorted(counters)[:_RT_SHOW], "counter_cell_count": len(counters)}
+
+        runtime_globals["board_objects"] = board_objects
+        runtime_globals["cell_diff"] = cell_diff
+        runtime_globals["level_moves"] = level_moves
+        runtime_globals["retrodict"] = retrodict

@@ -24,6 +24,8 @@ Every arm builds in two profiles. Neither touches the scored-rerun branch (asser
                          per-game stream share as eval. Franzen's live v3 does this at 4 passes (8 h). Our 120-min
                          eval matched its totals but not its per-game results (tn36 1/1/1/1 vs his 7/2/1/7), so
                          per-game claims need this profile. 2 passes is ~4.2 h with setup, inside the 6 h/week quota.
+  long    `<arm>-long/`  one pass of all 25 games for LONG_MINUTES, ~4x the eval's time per game: how far each game
+                         gets with time to spare (the user's 2026-10-16 call). A ceiling probe, not the rerun's regime.
 
 A lever changes the scored rerun in one of three ways (see LEVER_SPECS):
   env    keys merged into the harness setup env (cell 4) right before it is exported
@@ -77,9 +79,13 @@ PATCH_DIR = HERE / "patches"
 # same share on 10 streams is 25 x 48 / 10 = ~121 min of wall clock, so eval runs give each game what the
 # rerun does. Fixed across arms: it is the measuring instrument, not a lever.
 EVAL_MINUTES = 120
+# long profile (2026-10-16): the eval profile with as much of the 9 h notebook budget as fits. 500 min of play plus
+# ~15 min of server start ends before the soft stop at 8 h 50 min, which would otherwise cut the games mid-request
+LONG_MINUTES = 500
 # rerun profile: game-runs in flight = 25 x RERUN_PASSES (the rerun has ~110 on the same 10 streams)
 RERUN_PASSES = 2
-PROFILES = {"submit": "", "eval": "-eval", "rerun": "-rerun", "rerun4": "-rerun4"}  # profile -> dir/slug suffix
+PROFILES = {"submit": "", "eval": "-eval", "rerun": "-rerun", "rerun4": "-rerun4",  # profile -> dir/slug suffix
+            "long": "-long"}
 # Save & Run passes per crowded profile. rerun4 (2026-10-10) is Franzen's own live v3 setting: 100 game-runs in
 # flight (the scored rerun has ~110), 483 min each, ~8.3 h. Two passes of one notebook differed by 12 levels
 # (franzen_solvedmem_truth_plan_rerun_v1: 92 / 104), so 2 passes resolve only effects of ~8+ levels.
@@ -139,6 +145,15 @@ LEVER_SPECS: dict[str, dict] = {
     # 2026-10-12, levers/lean_prompts.py: "less prompting". Ten standing tool rules repeated in every opener (all
     # restating the system prompt) were 13-15% of a full late-game context; openers after a game's first drop them
     "lean": {"patch": "levers.patch", "env": {"ARC3_LEAN_OPENERS": "1"}},
+    # 2026-10-15, levers/retro.py + patches/retro.patch: Retrodict's framework (the user's call after reading its harness).
+    # Per-action `expect` that stops a batch at the first failed prediction, board_objects/cell_diff/level_moves/
+    # retrodict(step) in the sandbox, the audit's C1/C3/C4 prompt corrections plus its retrodict-predict-commit method,
+    # a play-area snap-back fact, and its escalation directive on levels past 60K tokens. Exclusive with assay/checkplan
+    "retro": {"patch": ["levers.patch", "retro.patch"], "env": {"ARC3_RETRO": "1"}},
+    # 2026-10-17, levers/solved_levels.py: the user's "persistent memory". Before a trim that would cut the current
+    # level's own first turns (32 of 85 levels in 18 rerun-profile game-runs; they cleared 17 of 32), the opener asks
+    # for 'Notes for level N:'; the newest notes join solvedmem's pin at the eviction. Needs solvedmem
+    "levelnotes": {"patch": "levers.patch", "env": {"ARC3_LEVEL_NOTES": "1"}},
 }
 ARMS: dict[str, tuple[str, ...]] = {
     "baseline": (),
@@ -166,6 +181,10 @@ ARMS: dict[str, tuple[str, ...]] = {
     "sched-notes-temp10": ("solvedmem", "truthfix", "schedidx", "notes", "temp10"),
     "sched-notes-temp05": ("solvedmem", "truthfix", "schedidx", "notes", "temp05"),
     "sched-notes-lean": ("solvedmem", "truthfix", "schedidx", "notes", "lean"),
+    # the shipping candidate adapted to Retrodict's framework
+    "sched-notes-retro": ("solvedmem", "truthfix", "schedidx", "notes", "retro"),
+    # 2026-10-17: retro drew 20.83 and schedidx's LB draws sit below the rest, so the base is notes without schedidx
+    "notes-levelnotes": ("solvedmem", "truthfix", "notes", "levelnotes"),
 }
 
 # The scored-rerun branch of cell 16, and the rest of the solver contract. Every arm and profile keeps
@@ -229,6 +248,11 @@ def profile_patches(arm: str, profile: str) -> list[tuple[str, str, str]]:
                    f"        # eval profile: {EVAL_MINUTES} min gives each of 25 games the rerun's ~48 stream-minutes per game\n"
                    f"        # (upstream demo: 25 min). Built by kaggle_submission_franzen/build_notebook.py.\n"
                    f"        bm.solver.max_runtime_s_per_game = {EVAL_MINUTES}*60\n")]
+    elif profile == "long":
+        timing = [("long-runtime", DEMO_RUNTIME_LINE,
+                   f"        # long profile: {LONG_MINUTES} min per game, ~4x the eval's, to see how far each game gets\n"
+                   f"        # (upstream demo: 25 min). Built by kaggle_submission_franzen/build_notebook.py.\n"
+                   f"        bm.solver.max_runtime_s_per_game = {LONG_MINUTES}*60\n")]
     else:
         passes = PASSES_BY_PROFILE[profile]
         timing = [("rerun-passes", PASSES_LINE,
@@ -500,8 +524,10 @@ def main() -> int:
     which.add_argument("--eval", action="store_true", help="build the eval profile (with --arm)")
     which.add_argument("--rerun", action="store_true", help="build the rerun profile (with --arm)")
     which.add_argument("--rerun4", action="store_true", help="build the 4-pass rerun profile (with --arm)")
+    which.add_argument("--long", action="store_true", help="build the long single-pass profile (with --arm)")
     args = parser.parse_args()
-    profile = "eval" if args.eval else "rerun" if args.rerun else "rerun4" if args.rerun4 else "submit"
+    profile = ("eval" if args.eval else "rerun" if args.rerun else "rerun4" if args.rerun4 else "long" if args.long
+               else "submit")
     targets = [(a, p) for a in sorted(ARMS) for p in PROFILES] if args.all else [(args.arm, profile)]
     for arm, profile in targets:
         print(f"arm {arm} profile {profile} (levers: {', '.join(ARMS[arm]) or 'none'})")

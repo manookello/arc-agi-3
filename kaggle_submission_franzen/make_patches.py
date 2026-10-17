@@ -65,6 +65,12 @@ LEVERS_HOOK = (
     "    from inference.agent.raw_history import install as _install_raw_history\n"
     "\n"
     "    _install_raw_history(ToolAgent, log)\n"
+    "# lever `retro` (Retrodict's framework): true prompt lines, its method and per-opener notes, outermost so its\n"
+    "# lines end the opener; the sandbox and solver halves are patches/retro.patch\n"
+    'if _get_env_bool("ARC3_RETRO", False):\n'
+    "    from inference.agent.retro import install as _install_retro\n"
+    "\n"
+    "    _install_retro(ToolAgent, log)\n"
 )
 
 # Lever `truthfix`: two python-tool failures the failure census found (kaggle_submission_franzen/tool_errors.py
@@ -111,6 +117,108 @@ ASSAY_HANDLER_ANCHOR = "            TerminalStateActionError,\n            Excep
 ASSAY_HANDLER = ("            TerminalStateActionError,\n            AssayGateError,\n            PlanDeviationError,\n"
                  "            Exception,\n        ) as exc:\n")
 
+# Lever `retro` (2026-10-15): Retrodict's framework. The sandbox half (levers/retro_sandbox.snippet at the anchor
+# assay and checkplan use, so the three are exclusive) wraps action() and adds the helpers; action dicts carry
+# `expect` / `expect_level` through the bootstrap's normalizer; the solver checks each prediction after its action
+# and stops the batch at the first that fails. The agent half is levers/retro.py, in levers.patch.
+RETRO_NORMALIZE_ANCHOR = (
+    '                if "col" in item:\n'
+    '                    entry["col"] = item.get("col")\n'
+    "                normalized.append(entry)\n"
+)
+RETRO_NORMALIZE = (
+    '                if "col" in item:\n'
+    '                    entry["col"] = item.get("col")\n'
+    "                # kaggle_submission_franzen lever `retro`: the action's prediction rides along to the host, which\n"
+    "                # checks it after the action and stops the batch at the first wrong one (Retrodict's `expect`)\n"
+    '                if item.get("expect") is not None:\n'
+    '                    raw_expect = item.get("expect")\n'
+    "                    if isinstance(raw_expect, dict):\n"
+    "                        raw_expect = [[key[0], key[1], value] for key, value in raw_expect.items()]\n"
+    "                    elif (isinstance(raw_expect, (list, tuple)) and len(raw_expect) == 3\n"
+    "                          and not isinstance(raw_expect[0], (list, tuple))):\n"
+    "                        raw_expect = [raw_expect]\n"
+    "                    if not isinstance(raw_expect, (list, tuple)):\n"
+    "                        raise ValueError(\n"
+    "                            f\"Action {index}: `expect` must be a list of [row, col, 'letter'] triples.\"\n"
+    "                        )\n"
+    "                    cells = []\n"
+    "                    for cell in raw_expect:\n"
+    "                        try:\n"
+    "                            row, col, value = cell\n"
+    "                            row, col = int(row), int(col)\n"
+    "                        except (TypeError, ValueError):\n"
+    "                            raise ValueError(\n"
+    "                                f\"Action {index}: each `expect` entry must be [row, col, 'letter'], got {cell!r}.\"\n"
+    "                            )\n"
+    "                        if isinstance(value, int) and not isinstance(value, bool) and 0 <= value < len(COLOR_CHARS):\n"
+    "                            value = COLOR_CHARS[value]\n"
+    "                        value = str(value)\n"
+    "                        if len(value) != 1 or (COLOR_CHARS and value not in COLOR_CHARS):\n"
+    "                            raise ValueError(\n"
+    "                                f\"Action {index}: `expect` colour {value!r} is not one of the board letters \"\n"
+    "                                f\"{COLOR_CHARS}.\"\n"
+    "                            )\n"
+    "                        if not (0 <= row < 64 and 0 <= col < 64):\n"
+    "                            raise ValueError(f\"Action {index}: `expect` cell ({row}, {col}) is off the board.\")\n"
+    "                        cells.append([row, col, value])\n"
+    '                    entry["expect"] = cells\n'
+    '                if item.get("expect_level") is not None:\n'
+    "                    try:\n"
+    '                        entry["expect_level"] = int(item.get("expect_level"))\n'
+    "                    except (TypeError, ValueError):\n"
+    "                        raise ValueError(f\"Action {index}: `expect_level` must be an integer level number.\")\n"
+    "                normalized.append(entry)\n"
+)
+RETRO_HANDLER = ("            TerminalStateActionError,\n            PredictionMismatchError,\n"
+                 "            Exception,\n        ) as exc:\n")
+SOLVER = "ARC3-Inference/inference/framework/solver.py"
+RETRO_PARSE_ANCHOR = (
+    "        requested_actions, error = self._normalize_actions(arguments)\n"
+    "        if error is not None or requested_actions is None:\n"
+    '            return self._error_payload(error or "Could not parse action request.")\n'
+)
+RETRO_PARSE = RETRO_PARSE_ANCHOR + (
+    "        # kaggle_submission_franzen lever `retro`: Retrodict's per-action predictions. None unless an action of\n"
+    "        # this batch carries `expect` / `expect_level`, so every other batch takes exactly the path it took before.\n"
+    "        from inference.agent import retro as _retro\n"
+    "\n"
+    '        retro_game = Path(self.state_path).name if getattr(self, "state_path", None) else None\n'
+    "        retro_expects, error = _retro.expects_of(arguments)\n"
+    "        if error is not None:\n"
+    "            return self._error_payload(error)\n"
+    "        if retro_expects is not None:\n"
+    "            _retro.note_batch(retro_game)\n"
+    "        retro_misses: list[str] = []\n"
+)
+RETRO_CHECK_ANCHOR = (
+    '            if payload.get("level_completed"):\n'
+    '                stop_reason = "level_completed"\n'
+    "                break\n"
+)
+RETRO_CHECK = RETRO_CHECK_ANCHOR + (
+    "            # lever `retro`: a terminal result above already ended the batch; otherwise the action's prediction is\n"
+    "            # checked against the board it produced, and the first that fails stops the batch\n"
+    "            if retro_expects is not None and retro_expects[batch_index - 1] is not None:\n"
+    "                retro_misses = _retro.check(\n"
+    "                    _grid_from_state(self.game.current_state), _level_number(self.game),\n"
+    "                    retro_expects[batch_index - 1], retro_game,\n"
+    "                )\n"
+    "                if retro_misses:\n"
+    '                    stop_reason = "prediction_mismatch"\n'
+    "                    break\n"
+)
+RETRO_DETAIL_ANCHOR = "        self.write_viewer_payload()\n        return final_payload\n"
+RETRO_DETAIL = (
+    '        if stop_reason == "prediction_mismatch":\n'
+    "            # lever `retro`: the sandbox raises PredictionMismatchError with this text\n"
+    '            final_payload["prediction_mismatch"] = list(retro_misses)\n'
+    '            final_payload["stop_detail"] = _retro.mismatch_detail(\n'
+    '                len(executed_payloads), batch_size, final_payload["executed_actions"][-1], retro_misses,\n'
+    "                requested_displays[len(executed_payloads):],\n"
+    "            )\n"
+) + RETRO_DETAIL_ANCHOR
+
 # patch file -> {"new": {tree path: source under this dir}, "append": {tree path: text},
 #                "replace": {tree path: [(anchor, replacement), ...]}}  (each anchor must occur exactly once)
 PATCHES: dict[str, dict] = {
@@ -121,7 +229,8 @@ PATCHES: dict[str, dict] = {
                 "ARC3-Inference/inference/agent/priority_index_table.json": "levers/priority_index_table.json",
                 "ARC3-Inference/inference/agent/plan_tools.py": "levers/plan_tools.py",
                 "ARC3-Inference/inference/agent/raw_history.py": "levers/raw_history.py",
-                "ARC3-Inference/inference/agent/lean_prompts.py": "levers/lean_prompts.py"},
+                "ARC3-Inference/inference/agent/lean_prompts.py": "levers/lean_prompts.py",
+                "ARC3-Inference/inference/agent/retro.py": "levers/retro.py"},
         "append": {"ARC3-Inference/inference/agent/tool_agent.py": LEVERS_HOOK},
     },
     "truthfix.patch": {
@@ -136,6 +245,13 @@ PATCHES: dict[str, dict] = {
     # the bootstrap's handler list is untouched. Exclusive with `assay` (same anchor).
     "checkplan.patch": {
         "replace": {SANDBOX: [(ASSAY_ANCHOR, (HERE / "levers" / "checked_plans.snippet").read_text(encoding="utf-8"))]},
+    },
+    "retro.patch": {
+        "replace": {SANDBOX: [(RETRO_NORMALIZE_ANCHOR, RETRO_NORMALIZE),
+                              (ASSAY_ANCHOR, (HERE / "levers" / "retro_sandbox.snippet").read_text(encoding="utf-8")),
+                              (ASSAY_HANDLER_ANCHOR, RETRO_HANDLER)],
+                    SOLVER: [(RETRO_PARSE_ANCHOR, RETRO_PARSE), (RETRO_CHECK_ANCHOR, RETRO_CHECK),
+                             (RETRO_DETAIL_ANCHOR, RETRO_DETAIL)]},
     },
 }
 

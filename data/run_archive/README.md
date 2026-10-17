@@ -688,6 +688,382 @@ the prompt arm alone, and the control was not pushed. Until a sched+notes-eval r
 against the older 120-min runs (49.8 mean, 109.3 levels). Those lack schedidx and notes, so that read is an
 indication, not the pair rule.
 
+**RESULT, lean-eval v1 (2026-10-13, COMPLETE in 2h01m; trace `data/run_traces/franzen_sched_notes_lean_eval_v1`, with
+m0r0 and cn04 request logs): it fired cleanly, but showed NO GAIN. Not shipped; sched+notes stays the candidate.**
+
+| | score | levels | tokens | won |
+|---|---|---|---|---|
+| **sched+notes + lean, 120 min** | **49.19** | **107** | 4.28M | 9 |
+| baseline / solvedmem / solvedmem, 120 min | 50.76 / 50.25 / 48.52 | 109 / 111 / 108 | 4.38 / 4.30 / 4.13M | 7 / 9 / 7 |
+
+1. *Health.* 25 of 25 games played. Prefix reuse was 94.05%, against 92.9-93.7% for the older runs. Decode ran at
+   670 tok/s, and MTP accept length was 2.66.
+2. *Mechanism.*
+   - The lever counted 1,500 lean openers and 25 full ones, removing 14,606 lines and 2.57M characters, with 0
+     errors.
+   - In the largest late request, the repeated reminder text fell from 13-15% of the context to 1.1% (m0r0) and 1.9%
+     (cn04). The model's reasoning took the room: 42% and 51%.
+   - solvedmem and notes fired normally: 94 rules captured, 127 lessons, 0 errors.
+3. *Compliance did not slip.*
+   - Python error rate: m0r0 8%, cn04 15%. sched+notes' logs of the same games gave 19% and 13% (2-29% across six).
+   - Replies at the 12K cap: 1.2% and 0%, against 2.0% and 0%.
+4. *Outcome.*
+   - At equal tokens, lean is -0.7 points and -2.3 levels against the older runs, whose configs are weaker.
+   - Lean would need a sched+notes-eval control at <= 45.2 to reach ADVANCE. That is ~3 points below the lowest of
+     the three weaker runs. So, in practice: no gain of the size a 2-hour run can see.
+   - The per-game swings are the usual lottery games. Down: cn04 (1 vs 1-6), ka59 and sp80. Up: m0r0, g50t and cd82.
+5. *Reading.* This agrees with Franzen's WRITEUP sec. 6 ("shorter prompts ... did not produce a consistently better
+   result"). Removing repeated instructions is harmless, but it is not where points are. The prompt work left is
+   fixing text that misleads the model, the kind of change that helped Franzen.
+
+## Lever `retro` (Retrodict's framework) -- pre-registered 2026-10-15, before any push
+
+**What and why.** After reading Retrodict, the user decided to adapt our harness to its framework. Retrodict scored
+99.86 on the public 25 with GPT-5.6 Sol at about 41K generated tokens per level, the same order as ours.
+Arm `sched-notes-retro` is sched+notes plus lever `retro` (`levers/retro.py`, `levers/retro_sandbox.snippet`,
+`patches/retro.patch`, switch `ARC3_RETRO`). It adds:
+- **Predictions.** An action dict may carry `expect` ([row, col, letter] cells) and `expect_level`. The solver checks
+  each one after its action and stops the batch at the first that fails. The sandbox then raises
+  PredictionMismatchError, a BaseException, so the model's `except Exception:` cannot swallow it.
+- **Sandbox helpers** that cost no action: `board_objects()` (cells and bbox: audit item C3), `cell_diff()`,
+  `level_moves()` and `retrodict(step)` (checkplan's masked assay).
+- **Prompt.** The audit's C1/C3/C4 corrections, Retrodict's loop, and a short "retrodict, predict, then commit" Method
+  section, all in the system prompt (static, cached). The tool schema is corrected, and two opener lines are reworded.
+- **A snap-back fact line** when the play area returns to the level's start with no game_over or RESET of the model's
+  own. The precondition check failed for a death *detector*: replayed on the four eval runs' boards, the masked
+  rule fired in 21 of 25 games, mostly on undos and toggles (vc33 32, lf52 30, lp85 23, m0r0 25, ls20 16, sp80 5).
+  Time away from the start does not separate them either: m0r0's resets come 1-3 actions in. So the line states
+  the fact, and the C1 prompt line says what it usually means.
+- **Retrodict's escalation directive.** Tier 1 fires at 60K generated tokens on a level, or after 2 RESETs of the
+  model's own. Tier 2 fires at 100K. Each tier goes out in full once, then as a one-line reminder.
+  - Of 773 cleared levels, the median cost 21.8K and 12% passed 60K. Of the levels games ended on, 58% passed 60K.
+- **What differs from checkplan (10-08).** checkplan's optional helpers were used in 1 of 50 game-runs. Here the
+  predictions ride on the ordinary action() call, the method is in the system prompt, and simulator play is forced
+  only on stuck levels.
+- **Prior against:** info and tool levers were neutral (why-levers-fail), checkplan went unused, and Franzen's
+  stronger verification hint gave no gain. **For:** Retrodict's own experiments credit the escalation with clearing
+  stuck levels, though on a frontier model.
+
+**Design.** A same-day pair in the eval profile, under the 2-hour screen rule above:
+- treatment `amosokello451/franzen-sched-notes-retro-eval`;
+- control `nancyadhiambo/franzen-solvedmem-truth-sched-notes-eval`.
+- Both validated PASS on 10-15, and both dry runs passed. The notebooks differ only in lever retro: the control
+  carries the module, but it is inert there.
+- Quota on 10-15: amosokello451 has used 1.4 h of 6 h; nancyadhiambo has used 9.5 h of 6 h. Both refresh 10-17.
+
+**Read, in order:**
+1. *Health.*
+   - 25 of 25 games play.
+   - Prefix reuse is within +-0.5 pp of the control.
+   - Every `artifacts/*_retro.json` shows 0 errors and 0 system, tool or opener misses. Its stats are
+     process-global, so take the max over files.
+2. *Mechanism*, from `*_retro.json` (`game` holds the per-game expect counters):
+   - **M1** `expect` is used (batches >= 1) in >= 8 of 25 games. Fewer means NOT FIRED: the run is a replicate, and its
+     outcome is noise.
+   - **M2** a mismatch stop happens in >= 3 games. The match rate is reported. Above 50% mismatches means the
+     predictions are noise.
+   - **M3** escalation tier 1 fires in >= 3 games.
+   - **M4** the snap-back count is reported, and it should appear in m0r0, ls20 or sp80 when those games reset.
+   - Helper use (board_objects, cell_diff, retrodict) is counted in the pulled m0r0 and cn04 request logs.
+3. *Harm tripwires* against the control: tokens per action <= 1.15x, python error rate <= 1.5x, and replies at the
+   12K cap do not double.
+4. *Outcome*, d = retro - control:
+   - **ADVANCE** at d >= +4.0 points AND >= +3 levels;
+   - **DROP** at d <= 0;
+   - in between, inconclusive: repeat at most once.
+5. *If only the treatment runs* (for example, Nancy's quota blocks the control): read it against lean-eval (49.19 /
+   107, the same base plus lean) and the older 120-min runs. ADVANCE then needs >= 53.2 points and >= 110 levels, and
+   the read is marked as an indication only.
+
+**Pushed 2026-10-16, treatment only** (the user's "push the notebook to kaggle"):
+`amosokello451/franzen-sched-notes-retro-eval` version 1, Save & Run, QUEUED at push, built with `expect` optional.
+The control was not pushed, so read rule 5 applies (indication only).
+
+**RESULT, retro-eval v1 (2026-10-16, COMPLETE in 2h01m; trace `data/run_traces/franzen_sched_notes_retro_eval_v1`, with
+m0r0 and cn04 request logs): INCONCLUSIVE, leaning positive. The `expect` check never ran (a lever bug, now fixed), so
+this run tested retro without it.**
+
+| | score | levels | tokens | tokens/action | won |
+|---|---|---|---|---|---|
+| **sched+notes + retro (no expect check), 120 min** | **53.80** | **109** | 4.50M | 892 | **10** |
+| sched+notes + lean, 120 min | 49.19 | 107 | 4.28M | 753 | 9 |
+| baseline / solvedmem / solvedmem, 120 min | 50.76 / 50.25 / 48.52 | 109 / 111 / 108 | 4.38 / 4.30 / 4.13M | 892 / 770 / 740 | 7 / 9 / 7 |
+
+1. *Health.* 25 of 25 games played. Prefix reuse was 93.7% (lean 94.05%), decode 689 tok/s, MTP accept 2.67. The
+   `*_retro.json` maxima show 0 errors and 0 misses (125 system edits, 26,928 tool edits, 3,014 opener edits).
+2. *Mechanism.*
+   - **BUG: no `expect` reached the solver.** `ToolAgent._normalize_python_actions` (tool_agent.py) rebuilds each action
+     from `action`/`row`/`col` alone, between the sandbox and `step_env`. The validator tested each side separately,
+     never the path through ToolAgent. The model wrote `expect` in 34 of 143 python calls (m0r0) and 26 of 148 (cn04),
+     yet `expect_batches` is 0 in all 25 games, and no tool result shows a mismatch stop. So M1 and M2 cannot be read
+     from the counters. The pre-registered risk did not happen, though: Qwen used the optional `expect` in ~20% of its
+     calls in both logged games.
+   - Fired: escalation tier 1 25 times and tier 2 10 times (M3 passes: 25 tier-1s need >= 3 games), 210 directive
+     openers, and 17 snap-back facts (M4). Helpers: `board_objects` 82 calls (81 in cn04), `cell_diff` 20,
+     `retrodict` 3, `level_moves` 0. m0r0 defined `step()` 6 times, 3 of them after its escalation.
+   - Escalations in the two logs: cn04 level 1 (request 36) cleared 6 requests later, level 3 (request 122) cleared 12
+     later, and level 5 (request 258) did not clear by the end (tier 2 at request 294). m0r0 level 6 (request 262)
+     cleared, which won the game.
+3. *Tripwires.* Tokens/action 892 is 1.18x lean's, over the 1.15 bar, but equal to baseline's 892 and 1.13x the
+   four-run mean (~789). Python errors: m0r0 2%, cn04 20% (lean 8% / 15%), within 1.5x. The 12K-cap share was not
+   measured.
+4. *Outcome (rule 5, against lean-eval).* +4.61 points and +2 levels. ADVANCE needs >= 53.2 AND >= 110 levels: the
+   score passes, the levels (109) miss by one. Not a DROP. It is the best score of any 120-min run (previous best
+   50.76) and the most wins (10). The gain is depth in short games: cn04 4 (lean 1; other runs 1-6), sp80 4 (1-4), ka59
+   5 (2-6), sc25 6 (4-6) and re86 8 (5-7: a new high, its first full clear). Losses: g50t 0 (0-4), ls20 2 (1-4), and
+   new lows on su15 (1 vs 3-4) and sb26 (7 vs 8).
+5. *Fix* (2026-10-16). `levers/retro.py` now wraps `_normalize_python_actions` and carries `expect` / `expect_level`
+   through, counting them in a new `expect_forwarded` stat. A new validator check (`retro_chain_live`) runs model code
+   through the real sandbox, the real ToolAgent python tool and the real `step_env`. On the old build it FAILS the
+   same way Kaggle did (3 of 3 actions ran, `AFTER` printed). With the fix it passes: the batch stops after action 2
+   and the model's code gets PredictionMismatchError. The control arm validates PASS too. The long run (pushed 10-16,
+   v1) carries the same code as this run, bug included, so eval-vs-long compares like for like.
+6. *Next.* Test the fixed lever (retro-eval v2) as a same-day pair with the sched+notes-eval control on the other
+   account, after both quotas refresh on 10-17. That is the first run where `expect` actually acts.
+
+## Profile `long` -- 2026-10-16, a ceiling probe
+
+**What and why.** The user's call after the retro eval completed: run without the 2-hour limit and see how far the
+games get. `build_notebook.py --long` builds `<arm>-long/`: one pass of all 25 games at `LONG_MINUTES` = 500 per game
+(the eval's 120 x ~4.2), the most that fits before the notebook's soft stop at 8 h 50 min of its 9 h budget. Only the
+per-game runtime, the banner and comments differ from the eval build. The scored-rerun branch is unchanged.
+- First arm: `sched-notes-retro-long`, validated PASS. Staged as `_push_amos/sched-notes-retro-long`
+  (`amosokello451/franzen-sched-notes-retro-long`), and the dry run passed. Pushed 2026-10-16 ~10:30 UTC by the
+  user (version 1, RUNNING at push).
+- **Not a lever test.** The rerun gives each game ~48 stream-minutes, so this run cannot predict the LB. Read it
+  per game: levels and full clears against the retro eval run (same arm, 120 min), and which levels stay unsolved
+  with ~4x the tokens. Those are capability limits, not allocation.
+
+**RESULT, retro-long v1 (2026-10-16, COMPLETE, 8h20m of play; trace `data/run_traces/franzen_sched_notes_retro_long_v1`,
+no request logs). Same code as retro-eval v1, including its `expect` bug: 67.37, 153 of 183 levels, 15 of 25 games
+won, 15.30M tokens.** (retro-eval v1, 120 min: 53.80, 109 levels, 10 won, 4.50M tokens.)
+1. *Health.* 25 of 25 games played. The 10 unfinished games all stopped within 5 s of each other at the 500-min
+   limit (`gave_up` is the clock, not a token cap), each after 0.65-1.18M tokens. Prefix reuse was 93.3%. Decode
+   averaged 535 tok/s with 6.4 streams running, against 689 with 9.1 in the 2 h run: as games finished, fewer streams
+   were left to batch. Retro: 0 errors and 0 misses; escalation fired 61 times at tier 1 and 43 at tier 2. 3,030 of
+   5,093 openers (59%) carried an escalation directive or reminder. There were 40 snap-back facts, and `expect` was
+   never checked (the bug).
+2. *Diminishing returns* (`level_curve.py`, event-stamped clears, which miss ~10% of them): 65 / 95 / 112 / 120 / 131
+   / 135 / 137 / 138 levels at hours 1-8. That is +30 in hour 2, +17 in hour 3, then 8, 11, 4, 2, 1. At minute 120
+   the long run had 95, the same as the 2 h run's 99, so the extra time added nothing early. It only adds depth on the
+   games that are still open.
+3. *What time bought* (2 h -> long): tn36 1 -> 7 (1 level in all six 120-min runs; cleared at 124 min with 340K
+   tokens), g50t 0 -> 6, ls20 2 -> 7, s5i5 1 -> 6, wa30 2 -> 7, lf52 1 -> 5, ka59 5 -> 7, cn04 4 -> 6, sb26 7 -> 8, tu93
+   8 -> 9.
+4. *Capability walls.* 30 levels were left, in 10 games, at ~1M tokens each. Several made no progress for hours:
+   dc22 (last clear at 67 min, then 430 min stuck on L5 at 701 actions against a 324 baseline), re86 (99 min; L8 at
+   810/241), sk48 (174 min), bp35 (251), su15 (289) and lf52 (326). More time does not move these. That matches the
+   standing conclusion that only a stronger model, or post-training, would.
+5. *Efficiency, not depth, cost points on 8 full clears.* cd82 77.6, ft09 73.8 (L5: 305 actions vs a 65 baseline),
+   ka59 66.4, ls20 57.1, r11l 91.9, tn36 79.5, tr87 98.7 and tu93 84.8. cd82 and ft09 scored 100 in the 2 h run of the
+   same code (105 and 123 actions, against 148 and 397 here): the action count varies between runs, not with time.
+6. *Reading.* With ~4x the tokens, this stack reaches 67 on the public 25, and its curve is flat after ~5 h. The
+   scored rerun is the 2 h regime. There, the cheap full clears (tn36 340K, cn04 377K, ar25 315K tokens) compete
+   with games that never finish. That is the allocation question schedidx already addresses.
+
+**Submitted 2026-10-16 21:36 UTC, at the user's request ("submit the notebook that we ran"):**
+`amosokello451/franzen-sched-notes-retro-long` v1, ref **57283981**, the day's team slot. It is the first LB draw of
+`retro`, and it carries the `expect` bug (the fixed build is not on Kaggle yet). Checked before submitting (source
+pulled): the 500-min line sits only in the Save & Run branch, and the scored branch keeps Franzen's rerun settings
+(532 min, concurrency 120, 1 pass). So the draw measures sched+notes + retro in the rerun regime, not the 67.37.
+Read it against sched+notes' 28.43 and the band of our other Franzen-era draws (mean 29.40, field sd 3.93): one
+draw resolves only a change of ~8.
+
+**LB RESULT (read 2026-10-17): 20.83. DROP retro.** Our 15 other Franzen-era draws (10-01 to 10-15) average 28.52, with
+sd 1.76 and a lowest of 25.70. This draw is 7.7 below that mean (-4.4 sd) and 4.9 below the lowest: not noise. The
+same code was our best 120-min run (53.80) and scored 67.37 with 500 min per game, so retro is the clearest case yet of
+public-25 gains not transferring.
+- *No sign of a crash.* Both public runs of this exact code logged 0 retro errors and 0 edit misses on 25 games, and
+  the scored branch is the one that served our 28-31 draws. Nothing in `levers/retro.py` scales with the game count.
+  Without the rerun's logs, though, a failure that only hidden games trigger can't be ruled out.
+- *Likely causes, untestable offline:* the always-on Method section (Retrodict's author found that always-on advice
+  nearly doubled early-level actions); escalation after 2 of the model's own RESETs, which can push a game into
+  simulator-building at any token count, in a regime where each game gets ~48 stream-minutes; and the C1 / snap-back
+  claims, derived from m0r0 / ls20 / sp80, which may be false on hidden games.
+- *Not worth GPU to separate them.* A rerun-profile retro run on the public 25 would tell crowding from hidden-game
+  overfit, but either answer leads to the same decision. The fixed eval v2 is not pushed.
+- *Pattern.* The two levers that won most offline, schedidx (3 draws, mean 27.44) and retro (20.83), are the two below
+  the band. Both are fitted to public-25 data (the index table's level costs; the audit's per-game prompt claims). The
+  12 other Franzen-era draws average 28.79. Pick the finals from those configs.
+
+## Lever `levelnotes` (the user's "persistent memory") -- pre-registered 2026-10-17, before any push
+
+**What and why.** On 10-17 the user asked for persistent memory, and for tuning the model to the harness. Training
+stays closed: Kaggle's GPU trains only up to 8K tokens of context, at ~53 tok/s.
+- *What memory already exists.* Retained reasoning (Franzen's `ARC3_REASONING_HISTORY_KEY`), solvedmem, notes, and
+  seednotes (dropped).
+- *The gap, measured free* on 18 rerun-profile game-runs (scratchpad `midlevel_evictions.py --own`). The trimmer
+  drains ~58K of a ~116K context at once. 32 of 85 levels lost their own first turns that way. They cleared 17 of 32,
+  against 50 of 53 for the rest, and 26% of output tokens came after such a loss.
+- *Caveats.* Selection inflates that gap, since hard levels run long. And compaction (old turns kept without their
+  thinking) lost 6 levels. So this tests keeping the model's own conclusions, not more old turns.
+
+**The lever** (`levers/solved_levels.py`, `ARC3_LEVEL_NOTES`, needs solvedmem):
+- *When it asks.* The request has reached 80% of the budget, and the current level began inside the span the next drain
+  removes. The ask goes at the opener's end: 'Notes for level N:' with at most 6 bullets (goal, controls, what failed
+  and why, next). Once per fill cycle, repeated once if the reply has none.
+- *Capture.* From history, and from the trimmed messages at the eviction itself.
+- *Pin.* In solvedmem's slot, at evictions only (no extra prefill). Dropped after a level-up.
+- *Against Franzen's rolling summaries.* Those were a separate request on a token schedule, with "no clear gain"
+  (WRITEUP). These notes come inside the normal reply, only before a trim that would cut the level's own turns.
+- *Arm.* `notes-levelnotes` = solvedmem + truthfix + notes + levelnotes. The base drops schedidx: retro drew 20.83,
+  and schedidx's draws average 27.44 against 28.79 for the other 12.
+- *Validated PASS:* 164 checks, the control 155. A real ToolAgent is filled to the ask; its reply is captured, pinned by
+  the real trimmer and dropped after a level-up. A mid-turn trim also takes the notes, and a level whose start survives
+  the drain is never asked. Dry runs passed for both accounts.
+
+**Design.** A same-day 2-hour pair: treatment `amosokello451/franzen-notes-levelnotes-eval`, control
+`nancyadhiambo/franzen-solvedmem-truth-notes-eval`. No 2-hour run of notes exists. Both accounts are at 0 of 21,600 s
+(refresh 10-24).
+
+**Read, in order:**
+1. *Health.* 25 of 25 games in both; prefix reuse within +-0.5 pp.
+2. *Mechanism* (`_solved_levels.json` stats; counters are process-global, so take the max over files). Asks in >= 8
+   games, notes captured for >= 70% of asks, notes pinned, and 0 errors. Asks in fewer than 8 games make the run a
+   replicate.
+3. *Target* (pulled request logs, `midlevel_evictions.py --own`). The clear rate of levels after an own-turn eviction,
+   treatment against control (17 of 32 in the 18 archived game-runs).
+4. *Offline outcome,* d = treatment - control. It gates only harm, because offline gains have not carried to the LB
+   (retro: 53.80 offline, 20.83 LB). The treatment version goes to the LB if the mechanism passes and d > -2 points.
+5. *LB.* Judged against the 12 non-schedidx, non-retro draws (mean 28.79, sd 1.77):
+   - >= 32.3 (+2 sd): keep it as a final-pick candidate;
+   - <= 25.3: DROP;
+   - between: one more draw before it can be a final pick.
+
+**Pushed 2026-10-17 by the user, both arms, same day; Save & Run only, not submitted:**
+- Treatment: `amosokello451/franzen-notes-levelnotes-eval` v1, QUEUED, then RUNNING.
+- Control: `nancyadhiambo/franzen-solvedmem-truth-notes-eval` v1, run started 10:47 UTC.
+  - The CLI printed "Expecting value: line 1 column 1 (char 0)" after the push, but the kernel exists and RUNNING.
+  - The pulled code cells are identical to the local build: GPU on, internet off, RTX PRO 6000.
+
+So the pair rule applies. Pull to `data/run_traces/franzen_notes_levelnotes_eval_v1` (amos token) and
+`franzen_solvedmem_truth_notes_eval_v1` (Nancy token), including the request logs of the same few long games in both.
+
+**RESULT (read 2026-10-17): the mechanism PASSES and d = +7.40 > -2, so by the rule the treatment goes to the LB.**
+All 25 request logs were pulled in both runs.
+1. *Health.* 25 of 25 games in both. Prefix reuse 93.68% vs 92.92%, 0.76 pp apart. That is outside the +-0.5 pp band,
+   but in the treatment's favour (retro 93.70, lean 94.05), so the control is the low one. Decode 671 vs 673 tok/s,
+   MTP 2.67 in both.
+2. *Mechanism* (max over `_solved_levels.json`):
+   - The control's level-notes counters are all 0.
+   - Treatment: 61 asks, 59 captured (97%), 1 missing, 38 pins at 83 evictions, 0 errors.
+   - 22 of 25 games end holding notes, and the 3 without (ar25, ft09, sb26) are fast games. The notes are concrete:
+     cell coordinates, what each control does, and what failed and why.
+3. *Target* (`midlevel_evictions.py --own`, all 25 games). Levels that lost their own first turns cleared 16 of 29
+   (55%) in the treatment, against 11 of 29 (38%) in the control (Fisher p = 0.29). 13 of the treatment's 29 are a
+   game's last level, which this count can never score as cleared.
+4. *Offline outcome:*
+
+   | Arm | Score | Levels | Tokens | Wins |
+   |---|---|---|---|---|
+   | Treatment | 50.87 | 107 | 4.05 M | 9 |
+   | Control | 43.47 | 99 | 4.27 M | 5 |
+
+   - Paired by game: score d = +7.40 (se 5.51, t 1.34; 12 up, 6 down, 7 tied); levels +0.32 per game (t 0.97).
+   - **Caveat:** the treatment is an ordinary 2-hour run (earlier ones: 102-111 levels, 45.6-53.8). The control's 99
+     levels is the lowest on record. So part of d is a low control draw, and the true effect lies somewhere between
+     ~0 and +7.
+5. *LB:* not submitted yet (team slot free on 10-17). Read it against the band above.
+
+**Long run, the user's ask (10-17, after the pair):** "160 levels, 15 games won", against retro long v1 (67.37 / 153
+levels / 15 won).
+- `notes-levelnotes-long` was rebuilt (byte-identical), validated PASS (long profile), and dry-run OK as nancyadhiambo.
+- It is a ceiling probe only, and does not gate the LB: retro long read 67.37 offline and 20.83 on the LB.
+- It differs from retro long in three levers at once (no schedidx, no retro, plus levelnotes), so it is not a clean
+  comparison of anything.
+- What it can show: the level-notes counters and the `--own` clear rate when levels run long, where trims are most
+  frequent.
+- Quota: ~2.2 h of the 30 h weekly cap used on each account.
+- **Pushed 2026-10-17 by the user** as `nancyadhiambo/franzen-notes-levelnotes-long` v1, run started 14:00 UTC.
+  - RUNNING; the pulled code cells are identical to the local build. GPU on, internet off, RTX PRO 6000.
+  - Expected done ~23:00 UTC. Save & Run only, not submitted.
+  - Pull to `data/run_traces/franzen_notes_levelnotes_long_v1`, and compare with `franzen_sched_notes_retro_long_v1`.
+- **CANCELLED by the user minutes after the start** (status CANCEL_ACKNOWLEDGED). The user's reason: local gains on
+  the 25 games must carry to the LB, so no game gets 500 minutes. **The long profile is retired.** Local tests run
+  at the scored per-game share only: `--eval` (120 min per game, ~165K tokens) or the crowded `--rerun` profiles.
+
+## Level notes v2, the 4-hour crowded pair -- pre-registered 2026-10-17, before any push
+
+**Ask (user, 10-17):** a ~4-hour run of the same framework, memory first, aiming at 160 levels and 16 full wins. Under
+the user's rule from the same day (local gains must carry to the LB; no extra time per game), the 4-hour run is the
+`--rerun` profile.
+- *The profile.* 2 passes of all 25 games, 50 game-runs in flight, 242 min each, ~4.2 h. Each game gets the scored
+  run's per-game share, under the scored run's crowding.
+- *160 / 16 is out of reach at that share.* The best pass ever is 113 levels (schedidx, which uses a table fitted to
+  these 25 games). Retro's long run reached 120 levels by hour 4 with every game in flight at ~2x the share, and 153
+  after 8 h.
+- So this run judges the memory, not a level count.
+
+**Change v1 -> v2** (`LEVEL_NOTES_DRAIN_MARGIN` = 1.3), measured free on the eval v1 request logs (scratchpad
+`notes_coverage.py`, `drain_span.py`):
+- Coverage: notes were pinned at 25 of 29 first own-turn evictions.
+- The cause of the 4 misses (re86 L6, r11l L5, sc25 L4, s5i5 L3): a real trim removes 44-63% of the pre-trim request
+  (median 54%, 83 trims), against the 50% the ask rule assumed. All 4 levels began just past it.
+- The ask now covers 1.3x the drain. The validator adds case d (a level past the drain but inside the margin is asked)
+  and keeps case c (beyond the margin, not asked).
+- PASS: treatment `notes-levelnotes-rerun` and control `solvedmem-truth-notes-rerun` (lever off). Both dry runs OK.
+- Staged: `_push_amos/notes-levelnotes-rerun`.
+
+**Design.** A same-day pair:
+- treatment `amosokello451/franzen-notes-levelnotes-rerun`;
+- control `nancyadhiambo/franzen-solvedmem-truth-notes-rerun`.
+
+References in this regime: solvedmem+truth rerun v1 at 105 / 104 levels (47.15); six crowded passes at 104.3 +- 1.4
+levels; sd ~4.3 score per pass.
+
+**Read, in order:**
+1. *Health.* 50 of 50 game-runs in both, and prefix reuse within +-0.5 pp.
+2. *Mechanism.* Asks in >= 15 game-runs; captured >= 90%; notes pinned at >= 90% of first own-turn evictions
+   (`notes_coverage.py`); 0 errors.
+3. *Target.* The clear rate after an own-turn eviction, treatment against control (`midlevel_evictions.py --own`).
+4. *Offline,* per-pass mean d = treatment - control. Harm gate only: d > -2 points and > -3 levels per pass.
+5. *LB.* A passing treatment gets LB draws. Judge it by the mean of >= 2 draws against the 12-draw band (28.79, sd
+   1.77).
+   - The eval v1 (margin 1.0) is the same family; note the version on each draw.
+   - Not judged here: 160 levels / 16 wins, as above.
+
+**Pushed 2026-10-17 by the user:** treatment `amosokello451/franzen-notes-levelnotes-rerun` v1.
+- Run started 14:25 UTC, RUNNING. Code cells identical to the local build; GPU on, internet off, RTX PRO 6000.
+- Expected done ~18:45 UTC.
+
+Control `nancyadhiambo/franzen-solvedmem-truth-notes-rerun` v1, pushed by the user:
+- Run started 14:27 UTC, RUNNING. Code cells identical to the local build.
+- So the same-day pair rule applies.
+- Pull to `data/run_traces/franzen_notes_levelnotes_rerun_v1` and `franzen_solvedmem_truth_notes_rerun_v1`, request logs
+  included.
+
+**RESULT (read 2026-10-17): every gate passes, so the treatment goes to the LB.** Everything was pulled, including all
+100 request logs. Scratchpad tools: `pair_stats.py`, `notes_coverage.py`, `drain_span.py`, `midlevel_evictions.py`.
+1. *Health.* 50 of 50 game-runs in both. Prefix reuse 93.39% vs 93.52% (0.13 pp apart). Decode 677 vs 674 tok/s; MTP
+   2.67 vs 2.66. Generated tokens 8.80 M vs 8.88 M, so the two arms ran on equal tokens.
+2. *Mechanism.* The control's counters are all 0. Treatment:
+   - 180 asks, 4 missing (98% answered), 121 pins at 185 evictions, 0 errors.
+   - All 50 game-runs had a fill cycle, and 48 ended holding notes.
+   - Notes were pinned at 62 of 63 first own-turn evictions (98%, against v1's 25/29 = 86%), so the margin fix works.
+     Trims removed 37-68% of the request (median 54%).
+3. *Target.* Levels that lost their own first turns cleared 32 of 63 (51%) vs 29 of 65 (45%).
+   - Tokens spent on a level after that loss: 1.93 M (21%) vs 2.30 M (25%).
+   - Pooled with the eval pair: 48 of 92 (52%) vs 40 of 94 (43%).
+4. *Offline.* PASSES the harm gate by a wide margin.
+
+   | Arm | Pass 0 | Pass 1 | Mean |
+   |---|---|---|---|
+   | Treatment | 102 levels / 47.25 / 9 won | 119 / 56.43 / 9 won | 110.5 / 51.84 |
+   | Control | 102 / 46.26 / 8 won | 96 / 42.99 / 8 won | 99 / 44.62 |
+
+   - Per-game paired d: score +7.22 (se 3.83, t 1.89; 16 up, 4 down); levels +0.46 per game (t 1.83).
+   - Pooled with the eval pair (+7.40, se 5.51): +7.3 (se 3.1, z ~2.3).
+5. *Caveats.*
+   - The direct target explains only ~+2 of the +11.5 levels per pass, and the control's pass 1 (96) is low. The
+     notes-alone control read 99 in both pairs, against notes rerun4's 108.5 per pass. So part of d is luck.
+   - Against history, the treatment's 110.5 / 51.84 is the best non-schedidx crowded run, level with the schedidx
+     runs (113 / 107.5 / 111.75) without a fitted table.
+   - 160 levels / 16 wins per pass was not reached and not judged: 110.5 levels and 9 wins per pass.
+6. *LB:* submit `amosokello451/franzen-notes-levelnotes-rerun` v1 (v2 code). It needs >= 2 draws against the band
+   (28.79, sd 1.77): >= 32.3 keep, <= 25.3 drop. **SUBMITTED 2026-10-17 21:18 UTC** on the user's go, as
+   amosokello451, ref **57326205** (draw 1, the team's 10-17 slot). Draw 2 of the same kernel version is planned for
+   10-18.
+
 ## Levers `brief` + `checkplan` -- pre-registered 2026-10-08, before any push
 
 **What and why.** These come from the user's 10-08 idea review: Csaky's adaptive thinking, plus the "checked

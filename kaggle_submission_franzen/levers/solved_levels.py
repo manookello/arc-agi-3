@@ -36,12 +36,28 @@ game of the scored rerun starts within its first ~2 h. The seeds are in the syst
 request, when there is no prefix to lose yet, and stay in the pin after that, ahead of the in-run lessons. A seed is
 never shown to a game code it was written on, so on the public 25 a game cannot read its own lessons. Missing or
 unreadable data leaves the lever inert (STATS seeds_loaded = 0, last_error says why).
+
+Lever `levelnotes` (ARC3_LEVEL_NOTES, 2026-10-17; needs solvedmem): the model's own notes on the level it has NOT yet
+cleared survive the trim. The trimmer drains ~58K of a ~116K context at once, and in 18 rerun-profile game-runs 32 of
+85 levels lost their own first turns that way; they cleared 17 of 32 (the others 50 of 53), and 26% of all output
+tokens came after such a loss. The boards are not lost (`transitions` keeps every one); the model's conclusions are.
+  - The ask fires only when the request is LEVEL_NOTES_FILL of the harness's budget AND the current level began inside
+    the span the next drain removes (the drain times LEVEL_NOTES_DRAIN_MARGIN), so a level whose start survives is
+    never asked. One ask per fill cycle, repeated once if the reply has no notes. It goes at the end of the opener, so
+    the cached prefix is untouched.
+  - The reply's 'Notes for level N:' bullets are captured from history, and again from the full pre-trim messages at
+    the eviction itself (a mid-turn trim sees the turn's own reply before it is committed).
+  - The newest notes for the current level join the pin, which is spliced in only at evictions (no extra prefill),
+    and drop out at the first eviction after the level changes.
+Franzen's rolling summaries (a separate request on a token schedule, ARC3_SUMMARY_INTERVAL_TOKENS) showed no clear
+gain; this is narrower: inside the normal reply, only before a trim that would cut the level's own turns.
 """
 from __future__ import annotations
 
 import json
 import os
 import re
+import sys
 import threading
 from pathlib import Path
 from typing import Any
@@ -78,6 +94,29 @@ SEED_KEEP = 6
 SEED_HEADER = ("=== LESSONS FROM EARLIER RUNS (written by you while playing other games; general, not about this "
                "game) ===")
 SEED_FOOTER = "=== END LESSONS FROM EARLIER RUNS ==="
+LEVEL_NOTES_ENV = "ARC3_LEVEL_NOTES"
+# ask once the request reaches this share of the harness's budget: a turn adds ~3-6K, so the ask lands a few turns
+# before the trim (at 116K, from ~93K)
+LEVEL_NOTES_FILL = 0.80
+# a real trim removes more than the drain: the request is past the budget when it fires. Eval v1 (10-17, 83 trims)
+# removed 44-63% of the pre-trim request (median 54%), against the drain's 50% of the budget, and all 4 levels that lost
+# their own first turns without notes began just past the drain (re86 L6, r11l L5, sc25 L4, s5i5 L3)
+LEVEL_NOTES_DRAIN_MARGIN = 1.3
+LEVEL_NOTES_MIN_TURNS = 2
+LEVEL_NOTES_ASK_TURNS = 2
+LEVEL_NOTES_LINES = 8
+LEVEL_NOTES_CHARS = 1000
+LEVEL_NOTES_ASK = ("\n\nCONTEXT: the oldest turns of this level will soon be trimmed from your context. In your reply this "
+                   "turn, before acting, write 'Notes for level {level}:' followed by at most 6 lines that each start "
+                   "with '- ': the goal as you understand it, what each control does, what you tried that failed and "
+                   "why, and what you will try next. Mark guesses as guesses. The notes are kept for you when the old "
+                   "turns go.")
+LEVEL_NOTES_HEADER = ("=== YOUR NOTES ON LEVEL {level} (written by you before older turns of this level were trimmed from "
+                      "your context) ===")
+LEVEL_NOTES_FOOTER = "=== END NOTES ==="
+# the harness's opener states the level on this line (every arm's opener carries it; the validator checks)
+STATE_LINE = re.compile(r"Current state: step \d+, level (\d+)\.")
+_BULLET = re.compile(r"\s*(?:[-*•]|\d+[.)])\s+\S")
 # every game's lessons, shared across the games of this process: {"text", "game", "key"}, oldest first
 NOTES: list[dict[str, str]] = []
 # lever `seednotes`: the dataset's lessons, best first, {"text", "games"}; None until first read
@@ -90,6 +129,10 @@ def notes_on() -> bool:
 
 def rich_on() -> bool:
     return os.environ.get(RICH_ENV, "").strip().lower() in {"1", "true", "on", "yes"}
+
+
+def level_notes_on() -> bool:
+    return os.environ.get(LEVEL_NOTES_ENV, "").strip().lower() in {"1", "true", "on", "yes"}
 
 
 def find_lessons(text: str) -> list[str]:
@@ -162,8 +205,9 @@ def records_file_name(state_path: Any) -> str:
 
 _LOCK = threading.Lock()
 STATS = {"levels_recorded": 0, "rules_captured": 0, "rules_missing": 0, "rules_at_cap": 0, "asks": 0, "applied": 0,
-         "block_chars_max": 0, "lessons_added": 0, "seeds_loaded": 0, "seed_starts": 0, "errors": 0,
-         "last_error": ""}
+         "block_chars_max": 0, "lessons_added": 0, "seeds_loaded": 0, "seed_starts": 0,
+         "level_notes_asks": 0, "level_notes_captured": 0, "level_notes_missing": 0, "level_notes_pinned": 0,
+         "level_notes_evictions": 0, "errors": 0, "last_error": ""}
 
 
 def _bump(key: str, value: int = 1) -> None:
@@ -231,7 +275,33 @@ def find_rule(text: str, level: int) -> str | None:
     return rule if len(rule) >= 20 else None
 
 
-def render_block(records: list[dict[str, Any]], notes: list[str] | None = None, seeds: list[str] | None = None) -> str:
+def find_level_notes(text: str, level: int) -> str | None:
+    """The newest 'Notes for level N:' in `text`: a first line if it carries text, then the bullet lines that follow,
+    up to LEVEL_NOTES_LINES. The first non-bullet line ends them: without lever rawhist the stored history has no
+    blank lines, so a blank line cannot be relied on to end anything."""
+    # at a line start (markdown marks allowed), so a reply that quotes the ask ("write 'Notes for level 3:' ...")
+    # is not taken for the notes themselves
+    matches = list(re.finditer(r"(?mi)^[ \t>#*_-]*Notes for level\s*%d\s*:[*_ \t]*" % int(level), text or ""))
+    if not matches:
+        return None
+    lines = text[matches[-1].end():].split("\n")
+    out = [lines[0].strip()] if lines[0].strip() else []
+    for line in lines[1:]:
+        if len(out) >= LEVEL_NOTES_LINES:
+            break
+        if not line.strip():
+            if out:
+                break
+            continue
+        if not _BULLET.match(line):
+            break
+        out.append(" ".join(line.split()))
+    notes = "\n".join(out)[:LEVEL_NOTES_CHARS]
+    return notes if len(notes) >= 40 else None
+
+
+def render_block(records: list[dict[str, Any]], notes: list[str] | None = None, seeds: list[str] | None = None,
+                 level_notes: tuple[int, str] | None = None) -> str:
     text = _render_levels(records)
     if seeds:
         lessons = [SEED_HEADER, *(f"- {s}" for s in seeds),
@@ -241,6 +311,12 @@ def render_block(records: list[dict[str, Any]], notes: list[str] | None = None, 
         lessons = [NOTES_HEADER, *(f"- {n}" for n in notes),
                    "Treat these as hypotheses to test on this game, not as facts about it.", NOTES_FOOTER]
         text = (text + "\n" if text else "") + "\n".join(lessons)
+    if level_notes:
+        level, body = level_notes
+        own = [LEVEL_NOTES_HEADER.format(level=level), body,
+               "These are your own conclusions so far, not verified facts: keep what the board confirms and drop what "
+               "it contradicts.", LEVEL_NOTES_FOOTER]
+        text = (text + "\n" if text else "") + "\n".join(own)
     return text
 
 
@@ -298,6 +374,108 @@ def _capture_rules(agent: Any, records: list[dict[str, Any]]) -> bool:
     return captured
 
 
+# ------------------------------------------------------------------------------------------- lever levelnotes
+
+def _level_notes_state(state: dict[str, Any]) -> dict[str, Any]:
+    ln = state.get("level_notes")
+    if ln is None:
+        # a fill cycle runs from one eviction to the next; `evictions` numbers it
+        ln = {"level": None, "text": "", "level_now": None, "evictions": 0, "asked_cycle": -1, "ask_level": None,
+              "asks": 0, "captured_cycle": -1}
+        state["level_notes"] = ln
+    return ln
+
+
+def _take_level_notes(ln: dict[str, Any], messages: list[Any]) -> bool:
+    """Keep the newest notes on the current level found in `messages` (assistant turns). True if they are new."""
+    level = ln.get("level_now")
+    if not isinstance(level, int):
+        return False
+    for msg in reversed(messages or []):
+        if not (isinstance(msg, dict) and msg.get("role") == "assistant"):
+            continue
+        # the reply text first: thinking may hold a draft of what the reply then states
+        found = next(filter(None, (find_level_notes(message_text({key: msg.get(key)}), level)
+                                   for key in ("content", "reasoning_content", "reasoning"))), None)
+        if not found:
+            continue
+        if found == ln["text"] and ln["level"] == level:
+            return False
+        ln.update(level=level, text=found)
+        if ln["asked_cycle"] == ln["evictions"] and ln["ask_level"] == level:
+            ln["captured_cycle"] = ln["evictions"]
+        _bump("level_notes_captured")
+        return True
+    return False
+
+
+def level_position(agent: Any, history: list[Any], level: int) -> tuple[int, int]:
+    """(openers of `level` still in history, estimated tokens of the history in front of the first of them)."""
+    first, turns = None, 0
+    for i, msg in enumerate(history or []):
+        if isinstance(msg, dict) and msg.get("role") == "user":
+            match = STATE_LINE.search(message_text(msg))
+            if match and int(match.group(1)) == level:
+                turns += 1
+                first = i if first is None else first
+    if first is None:
+        return 0, 0
+    return turns, (agent._estimate_request_input_tokens(history[:first], tools=None) if first else 0)
+
+
+def drain_tokens(agent: Any, budget: int) -> int:
+    """The least the next trim removes: the harness's drain, capped at half the budget as its trimmer caps it."""
+    fn = getattr(sys.modules.get(type(agent).__module__), "_context_drain_tokens", None)
+    try:
+        drain = int(fn()) if callable(fn) else int(os.environ.get("ARC3_CONTEXT_DRAIN_TOKENS", "0") or 0)
+    except (TypeError, ValueError):
+        drain = 0
+    drain = min(max(0, drain), budget // 2)
+    return drain or int(budget * (1 - LEVEL_NOTES_FILL))
+
+
+def level_notes_turn(agent: Any, state: dict[str, Any], level: int) -> tuple[str, bool]:
+    """(the ask for this turn's opener or '', whether new notes were captured from the reply since)."""
+    ln = _level_notes_state(state)
+    ln["level_now"] = level
+    history = getattr(agent, "_history_messages", None) or []
+    # a turn can hold several requests (reply, tool result, reply...), so look back past one turn's worth
+    captured = _take_level_notes(ln, history[-24:])
+    if ln["asked_cycle"] == ln["evictions"] and ln["ask_level"] == level:
+        # asked in this fill cycle already: once more if the reply had no notes, then not until the next trim
+        if ln["captured_cycle"] == ln["evictions"] or ln["asks"] > LEVEL_NOTES_ASK_TURNS:
+            return "", captured
+        if ln["asks"] == LEVEL_NOTES_ASK_TURNS:
+            ln["asks"] += 1
+            _bump("level_notes_missing")
+            return "", captured
+    else:
+        budget = int(getattr(agent, "_context_budget_tokens", 0) or 0)
+        if budget <= 0:
+            return "", captured
+        used = agent._estimate_request_input_tokens(
+            [{"role": "system", "content": agent._system_prompt}, *history], tools=None)
+        if used < LEVEL_NOTES_FILL * budget:
+            return "", captured
+        # only a level whose own first turns sit inside the span the next drain removes
+        turns, offset = level_position(agent, history, level)
+        if turns < LEVEL_NOTES_MIN_TURNS or offset >= LEVEL_NOTES_DRAIN_MARGIN * drain_tokens(agent, budget):
+            return "", captured
+        ln.update(asked_cycle=ln["evictions"], ask_level=level, asks=0)
+    ln["asks"] += 1
+    _bump("level_notes_asks")
+    return LEVEL_NOTES_ASK.format(level=level), captured
+
+
+def note_eviction(agent: Any, messages: list[Any]) -> None:
+    """An eviction ends a fill cycle. The messages it trims include the turn's own reply, which a mid-turn trim sees
+    before it is committed to history, so notes written in it are taken here."""
+    ln = _level_notes_state(_state(agent))
+    _take_level_notes(ln, messages)
+    ln["evictions"] += 1
+    _bump("level_notes_evictions")
+
+
 def _save(agent: Any, state: dict[str, Any]) -> None:
     runtime_dir = getattr(agent, "_session_runtime_dir", None)
     if runtime_dir is None or not state.get("file"):
@@ -305,6 +483,10 @@ def _save(agent: Any, state: dict[str, Any]) -> None:
     try:
         doc = {"records": state["records"], "applied": state.get("applied_count", 0),
                "applied_block_chars": len(state["applied"]), "stats": dict(STATS)}
+        if level_notes_on():
+            ln = state.get("level_notes") or {}
+            doc["level_notes"] = {"level": ln.get("level"), "text": ln.get("text", ""),
+                                  "fill_cycles": ln.get("evictions", 0)}
         (runtime_dir / state["file"]).write_text(json.dumps(doc, indent=1), encoding="utf-8")
     except Exception:            # an artifact, never worth interrupting a game for
         pass
@@ -349,6 +531,10 @@ def on_prompt(agent: Any, prompt: str, kwargs: dict[str, Any]) -> str:
         _bump("asks")
         prompt += (RICH_ASK if rich_on() else ASK).format(level=last["level"]) + (NOTE_ASK if notes_on() else "")
         changed = True
+    if level_notes_on() and isinstance(level_now, int):
+        ask, captured = level_notes_turn(agent, state, level_now)
+        prompt += ask
+        changed = changed or captured or bool(ask)
     if changed:
         _save(agent, state)
     return prompt
@@ -359,10 +545,16 @@ def refresh_system_prompt(agent: Any) -> bool:
     invalidated the prefix anyway."""
     state = _state(agent)
     game = game_code(state)
+    ln = state.get("level_notes") or {}
+    # lever levelnotes: the current level's notes only; a level-up drops them at the next eviction
+    own = ((ln["level"], ln["text"]) if level_notes_on() and ln.get("text") and ln.get("level") == ln.get("level_now")
+           else None)
     block = render_block(state["records"], notes_for(game) if notes_on() else None,
-                         seeds_for(game) if notes_on() else None)
+                         seeds_for(game) if notes_on() else None, own)
     if block == state["applied"]:
         return False
+    if own:
+        _bump("level_notes_pinned")
     if state["base_prompt"] is None:
         state["base_prompt"] = agent._system_prompt
     agent._system_prompt = state["base_prompt"].rstrip("\n") + ("\n\n" + block if block else "")
@@ -398,6 +590,8 @@ def install(cls: type, log: Any = None) -> None:
             # the original's own eviction test: anything dropped invalidates the cached prefix. With compaction
             # installed underneath, an eviction can also rewrite messages without dropping any, hence `!=`.
             evicted = len(result) != len(messages) or any(a is not b for a, b in zip(result, messages))
+            if evicted and level_notes_on():
+                note_eviction(self, messages)
             if evicted and result and result[0].get("role") == "system" and refresh_system_prompt(self):
                 # re-run the budget with the longer system prompt; it drops more only if it no longer fits
                 result = inner_trim(self, [{**result[0], "content": self._system_prompt}, *result[1:]], *args, **kwargs)

@@ -21,7 +21,8 @@ What it proves, in order:
      patched tree on sys.path. The patched tool_agent must import with 128K context, 12K output and 10
      streams, and the pickled solver must come out right in BOTH branches. Scored rerun: 120 concurrency,
      532 min. Save & Run: the 10-game x 25-min demo, for eval 25 games x EVAL_MINUTES, for rerun
-     RERUN_PASSES passes of 25 games in flight at upstream's 532*60*concurrency//110 s each;
+     RERUN_PASSES passes of 25 games in flight at upstream's 532*60*concurrency//110 s each, for long 25 games x
+     LONG_MINUTES;
   6. every env key the notebook exports is read somewhere in the patched tree (Kaggle silently ignores a
      misspelt key), except the third-party keys listed in NOT_HARNESS_KEYS;
   7. lever `solvedmem`: patches/ is exactly what make_patches.py generates from levers/, the module's
@@ -198,7 +199,7 @@ def child(nb_path: Path, scratch: Path) -> int:
         fn = getattr(fn, "__wrapped__", None)
     solved = {"installed": bool(getattr(ta.ToolAgent, "_solved_levels_installed", False)),
               "qualname": next((q for q in chain if q.startswith("solved_levels")), chain[-1])}
-    notes = seednotes = {"skipped": True}
+    notes = seednotes = levelnotes = {"skipped": True}
     if os.environ.get("ARC3_SOLVED_LEVEL_MEMORY") == "1":
         with contextlib.redirect_stdout(io.StringIO()):
             solved.update(solvedmem_live(ta, scratch))
@@ -206,6 +207,8 @@ def child(nb_path: Path, scratch: Path) -> int:
             notes = notes_live(ta, scratch)
         with contextlib.redirect_stdout(io.StringIO()):
             seednotes = seednotes_live(ta, scratch)
+        with contextlib.redirect_stdout(io.StringIO()):
+            levelnotes = levelnotes_live(ta, scratch)
     compaction = {"installed": bool(getattr(ta.ToolAgent, "_compaction_installed", False))}
     if os.environ.get("ARC3_EVICTION_COMPACTION") == "1":
         with contextlib.redirect_stdout(io.StringIO()):
@@ -220,6 +223,9 @@ def child(nb_path: Path, scratch: Path) -> int:
         brief = brief_live(ta, scratch)
     with contextlib.redirect_stdout(io.StringIO()):
         lean = lean_live(ta, scratch, chain)
+    with contextlib.redirect_stdout(io.StringIO()):
+        retro = {"sandbox": retro_sandbox_live(scratch), "host": retro_host_live(),
+                 "agent": retro_agent_live(ta, scratch), "chain": retro_chain_live(ta, scratch)}
     schedidx = {"installed": bool(getattr(ta._PriorityGate, "_priority_index_installed", False)),
                 "qualname": ta._PriorityGate._snapshot_priority.__qualname__}
     if os.environ.get("ARC3_PRIORITY_INDEX") == "1":
@@ -261,8 +267,10 @@ def child(nb_path: Path, scratch: Path) -> int:
         "checkplan": checkplan,
         "brief": brief,
         "lean": lean,
+        "retro": retro,
         "notes": notes,
         "seednotes": seednotes,
+        "levelnotes": levelnotes,
         "rawhist": rawhist,
         "banner": [ln for ln in printed.getvalue().splitlines() if ln.startswith("FRANZEN_ARM")],
         "applied": [ln for ln in printed.getvalue().splitlines() if "applied successfully" in ln],
@@ -392,6 +400,148 @@ def notes_live(ta, scratch: Path) -> dict:
             "b_sees": lesson in evict(b), "a2_sees": lesson in evict(a2), "a_sees": lesson in evict(a),
             "header_in_b": sl.NOTES_HEADER in b._system_prompt, "errors": sl.STATS["errors"],
             "last_error": sl.STATS["last_error"]}
+
+
+def levelnotes_live(ta, scratch: Path) -> dict:
+    """REAL ToolAgents on one level, filled toward the harness's budget through the real prompt builder, then through
+    the real trimmer (lever levelnotes):
+      a. the opener asks for 'Notes for level 1:' at the first turn whose request reaches LEVEL_NOTES_FILL of the
+         budget; the reply's bullets are captured, there is no second ask, the eviction pins them, and after a level-up
+         the next eviction drops them;
+      b. a trim in the middle of the ask's turn takes the notes from the turn's own, not yet committed, reply;
+      c. a level whose first turns lie beyond the drain's margin is never asked;
+      d. a level that began past the drain but inside its margin is asked.
+    Runs in every arm with solved-level memory; with the lever off nothing is asked or pinned."""
+    import inference.agent.solved_levels as sl
+    from inference.agent.runtime_state import Frame, HistoryEntry
+
+    if not getattr(ta.ToolAgent, "_solved_levels_installed", False):
+        return {"skipped": True}
+    grid = tuple(tuple(0 for _ in range(64)) for _ in range(64))
+    frame = lambda level, step: Frame(grid=grid, step=step, level=level)  # noqa: E731
+    actions = ["UP", "DOWN", "LEFT", "RIGHT"]
+    (scratch / "levelnotes").mkdir(parents=True, exist_ok=True)
+    stats0 = {k: v for k, v in sl.STATS.items() if k.startswith("level_notes")}
+    thinking = "thinking " * 330          # ~900 tokens a reply at the harness's 3.3 chars per token
+    notes = ["- goal: reach the door at the top right; the key opens it (guess)",
+             "- UP moves the player 4 cells; LEFT is blocked by the wall at col 10",
+             "- tried RIGHT x3 at the gate: nothing moved, the gate is closed",
+             "- next: pick up the key at (40, 12), then go RIGHT through the gate"]
+    reply = "Notes for level 1:\n" + "\n".join(notes) + "\nNow acting on the plan."
+    header1 = sl.LEVEL_NOTES_HEADER.format(level=1)
+
+    def new_agent(name: str):
+        agent = ta.ToolAgent(dispatch_index=0)
+        ta.ToolAgent._ensure_session(agent, scratch / "levelnotes" / f"{name}_p0_tool_runtime_state.json")
+        system = [{"role": "system", "content": agent._system_prompt}]
+        agent._context_budget_tokens = agent._estimate_request_input_tokens(system, tools=None) + 20000
+        return agent
+
+    def fill(agent) -> float:
+        msgs = [{"role": "system", "content": agent._system_prompt}, *agent._history_messages]
+        return agent._estimate_request_input_tokens(msgs, tools=None) / agent._context_budget_tokens
+
+    def play_to_ask(agent):
+        """Level-1 turns until an opener asks for notes (or 30 turns): (last opener, history entries, ask turn, fills
+        before each turn, first opener)."""
+        hist, fills, first = [HistoryEntry("", frame(1, 0))], [], None
+        for k in range(30):
+            fills.append(fill(agent))
+            summary = {"executed_count": 1, "executed_actions": ["UP"], "level": 1} if k else None
+            p = ta.ToolAgent._build_user_prompt(agent, k, valid_actions=actions, current_frame=frame(1, k),
+                                                history_entries=list(hist), previous_step_summary=summary)
+            first = first or p
+            if "Notes for level 1:" in p:
+                return p, hist, k, fills, first
+            agent._history_messages = [*agent._history_messages, {"role": "user", "content": p},
+                                       {"role": "assistant", "content": "Probing.", "reasoning_content": thinking}]
+            hist.append(HistoryEntry("UP", frame(1, k + 1)))
+        return p, hist, None, fills, first
+
+    def evict(agent, tail: list[dict]) -> list[dict]:
+        msgs = [{"role": "system", "content": agent._system_prompt}, *agent._history_messages, *tail]
+        return ta.ToolAgent._trim_messages_for_context(agent, msgs, tools=None, preserve_recent=1)
+
+    filler = [m for i in range(8) for m in ({"role": "user", "content": f"Current state: step {90 + i}, level 1.\n"
+                                                                         + "y " * 3300},
+                                            {"role": "assistant", "content": "z " * 3300})]
+    # a. ask, capture, pin, drop after a level-up
+    a = new_agent("ls20-9607627b")
+    p, hist, ask_turn, fills, first = play_to_ask(a)
+    k = len(hist) - 1
+    # the model's reply; with the lever off it is written anyway, so the pin can be checked for its absence
+    a._history_messages = [*a._history_messages, {"role": "user", "content": p}, {
+        "role": "assistant", "content": reply, "reasoning_content": "I will write 'Notes for level 1:' first. " + thinking}]
+    hist.append(HistoryEntry("UP", frame(1, k + 1)))
+    p_next = ta.ToolAgent._build_user_prompt(a, k + 1, valid_actions=actions, current_frame=frame(1, k + 1),
+                                             history_entries=list(hist),
+                                             previous_step_summary={"executed_count": 1, "executed_actions": ["UP"],
+                                                                    "level": 1})
+    captured = (a.__dict__["_solved_levels"].get("level_notes") or {}).get("text")
+    out = evict(a, [*filler, {"role": "user", "content": "current turn"}])
+    pinned = out[0]["content"]
+    fits = a._estimate_request_input_tokens(out, tools=None) <= a._context_budget_tokens
+    a._history_messages = out[1:]
+    hist.append(HistoryEntry("RIGHT", frame(2, k + 2)))
+    ta.ToolAgent._build_user_prompt(a, k + 2, valid_actions=actions, current_frame=frame(2, k + 2),
+                                    history_entries=list(hist),
+                                    previous_step_summary={"executed_count": 1, "executed_actions": ["RIGHT"],
+                                                           "level_transition": True, "level_completed": True,
+                                                           "level": 2})
+    pinned2 = evict(a, [*filler, {"role": "user", "content": "current turn"}])[0]["content"]
+    # b. a trim inside the ask's turn: the reply is in the trimmed messages, not yet in history
+    b = new_agent("tn36-ef4dde99")
+    pb, _, ask_b, _, _ = play_to_ask(b)
+    mid = evict(b, [{"role": "user", "content": pb}, {"role": "assistant", "content": reply},
+                    {"role": "tool", "tool_call_id": "c1", "content": "w " * 12000}])[0]["content"]
+    # c/d. level-1 turns up to `reach` tokens, then level-2 turns up to the ask's fill; the budget gets 20K more room so
+    # level 1 can run past the drain's margin with level 2 still under the budget
+    margin = getattr(sl, "LEVEL_NOTES_DRAIN_MARGIN", 1.0)
+
+    def two_levels(name: str, reach) -> tuple[float, int, int, str]:
+        agent = new_agent(name)
+        agent._context_budget_tokens += 20000
+        drain = sl.drain_tokens(agent, agent._context_budget_tokens)
+        msgs, i = [], 0
+        while agent._estimate_request_input_tokens(msgs, tools=None) <= reach(drain):
+            msgs += [{"role": "user", "content": f"Current state: step {i}, level 1.\n" + "v " * 1500},
+                     {"role": "assistant", "content": "u " * 1500}]
+            i += 1
+        agent._history_messages = msgs
+        for j in range(40):
+            if j >= 3 and fill(agent) >= sl.LEVEL_NOTES_FILL + 0.02:
+                break
+            agent._history_messages = [*agent._history_messages,
+                                       {"role": "user", "content": f"Current state: step {i + j}, level 2.\n"
+                                                                   + "v " * 600},
+                                       {"role": "assistant", "content": "u " * 600}]
+        _, offset = sl.level_position(agent, agent._history_messages, 2)
+        prompt = ta.ToolAgent._build_user_prompt(agent, 99, valid_actions=actions, current_frame=frame(2, 99),
+                                                 history_entries=[HistoryEntry("", frame(2, 99))],
+                                                 previous_step_summary={"executed_count": 1,
+                                                                        "executed_actions": ["UP"], "level": 2})
+        return fill(agent), offset, drain, prompt
+
+    # c. a level that began beyond the drain's margin is never asked
+    c_fill, c_offset, c_drain, pc = two_levels("sp80-589a99af", lambda drain: margin * drain + 300)
+    # d. a level that began past the drain but inside its margin is asked (a real trim removes more than the drain)
+    d_fill, d_offset, d_drain, pd = two_levels("r11l-495a7899", lambda drain: drain * (1 + margin) / 2)
+    return {
+        "marker": bool(sl.STATE_LINE.search(first or "")),
+        "ask_turn": ask_turn, "fills": [round(f, 3) for f in fills],
+        "ask_at_end": p.rstrip().endswith(sl.LEVEL_NOTES_ASK.format(level=1).strip()),
+        "captured": captured, "expected": "\n".join(notes), "no_reask": "Notes for level 1:" not in p_next,
+        "pinned": header1 in pinned and "\n".join(notes) in pinned,
+        "pin_has_notes_header": header1 in pinned, "runoff_pinned": "Now acting on the plan." in pinned, "fits": fits,
+        "dropped_after_levelup": header1 not in pinned2 and sl.HEADER in pinned2,
+        "midturn_ask": ask_b is not None, "midturn_pinned": header1 in mid and notes[2] in mid,
+        "safe_fill": round(c_fill, 3), "safe_offset": c_offset, "safe_drain": c_drain,
+        "safe_no_ask": "Notes for level 2:" not in pc, "margin": margin,
+        "edge_fill": round(d_fill, 3), "edge_offset": d_offset, "edge_drain": d_drain,
+        "edge_ask": "Notes for level 2:" in pd,
+        "stats": {key: sl.STATS[key] - v for key, v in stats0.items()},
+        "errors": sl.STATS["errors"], "last_error": sl.STATS["last_error"],
+    }
 
 
 def seednotes_live(ta, scratch: Path) -> dict:
@@ -933,6 +1083,342 @@ def truthfix_live(scratch: Path) -> dict:
     }
 
 
+class RetroArena:
+    """A 16x16 board in real ARC letters for lever retro: background W, a 2-cell player R on row 8 between cols 4 and
+    9 (a wall stops it), a timer bar B on row 0 and a counter at (5, 9) cycling b/S/Y. The handler stands in for the
+    patched host: it runs a batch in order, checks each action's `expect` and stops at the first miss with
+    stop_reason prediction_mismatch, as the solver half does. History: `moves` alternating RIGHT/LEFT from col 5."""
+
+    def __init__(self, moves: int = 12):
+        self.col, self.step, self.level, self.calls = 5, 0, 1, []
+        self.history = [{"action": "", "frame": self.frame(), "result": {}}]
+        for i in range(moves):
+            self.apply("RIGHT" if i % 2 == 0 else "LEFT")
+
+    def frame(self) -> dict:
+        from inference.utils.grid_utils import ARC_COLOR_CHARS
+
+        rows = [["W"] * 16 for _ in range(16)]
+        for c in range(self.step % 16):
+            rows[0][c] = "B"
+        rows[5][9] = "bSY"[self.step % 3]
+        rows[8][self.col] = rows[8][self.col + 1] = "R"
+        text = ["".join(r) for r in rows]
+        return {"ascii": "\n".join(text), "step": self.step, "level": self.level, "shape": [16, 16],
+                "grid": [[ARC_COLOR_CHARS.index(ch) for ch in row] for row in text]}
+
+    def apply(self, name: str) -> dict:
+        before = self.col
+        self.col = min(self.col + 1, 9) if name == "RIGHT" else max(self.col - 1, 4) if name == "LEFT" else self.col
+        self.step += 1
+        result = {"gameplay_changed": self.col != before}
+        self.history.append({"action": name, "frame": self.frame(), "result": result})
+        return result
+
+    def state(self) -> dict:
+        return {"current_frame": self.frame(), "history": self.history, "valid_actions": ["LEFT", "RIGHT"]}
+
+    def handler(self, actions, stale_after=None):
+        self.calls.append(actions)
+        done = []
+        for a in actions:
+            self.apply(str(a.get("action")))
+            done.append(a.get("action"))
+            rows = self.frame()["ascii"].splitlines()
+            misses = [f"({r},{c})" for r, c, v in a.get("expect") or [] if rows[r][c] != v]
+            if misses:
+                return {"action_result": {"executed": True, "executed_actions": done, "stop_reason": "prediction_mismatch",
+                                          "stop_detail": "MISMATCH " + ",".join(misses)}, "state": self.state()}
+        return {"action_result": {"executed": True, "executed_actions": done, "gameplay_changed": True},
+                "state": self.state()}
+
+
+RETRO_STEP = ("def step(board, action):\n"
+              "    rows = list(board)\n"
+              "    c = rows[8].index('R')\n"
+              "    n = min(c + 1, 9) if action == 'RIGHT' else max(c - 1, 4)\n"
+              "    rows[8] = 'W' * n + 'RR' + 'W' * (14 - n)\n"
+              "    return rows\n")
+
+
+def retro_sandbox_live(scratch: Path) -> dict:
+    """Lever retro's sandbox half through the REAL sandbox. Runs in every arm: without the lever an action's `expect`
+    never reaches the host and the helpers do not exist."""
+    out = {}
+    with windows_bootstrap(scratch) as sb:
+        def run(code: str):
+            game = RetroArena()
+            res = sb.run_sandboxed_python(code=code, timeout_seconds=30, initial_state=game.state(),
+                                          action_handler=game.handler)
+            text = str(res.get("stdout", "")) + str(res.get("error", "") or "")
+            return {"out": text.strip()[-700:], "calls": game.calls}
+
+        out["expect"] = run("action([{'action': 'RIGHT', 'expect': [[8, 7, 'R']]}, "
+                            "{'action': 'LEFT', 'expect': {(8, 5): 8}, 'expect_level': 1}])")
+        out["bad_letter"] = run("action([{'action': 'RIGHT', 'expect': [[8, 7, 'Z']]}])")
+        out["mismatch"] = run("try:\n    action([{'action': 'RIGHT', 'expect': [[8, 7, 'R']]}, {'action': 'RIGHT', "
+                              "'expect': [[8, 3, 'R']]}, 'LEFT'])\nexcept Exception:\n    print('SWALLOWED')\n"
+                              "print('AFTER')")
+        out["plain"] = run("action(['RIGHT', 'LEFT'])")
+        out["objects"] = run("print([(o['color'], o['bbox'], o['size']) for o in board_objects()])")
+        out["cell_diff"] = run("print(cell_diff())")
+        out["level_moves"] = run("print('MOVES', len(level_moves()))")
+        out["retro_good"] = run(RETRO_STEP + "import json\nprint(json.dumps(retrodict(step)))")
+        out["retro_identity"] = run(IDENTITY_STEP + "import json\nprint(json.dumps(retrodict(step)))")
+    return out
+
+
+class RetroHostGame:
+    """A 64x64 game for the real step_env: a 1-cell player R on row 30 of a W board, at col 10; RIGHT/LEFT
+    (ACTION4/ACTION3) move it one cell."""
+
+    def __init__(self):
+        self.col, self.number_of_levels, self.game_run = 10, 3, None
+        self._refresh()
+
+    def grid(self) -> list[list[int]]:
+        from inference.utils.grid_utils import ARC_COLOR_CHARS
+
+        grid = [[ARC_COLOR_CHARS.index("W")] * 64 for _ in range(64)]
+        grid[30][self.col] = ARC_COLOR_CHARS.index("R")
+        return grid
+
+    def _refresh(self):
+        from types import SimpleNamespace
+
+        import arcengine
+
+        self.current_state = SimpleNamespace(
+            raw=SimpleNamespace(state=arcengine.GameState.NOT_FINISHED), frame=SimpleNamespace(data=self.grid()),
+            levels_completed=0, won=False,
+            available_actions=[arcengine.GameAction.ACTION3.value, arcengine.GameAction.ACTION4.value])
+
+    def move(self, action):
+        import arcengine
+        import inference.framework.solver as solver
+
+        before = self.col
+        self.col += 1 if action.id == arcengine.GameAction.ACTION4 else -1
+        self._refresh()
+        return {"executed": True, "action_display": solver._format_action_display(action.id.name, dict(action.data)),
+                "gameplay_changed": self.col != before, "board_changed": True, "level_completed": False,
+                "game_over": False, "run_complete": False}
+
+
+def retro_fake_session(state_path: Path):
+    """(the REAL patched _HarnessGameSession around a RetroHostGame, the game)."""
+    import inference.framework.solver as solver
+
+    game = RetroHostGame()
+    s = object.__new__(solver._HarnessGameSession)
+    s.game, s.action_guard_hook = game, None
+    s.state_path = state_path
+    s.should_stop, s.write_viewer_payload, s.timing_payload = (lambda: False), (lambda: None), (lambda: {})
+    s._execute_action = lambda action, batch_index, batch_size, flush_viewer_payload: game.move(action)
+    return s, game
+
+
+def retro_host_live() -> dict:
+    """Lever retro's solver half: the REAL patched step_env on a fake game session (a 1-cell player on row 30 of a
+    64x64 board). Runs in every arm: without the lever an `expect` is ignored and every batch runs to its end."""
+    import inference.framework.solver as solver
+    from inference.utils.grid_utils import ARC_COLOR_CHARS
+
+    def run(actions):
+        s, game = retro_fake_session(Path("runtime/ls20-9607627b_p0_tool_runtime_state.json"))
+        res = s.step_env({"actions": actions})
+        return {"executed_count": res.get("executed_count", 0), "stop_reason": res.get("stop_reason"),
+                "stop_detail": str(res.get("stop_detail") or res.get("error") or ""), "col": game.col}
+
+    saved = solver._engine_action_names
+    solver._engine_action_names = lambda game: []           # only the error payload reads it
+    try:
+        out = {
+            "plain": run([{"action": "RIGHT"}, {"action": "RIGHT"}]),
+            "match": run([{"action": "RIGHT", "expect": [[30, 11, "R"]]}, {"action": "RIGHT", "expect": [[30, 12, "R"]]}]),
+            "second_fails": run([{"action": "RIGHT", "expect": [[30, 11, "R"]]}, {"action": "RIGHT", "expect": [[30, 11, "R"]]},
+                                 {"action": "RIGHT"}]),
+            "level_not_reached": run([{"action": "RIGHT", "expect_level": 2}, {"action": "RIGHT"}]),
+            "bad_letter": run([{"action": "RIGHT", "expect": [[30, 11, "Z"]]}]),
+        }
+    finally:
+        solver._engine_action_names = saved
+    try:
+        from inference.agent import retro
+
+        out["colors_agree"] = retro.COLOR_CHARS == ARC_COLOR_CHARS
+        out["stats"] = {k: retro.STATS[k] for k in ("expect_batches", "expect_checked", "expect_matched", "mismatches",
+                                                     "expect_errors")}
+        out["per_game"] = dict(retro.PER_GAME.get("ls20-9607627b_p0_tool_runtime_state.json") or {}) or None
+    except ImportError:
+        out["colors_agree"], out["stats"], out["per_game"] = None, {}, None
+    return out
+
+
+def retro_chain_live(ta, scratch: Path) -> dict:
+    """The whole path of an `expect`, each side of which the three checks above stub out: model code in the REAL
+    sandbox -> the REAL ToolAgent._run_python_tool (its _normalize_python_actions and _compact_action_result) -> the
+    REAL patched step_env on a fake game -> PredictionMismatchError back in the sandbox. sched-notes-retro-eval v1
+    (2026-10-16) passed those three while ToolAgent's normalizer dropped every `expect` in between: 60 calls in two
+    logged games, not one checked. Runs in every arm: without the lever every batch runs to its end."""
+    import inference.framework.solver as solver
+    from inference.agent.runtime_state import Frame, HistoryEntry, write_runtime_state
+
+    agent = ta.ToolAgent(dispatch_index=0)
+    out = {}
+    saved = solver._engine_action_names
+    solver._engine_action_names = lambda game: []           # only the error payload reads it
+    try:
+        with windows_bootstrap(scratch):
+            for name, code in (
+                ("match", "r = action([{'action': 'RIGHT', 'expect': [[30, 11, 'R']]}, "
+                          "{'action': 'RIGHT', 'expect': [[30, 12, 'R']], 'expect_level': 1}])\n"
+                          "print('STOP', r.get('stop_reason'), r.get('executed_count'))"),
+                ("mismatch", "try:\n    action([{'action': 'RIGHT', 'expect': [[30, 11, 'R']]}, "
+                             "{'action': 'RIGHT', 'expect': [[30, 11, 'R']]}, 'RIGHT'])\n"
+                             "except Exception:\n    print('SWALLOWED')\nprint('AFTER')"),
+            ):
+                # its own game name, so the host check's per-game counters stay its own
+                state_path = scratch / f"retro_chain_{name}" / "zz99-chain_p0_tool_runtime_state.json"
+                session, game = retro_fake_session(state_path)
+                start = Frame(grid=tuple(tuple(r) for r in game.grid()), step=0, level=1)
+                write_runtime_state(state_path, current_frame=start, history=[HistoryEntry("", start)])
+                agent._step_env_callback = session.step_env
+                agent._current_valid_actions = ["LEFT", "RIGHT"]
+                res = agent._run_python_tool(state_path, {"code": code})
+                out[name] = {"text": str(res.content)[-900:], "col": game.col}
+    finally:
+        solver._engine_action_names = saved
+    try:
+        from inference.agent import retro
+
+        out["forwarded"] = retro.STATS.get("expect_forwarded")
+    except ImportError:
+        out["forwarded"] = None
+    return out
+
+
+def retro_agent_live(ta, scratch: Path) -> dict:
+    """Lever retro's agent half through the REAL ToolAgent: the system prompt, the python tool's schema and openers
+    built by the real prompt builder (every wrapper). Runs in every arm: each text the lever replaces must still occur
+    exactly once in Franzen's own prompt, tool schema and opener, or the lever would silently change nothing."""
+    import importlib.util
+
+    from inference.agent.runtime_state import Frame, HistoryEntry
+
+    installed = bool(getattr(ta.ToolAgent, "_retro_installed", False))
+    if installed:
+        import inference.agent.retro as rt
+    else:                                   # arms without the lever: read the texts from the lever source
+        spec = importlib.util.spec_from_file_location("retro_src", HERE / "levers" / "retro.py")
+        rt = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(rt)
+
+    def unwrapped(fn):
+        while getattr(fn, "__wrapped__", None) is not None:
+            fn = fn.__wrapped__
+        return fn
+
+    agent = ta.ToolAgent(dispatch_index=0)
+    state_path = scratch / "retro_game" / "ls20-9607627b_p0_tool_runtime_state.json"
+    state_path.parent.mkdir(parents=True, exist_ok=True)      # on Kaggle the game's runtime dir already exists
+    ta.ToolAgent._ensure_session(agent, state_path)
+    agent._history_messages = []
+    base_system = ta._build_system_prompt(tool_output_tokens=agent._tool_output_tokens)
+    base_tool = unwrapped(ta.ToolAgent._tools)(agent, state_path)[0]["function"]
+    tool = ta.ToolAgent._tools(agent, state_path)[0]["function"]
+    out = {
+        "installed": installed,
+        "colors_agree": rt.COLOR_CHARS == __import__("inference.utils.grid_utils", fromlist=["x"]).ARC_COLOR_CHARS,
+        "system_anchors": [base_system.count(old) for old, _ in rt.SYSTEM_EDITS],
+        "tool_anchors": [base_tool["description"].count(old) for old, _ in rt.TOOL_EDITS]
+                        + [base_tool["parameters"]["properties"]["code"]["description"].count(old) for old, _ in rt.CODE_EDITS],
+        "system_new": [new in agent._system_prompt for _, new in rt.SYSTEM_EDITS],
+        # an edit that appends to its old text (C1) leaves the old text in place by design
+        "system_old": [old in agent._system_prompt and old not in new for old, new in rt.SYSTEM_EDITS],
+        "method": rt.METHOD_PROMPT in agent._system_prompt,
+        "tool_new": [new in tool["description"] for _, new in rt.TOOL_EDITS]
+                    + [new in tool["parameters"]["properties"]["code"]["description"] for _, new in rt.CODE_EDITS],
+    }
+
+    def grid(col: int, bar: int = 0) -> tuple:
+        rows = [[0] * 64 for _ in range(64)]
+        rows[30][col] = 8
+        for c in range(bar):
+            rows[0][c] = 5                          # a timer in the edge band
+        return tuple(tuple(r) for r in rows)
+
+    def opener(n, frame, history, summary):
+        return ta.ToolAgent._build_user_prompt(agent, n, valid_actions=["LEFT", "RIGHT"], current_frame=frame,
+                                               history_entries=history, previous_step_summary=summary)
+
+    base_opener = unwrapped(ta.ToolAgent._build_user_prompt)(
+        agent, 1, valid_actions=["LEFT", "RIGHT"], current_frame=Frame(grid=grid(10), step=0, level=1),
+        history_entries=[HistoryEntry("", Frame(grid=grid(10), step=0, level=1))], previous_step_summary=None)
+    out["opener_anchors"] = [base_opener.count(old) for old, _ in rt.OPENER_EDITS]
+    # level 1 starts with the player at col 10; two RIGHTs, then a LEFT and a RIGHT... and back to col 10
+    h = [HistoryEntry("", Frame(grid=grid(10), step=0, level=1))]
+    for step, (name, col) in enumerate((("RIGHT", 11), ("RIGHT", 12)), 1):
+        h.append(HistoryEntry(name, Frame(grid=grid(col, step), step=step, level=1), {"gameplay_changed": True}))
+    moved = {"executed_count": 2, "executed_actions": ["RIGHT", "RIGHT"], "gameplay_changed": True,
+             "board_changed": True, "level": 1}
+    first = opener(2, h[-1].frame, list(h), moved)
+    back = list(h) + [HistoryEntry("LEFT", Frame(grid=grid(10, 3), step=3, level=1), {"gameplay_changed": True})]
+    snap_summary = {"executed_count": 1, "executed_actions": ["LEFT"], "gameplay_changed": True, "board_changed": True,
+                    "level": 1}
+    snap = opener(3, back[-1].frame, back, snap_summary)
+    out["opener_new"] = [new in first for _, new in rt.OPENER_EDITS]
+    out["opener_old"] = [old in first for old, _ in rt.OPENER_EDITS]
+    out["snap_fires"] = rt.SNAPBACK_LINE in snap
+    out["snap_first_quiet"] = rt.SNAPBACK_LINE not in first
+    # the same snap explained by the model's own RESET, or by a reported game over, says nothing
+    agent.__dict__.get("_retro", {})["prev_frame"] = h[-1].frame
+    reset = opener(4, back[-1].frame, back, {**snap_summary, "executed_actions": ["RESET"]})
+    agent.__dict__.get("_retro", {})["prev_frame"] = h[-1].frame
+    died = opener(5, back[-1].frame, back, {**snap_summary, "game_over": True})
+    out["snap_quiet_on_reset_or_death"] = rt.SNAPBACK_LINE not in reset and rt.SNAPBACK_LINE not in died
+    # escalation on level 2: a fresh level is quiet; ~70K tokens gives tier 1 in full, then a one-line reminder;
+    # ~110K adds tier 2; two RESETs of the model's own on a fresh level 3 give tier 1 with no token spend
+    l2 = list(back) + [HistoryEntry("RIGHT", Frame(grid=grid(20), step=6, level=2), {"level_completed": True})]
+    agent._session_generated_tokens = 200_000
+    up = {"executed_count": 1, "executed_actions": ["RIGHT"], "gameplay_changed": True, "board_changed": True,
+          "level": 2, "level_transition": True, "level_completed": True}
+    fresh = opener(6, l2[-1].frame, l2, up)
+    step2 = {**moved, "level": 2}
+    agent._session_generated_tokens = 230_000
+    early = opener(7, l2[-1].frame, l2, step2)
+    agent._session_generated_tokens = 270_000
+    tier1 = opener(8, l2[-1].frame, l2, step2)
+    again = opener(9, l2[-1].frame, l2, step2)
+    agent._session_generated_tokens = 310_000
+    tier2 = opener(10, l2[-1].frame, l2, step2)
+    again2 = opener(11, l2[-1].frame, l2, step2)
+    head1, head2 = rt.ESCALATION_1.split("~{tokens}")[0], rt.ESCALATION_2[:30]
+    out["escalation"] = {
+        "fresh_quiet": "[ESCALATION" not in fresh and "[ESCALATION" not in early,
+        "tier1_full": head1 in tier1 and "~70K tokens" in tier1 and head2 not in tier1,
+        "tier1_reminder": head1 not in again and "[ESCALATION] still in force" in again,
+        "tier2_adds": head2 in tier2 and head1 not in tier2,
+        "tier2_reminder": "[ESCALATION 2] still in force" in again2 and head2 not in again2,
+    }
+    l3 = list(l2) + [HistoryEntry("RIGHT", Frame(grid=grid(30), step=12, level=3), {"level_completed": True})]
+    up3 = {**up, "level": 3}
+    opener(12, l3[-1].frame, l3, up3)
+    l3 += [HistoryEntry("RESET", Frame(grid=grid(30), step=13, level=3), {"automatic": False}),
+           HistoryEntry("RESET", Frame(grid=grid(30), step=14, level=3), {"automatic": True}),
+           HistoryEntry("RESET", Frame(grid=grid(30), step=15, level=3), {"automatic": False})]
+    by_resets = opener(13, l3[-1].frame, l3, {**moved, "level": 3, "executed_actions": ["RESET"]})
+    out["escalation"]["resets_trigger"] = head1 in by_resets and "2 resets of yours" in by_resets
+    if not installed:
+        out["escalation"] = {k: ("[ESCALATION" in s) for k, s in (("any", tier1 + tier2 + by_resets),)}
+    out["artifact"] = (state_path.parent / "ls20-9607627b_p0_retro.json").is_file()
+    out["stats"] = {k: rt.STATS[k] for k in ("system_edits", "system_misses", "method_added", "tool_misses",
+                                             "opener_misses", "snapbacks", "escalations_1", "escalations_2", "errors",
+                                             "last_error")}
+    out["qualname"] = ta.ToolAgent._build_user_prompt.__qualname__
+    return out
+
+
 def run_child(nb_path: Path, scratch: Path) -> dict | None:
     env = dict(os.environ)
     env.pop("PYTHONPATH", None)
@@ -983,7 +1469,8 @@ def check_execution(res: dict, arm: str, profile: str, levers: tuple[str, ...], 
        and rr["n_passes"] == 1 and rr["excluded"] == [],
        f"scored rerun: concurrency {rr['concurrency']}, {rr['max_runtime_s_per_game'] / 60:.0f} min/game, request logs off, nothing excluded")
     want = {"submit": (25 - DEMO_EXCLUDED, 25 * 60, DEMO_EXCLUDED, 1),
-            "eval": (25, bn.EVAL_MINUTES * 60, 0, 1)}
+            "eval": (25, bn.EVAL_MINUTES * 60, 0, 1),
+            "long": (25, bn.LONG_MINUTES * 60, 0, 1)}
     for prof, passes in bn.PASSES_BY_PROFILE.items():
         # the rerun's per-game stream share (532 min x 10 streams / 110 games) at this many game-runs in flight
         want[prof] = (25 * passes, 532 * 60 * 25 * passes // 110, 0, passes)
@@ -991,9 +1478,11 @@ def check_execution(res: dict, arm: str, profile: str, levers: tuple[str, ...], 
     got = (sr["concurrency"], sr["max_runtime_s_per_game"], len(sr["excluded"]), sr["n_passes"])
     ok(got == want, f"Save & Run: {got[0]} game-runs in flight x {got[1] / 60:.0f} min, {got[2]} excluded, "
                     f"{got[3]} pass(es) ({profile}: {want[0]} x {want[1] / 60:.0f} min, {want[3]} pass(es))")
-    if profile in bn.PASSES_BY_PROFILE:
-        # the Save & Run must end inside Kaggle's 9 h, with ~15 min for server start and teardown
-        ok(want[1] + 15 * 60 <= 32400, f"{want[1] / 3600:.2f} h of play + 15 min setup fits the 9 h notebook limit")
+    if profile in bn.PASSES_BY_PROFILE or profile == "long":
+        # the Save & Run must end inside Kaggle's 9 h, with ~15 min for server start and teardown; the long profile
+        # must also end before the notebook's soft stop (9 h - 10 min), which would cut games mid-request
+        ok(want[1] + 15 * 60 <= 32400 - 600, f"{want[1] / 3600:.2f} h of play + 15 min setup ends before the soft stop "
+                                             f"at 8 h 50 min of the 9 h notebook limit")
     ok(rr["target_runtime"] == sr["target_runtime"] == 32400.0 and rr["analyzer_timeout"] == 900.0,
        "9 h notebook budget and 900 s analyzer timeout in both branches")
     n_patch = len({p for lv in levers for p in bn.patches_of(specs[lv])})
@@ -1093,12 +1582,16 @@ def check_execution(res: dict, arm: str, profile: str, levers: tuple[str, ...], 
     le = res["lean"]
     ok(all(le["standing_in_base"]),
        f"every standing line of lever lean occurs in the patched harness's opener {le['standing_in_base']}")
-    ok(le["first_has"] == le["first_expected"] >= le["n_lines"] - 1,
-       f"a game's first opener keeps its standing lines ({le['first_has']} of Franzen's {le['first_expected']})")
+    # lever retro rewords two standing lines (the globals list and the ascii ban), so they no longer match lean's text
+    k = retro_rewords_standing() if "retro" in levers else 0
+    ok(le["first_has"] == le["first_expected"] - k and le["first_expected"] >= le["n_lines"] - 1,
+       f"a game's first opener keeps its standing lines ({le['first_has']} of Franzen's {le['first_expected']}"
+       + (f", {k} reworded by lever retro)" if k else ")"))
     ok(le["second_dynamic"], "a later opener keeps its facts: actions executed, current state, valid actions")
     if "lean" not in levers:
-        ok(not le["installed"] and not le["in_chain"] and le["second_has"] == le["n_lines"],
-           f"lean openers are off: a later opener repeats all {le['n_lines']} standing lines")
+        ok(not le["installed"] and not le["in_chain"] and le["second_has"] == le["n_lines"] - k,
+           f"lean openers are off: a later opener repeats all {le['n_lines']} standing lines"
+           + (f" ({k} reworded by lever retro)" if k else ""))
     else:
         ok(le["installed"] and le["in_chain"], "lean openers wrap the real prompt builder")
         ok(le["second_has"] == 0 and le["chars"][0] - le["chars"][1] > 1200,
@@ -1106,6 +1599,7 @@ def check_execution(res: dict, arm: str, profile: str, levers: tuple[str, ...], 
         st = le["stats"]
         ok(st["errors"] == 0 and st["full_openers"] >= 1 and st["lean_openers"] >= 1
            and st["lines_removed"] >= le["n_lines"], f"lean counters {st}")
+    check_retro(res["retro"], levers)
     sx = res.get("schedidx", {})
     if "schedidx" not in levers:
         ok(not sx.get("installed") and not sx.get("qualname", "").startswith("priority_index"),
@@ -1148,6 +1642,7 @@ def check_execution(res: dict, arm: str, profile: str, levers: tuple[str, ...], 
            "solved-level memory is not installed (ToolAgent unwrapped)")
         ok("richmem" not in levers, "lever richmem needs solvedmem")
         ok("seednotes" not in levers, "lever seednotes needs solvedmem")
+        ok("levelnotes" not in levers, "lever levelnotes needs solvedmem")
         return
     ok(sm["ask_kind"] == ("rich" if "richmem" in levers else "plain"),
        f"the level-up ask is the {'structured (richmem)' if 'richmem' in levers else 'plain'} one ({sm['ask_kind']})")
@@ -1180,6 +1675,7 @@ def check_execution(res: dict, arm: str, profile: str, levers: tuple[str, ...], 
         ok(not nt["a_sees"] and not nt["a2_sees"],
            "a game never sees its own lessons, nor those of its other pass (the rerun plays each game once)")
         ok(nt["errors"] == 0, f"no swallowed errors ({nt['last_error'] or 'none'})")
+    check_levelnotes(res["levelnotes"], levers)
     sn = res["seednotes"]
     if "seednotes" not in levers:
         ok(sn["loaded"] == 0 and not any(g["header"] or g["starts"] for g in sn["games"].values()),
@@ -1196,6 +1692,144 @@ def check_execution(res: dict, arm: str, profile: str, levers: tuple[str, ...], 
            for g in (new, own)),
        "seeds go in once, after the base prompt; the next turn leaves the prompt alone and the eviction pin keeps them")
     ok(sn["errors"] == 0, f"no swallowed errors ({sn['last_error'] or 'none'})")
+
+
+def check_levelnotes(ln: dict, levers: tuple[str, ...]) -> None:
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("solved_levels_fill", HERE / "levers" / "solved_levels.py")
+    sl = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sl)
+    ok(ln["marker"], "the real opener states 'Current state: step N, level L.', the line levelnotes locates levels by")
+    if "levelnotes" not in levers:
+        ok(ln["ask_turn"] is None and not ln["midturn_ask"] and not ln["pin_has_notes_header"]
+           and not ln["midturn_pinned"] and not ln["edge_ask"] and not any(ln["stats"].values()),
+           f"level notes are off: no ask, nothing captured or pinned ({ln['stats']})")
+        return
+    ok(ln["ask_turn"] is not None and ln["fills"][-1] >= sl.LEVEL_NOTES_FILL > max(ln["fills"][:-1] or [0]),
+       f"the opener asks for 'Notes for level 1:' at the first turn whose request reaches {sl.LEVEL_NOTES_FILL:.0%} "
+       f"of the budget (turn {ln['ask_turn']}, fills {ln['fills'][-3:]})")
+    ok(ln["ask_at_end"], "the ask ends the opener (the cached prefix is untouched)")
+    ok(ln["captured"] == ln["expected"], "the reply's bullets are captured, and the line after them is not "
+                                         f"({ln['captured']!r})")
+    ok(ln["no_reask"], "no second ask once the notes are in")
+    ok(ln["pinned"] and not ln["runoff_pinned"] and ln["fits"],
+       "the real trimmer's eviction pins the notes under their header, and the request still fits the budget")
+    ok(ln["dropped_after_levelup"], "after a level-up the next eviction drops the old level's notes (the solved-levels "
+                                    "block stays)")
+    ok(ln["midturn_ask"] and ln["midturn_pinned"],
+       "a trim inside the ask's turn takes the notes from the turn's own reply, before it is committed")
+    ok(ln["margin"] == sl.LEVEL_NOTES_DRAIN_MARGIN > 1, f"the patched tree uses the drain margin ({ln['margin']})")
+    ok(ln["safe_offset"] >= ln["margin"] * ln["safe_drain"] and sl.LEVEL_NOTES_FILL <= ln["safe_fill"] <= 1.0
+       and ln["safe_no_ask"],
+       f"a level that began beyond the drain's margin is not asked, at {ln['safe_fill']:.0%} of the budget (its first "
+       f"turn sits {ln['safe_offset']} tokens in; drain {ln['safe_drain']} x {ln['margin']})")
+    ok(ln["edge_drain"] <= ln["edge_offset"] < ln["margin"] * ln["edge_drain"]
+       and sl.LEVEL_NOTES_FILL <= ln["edge_fill"] <= 1.0 and ln["edge_ask"],
+       f"a level that began past the drain but inside its margin is asked, at {ln['edge_fill']:.0%} of the budget "
+       f"(its first turn sits {ln['edge_offset']} tokens in; drain {ln['edge_drain']}): a real trim removes more")
+    st = ln["stats"]
+    ok(st["level_notes_asks"] == 3 and st["level_notes_captured"] == 2 and st["level_notes_missing"] == 0
+       and st["level_notes_pinned"] >= 2,
+       f"lever counters {st}")
+    ok(ln["errors"] == 0, f"no swallowed errors ({ln['last_error'] or 'none'})")
+
+
+def retro_rewords_standing() -> int:
+    """How many of lever lean's standing opener lines lever retro rewords (read from both levers' sources)."""
+    import importlib.util
+
+    mods = {}
+    for name in ("lean_prompts", "retro"):
+        spec = importlib.util.spec_from_file_location(f"{name}_src", HERE / "levers" / f"{name}.py")
+        mods[name] = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mods[name])
+    olds = {old for old, _ in mods["retro"].OPENER_EDITS}
+    return sum(line in olds for line in mods["lean_prompts"].STANDING_LINES)
+
+
+def check_retro(rt: dict, levers: tuple[str, ...]) -> None:
+    ag, sbx, host, chain = rt["agent"], rt["sandbox"], rt["host"], rt["chain"]
+    on = "retro" in levers
+    ok(not (on and ("assay" in levers or "checkplan" in levers)), "lever retro is exclusive with assay and checkplan")
+    ok(ag["colors_agree"], "lever retro's colour letters are the harness's ARC_COLOR_CHARS")
+    ok(all(n == 1 for n in ag["system_anchors"] + ag["tool_anchors"] + ag["opener_anchors"]),
+       "every text lever retro replaces occurs exactly once in Franzen's own system prompt, tool schema and opener "
+       f"{ag['system_anchors']} {ag['tool_anchors']} {ag['opener_anchors']}")
+    calls = sbx["expect"]["calls"]
+    if not on:
+        ok(not ag["installed"] and not any(ag["system_new"]) and not ag["method"] and not any(ag["tool_new"])
+           and not any(ag["opener_new"]) and not ag["snap_fires"] and not ag["escalation"]["any"]
+           and not ag["artifact"],
+           "lever retro is off: Franzen's prompt, tool schema and openers; no snap-back fact, no escalation")
+        ok(calls == [[{"action": "RIGHT"}, {"action": "LEFT"}]] and "NameError" in sbx["objects"]["out"]
+           and "AFTER" in sbx["mismatch"]["out"],
+           "without the lever an action's `expect` never reaches the host, and there is no board_objects()")
+        ok(host["second_fails"]["executed_count"] == 3 and host["second_fails"]["stop_reason"] is None
+           and host["bad_letter"]["executed_count"] == 1,
+           "without the lever the solver ignores `expect`: every batch runs to its end")
+        ok(chain["match"]["col"] == 12 and chain["mismatch"]["col"] == 13 and "AFTER" in chain["mismatch"]["text"]
+           and "PredictionMismatchError" not in chain["mismatch"]["text"],
+           "end to end (sandbox -> ToolAgent -> solver) without the lever: a wrong `expect` changes nothing")
+        return
+    ok(ag["installed"] and ag["qualname"].startswith("retro"), "lever retro wraps the real prompt builder, outermost")
+    ok(all(ag["system_new"]) and not any(ag["system_old"]) and ag["method"],
+       "the system prompt carries the C1/C3/C4 corrections, Retrodict's loop and its Method section")
+    ok(all(ag["tool_new"]), "the python tool's description and code parameter carry the corrections and `expect`")
+    ok(all(ag["opener_new"]) and not any(ag["opener_old"]),
+       "an opener names the helpers and no longer bans scanning the ascii")
+    ok(ag["snap_fires"] and ag["snap_first_quiet"] and ag["snap_quiet_on_reset_or_death"],
+       "the snap-back fact appears when the play area returns to the level's start (edge timer ignored), and not on "
+       "the model's own RESET or a reported game over")
+    es = ag["escalation"]
+    ok(all(es.values()), f"escalation: quiet on a fresh level, tier 1 in full at ~70K tokens then a reminder line, "
+                         f"tier 2 at ~110K, and two of the model's own RESETs trigger it {es}")
+    st = ag["stats"]
+    ok(ag["artifact"] and st["system_misses"] == 0 and st["tool_misses"] == 0 and st["opener_misses"] == 0
+       and st["errors"] == 0, f"per-game retro.json written; no missed edits or swallowed errors {st}")
+    ok(calls == [[{"action": "RIGHT", "expect": [[8, 7, "R"]]},
+                  {"action": "LEFT", "expect": [[8, 5, "R"]], "expect_level": 1}]],
+       f"real sandbox: `expect` reaches the host as [row, col, letter] lists (a colour number and a dict converted) {calls}")
+    ok(sbx["bad_letter"]["calls"] == [] and "is not one of the board letters" in sbx["bad_letter"]["out"],
+       "an `expect` with a letter that is not a board colour is refused before anything runs")
+    mm = sbx["mismatch"]
+    ok("PredictionMismatchError: MISMATCH (8,3)" in mm["out"] and "SWALLOWED" not in mm["out"]
+       and "AFTER" not in mm["out"] and len(mm["calls"]) == 1,
+       "a failed prediction raises PredictionMismatchError through the model's own `except Exception:`")
+    ok(sbx["plain"]["calls"] == [[{"action": "RIGHT"}, {"action": "LEFT"}]],
+       "a batch without `expect` goes to the host exactly as before")
+    ok("[('B', (0, 0, 0, 11), 12), ('b', (5, 9, 5, 9), 1), ('R', (8, 5, 8, 6), 2)]" in sbx["objects"]["out"],
+       f"board_objects(): the timer bar, the counter and the 2-cell player with bbox and size {sbx['objects']['out'][-120:]!r}")
+    ok("[(0, 11, 'W', 'B'), (5, 9, 'Y', 'b'), (8, 5, 'W', 'R'), (8, 7, 'R', 'W')]" in sbx["cell_diff"]["out"]
+       and "MOVES 12" in sbx["level_moves"]["out"], "cell_diff() lists the last move's cells; level_moves() has 12")
+    good = json.loads(next((ln for ln in sbx["retro_good"]["out"].splitlines() if ln.startswith("{")), "{}"))
+    ok(good.get("moves") == 12 and good.get("accuracy") == 1.0 and good.get("counter_cells") == [[5, 9]],
+       f"retrodict(step) explains all 12 moves; the edge timer and the (5,9) counter are interface {good}")
+    ok('"accuracy": 0.0' in sbx["retro_identity"]["out"] and "(8,5) actual W predicted R" in sbx["retro_identity"]["out"],
+       "an identity step() explains none and names the first wrong play-area cell")
+    ok(host["plain"]["executed_count"] == 2 and host["plain"]["stop_reason"] is None
+       and host["match"]["executed_count"] == 2 and host["match"]["col"] == 12,
+       "the real solver: a batch without `expect`, and one whose predictions all hold, run to their end")
+    sf = host["second_fails"]
+    ok(sf["executed_count"] == 2 and sf["stop_reason"] == "prediction_mismatch" and sf["col"] == 12
+       and "Action 2 of 3 ('RIGHT') EXECUTED" in sf["stop_detail"] and "(30,11) is 'W', you expected 'R'" in sf["stop_detail"]
+       and "Action 3 (['RIGHT']) was SKIPPED" not in sf["stop_detail"] and "SKIPPED" in sf["stop_detail"],
+       f"the real solver stops the batch at the first failed prediction and says which cells {sf['stop_detail'][:120]!r}")
+    ok(host["level_not_reached"]["executed_count"] == 1 and "the level is 1, you expected 2" in host["level_not_reached"]["stop_detail"],
+       "an `expect_level` that is not reached stops the batch")
+    ok(host["bad_letter"]["executed_count"] == 0 and "is not one of the board letters" in host["bad_letter"]["stop_detail"],
+       "the solver refuses a malformed `expect` without executing anything")
+    ok(host["colors_agree"] and host["per_game"] == {"batches": 3, "checked": 5, "matched": 3, "mismatches": 2},
+       f"expect counters, global and per game-run {host['stats']} {host['per_game']}")
+    cm, cx = chain["match"], chain["mismatch"]
+    ok("STOP None 2" in cm["text"] and cm["col"] == 12,
+       f"end to end (real sandbox -> real ToolAgent python tool -> real step_env): predictions that hold run the "
+       f"batch to its end {cm['text'][-160:]!r}")
+    ok("PredictionMismatchError" in cx["text"] and "(30,11) is 'W', you expected 'R'" in cx["text"]
+       and "SWALLOWED" not in cx["text"] and "AFTER" not in cx["text"] and cx["col"] == 12,
+       f"end to end: a wrong prediction stops the batch after its action and raises PredictionMismatchError in the "
+       f"model's code (the path that dropped every `expect` in retro-eval v1) {cx['text'][-200:]!r}")
+    ok(chain["forwarded"] == 4, f"ToolAgent forwarded the 4 predicting actions to the solver ({chain['forwarded']})")
 
 
 # ------------------------------------------------------------------------- 7. solvedmem unit tests
@@ -1256,6 +1890,31 @@ def solvedmem_unit_tests() -> None:
     ok(sl.render_block([]) == "", "render_block: nothing to pin, empty block")
     ok(sl.records_file_name(Path("artifacts/tu93-0768757b_p0_tool_runtime_state.json")) == "tu93-0768757b_p0_solved_levels.json",
        "records_file_name: one file per game in the shared artifacts dir")
+    # lever levelnotes
+    bullets = ["- goal: line the three blocks up under the arrow", "- SPACE rotates the selected block 90 degrees",
+               "- next: rotate the left block twice, then move it RIGHT"]
+    fln = sl.find_level_notes
+    ok(fln("Notes for level 2:\n" + "\n".join(bullets) + "\nNow I will act.", 2) == "\n".join(bullets),
+       "find_level_notes: the bullets after the header, up to the first line that is not a bullet")
+    ok(fln("**Notes for level 2:** blocks fall one row per action\n" + bullets[1] + "\n\n" + bullets[2], 2)
+       == "blocks fall one row per action\n" + bullets[1],
+       "find_level_notes: a markdown header with text on its line, then bullets up to a blank line")
+    ok(fln("I should write 'Notes for level 2:' followed by bullets that cover the goal and controls", 2) is None,
+       "find_level_notes: a quote of the ask in mid-line is not the notes")
+    ok(fln("Notes for level 2:\n" + bullets[0], 3) is None and fln("Notes for level 2:\n- short", 2) is None,
+       "find_level_notes: another level's notes, or too little text, are not taken")
+    ok(fln("Notes for level 2:\n- old belief about the arrow being the goal\nNotes for level 2:\n" + "\n".join(bullets), 2)
+       == "\n".join(bullets), "find_level_notes: the newest notes in a text win")
+    many = "Notes for level 1:\n" + "\n".join(f"- point {i}: " + "word " * 40 for i in range(12))
+    taken = fln(many, 1)
+    ok(taken.count("\n") + 1 <= sl.LEVEL_NOTES_LINES and len(taken) <= sl.LEVEL_NOTES_CHARS,
+       f"find_level_notes: at most {sl.LEVEL_NOTES_LINES} lines and {sl.LEVEL_NOTES_CHARS} chars")
+    block = sl.render_block(recs, level_notes=(6, "\n".join(bullets)))
+    ok(block.startswith(sl.HEADER) and block.endswith(sl.LEVEL_NOTES_FOOTER)
+       and sl.LEVEL_NOTES_HEADER.format(level=6) + "\n" + "\n".join(bullets) in block,
+       "render_block: the level notes come last, under their header, after the solved levels")
+    ok(sl.STATE_LINE.search("No previous sequence.\nCurrent state: step 12, level 3.\nValid actions").group(1) == "3",
+       "STATE_LINE reads the level off the opener's state line")
 
 
 def seednotes_unit_tests() -> None:
@@ -1465,8 +2124,10 @@ def main() -> int:
     which.add_argument("--eval", action="store_true", help="validate the eval profile (with an arm)")
     which.add_argument("--rerun", action="store_true", help="validate the rerun profile (with an arm)")
     which.add_argument("--rerun4", action="store_true", help="validate the 4-pass rerun profile (with an arm)")
+    which.add_argument("--long", action="store_true", help="validate the long single-pass profile (with an arm)")
     args = parser.parse_args()
-    profile = "eval" if args.eval else "rerun" if args.rerun else "rerun4" if args.rerun4 else "submit"
+    profile = ("eval" if args.eval else "rerun" if args.rerun else "rerun4" if args.rerun4 else "long" if args.long
+               else "submit")
     targets = [(a, p) for a in sorted(bn.ARMS) for p in bn.PROFILES] if args.all else [(args.arm, profile)]
     if not MINGIT.joinpath("git.exe").is_file() and shutil.which("git") is None:
         print("git not found (MinGit expected at %LOCALAPPDATA%\\Programs\\MinGit)")
