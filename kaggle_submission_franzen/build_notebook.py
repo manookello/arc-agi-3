@@ -154,6 +154,15 @@ LEVER_SPECS: dict[str, dict] = {
     # level's own first turns (32 of 85 levels in 18 rerun-profile game-runs; they cleared 17 of 32), the opener asks
     # for 'Notes for level N:'; the newest notes join solvedmem's pin at the eviction. Needs solvedmem
     "levelnotes": {"patch": "levers.patch", "env": {"ARC3_LEVEL_NOTES": "1"}},
+    # 2026-10-17, levers/keep_data.py + patches/keepdata.patch: literal data typed into a python snippet (button maps,
+    # move offsets) is restored in later calls on the same level, and retained functions may read it. Upstream keeps
+    # functions only: 48 NameErrors and ~330 refused functions in levelnotes rerun v1's 4,468 calls
+    "keepdata": {"patch": ["levers.patch", "keepdata.patch"], "env": {"ARC3_KEEP_DATA": "1"}},
+    # 2026-10-17, levers/solved_levels.py: after a deliberated plan (>= 5 actions, >= 6K chars of reasoning) ends on the
+    # same level, the opener asks for 'Check for level N:' (expected vs observed, the belief refuted, the cheapest next
+    # probe); the checks join the pin at evictions. 27% of reasoning was prose-simulated plans, 15% of which reached a
+    # level-up within three replies. Needs solvedmem
+    "failcheck": {"patch": "levers.patch", "env": {"ARC3_FAIL_CHECK": "1"}},
 }
 ARMS: dict[str, tuple[str, ...]] = {
     "baseline": (),
@@ -185,6 +194,9 @@ ARMS: dict[str, tuple[str, ...]] = {
     "sched-notes-retro": ("solvedmem", "truthfix", "schedidx", "notes", "retro"),
     # 2026-10-17: retro drew 20.83 and schedidx's LB draws sit below the rest, so the base is notes without schedidx
     "notes-levelnotes": ("solvedmem", "truthfix", "notes", "levelnotes"),
+    # 2026-10-17: levelnotes v3, the user's "persistent memory, better reasoning and tools": kept data (memory inside
+    # the python tool) and the failure check (recovery from a wrong assumption, kept in the pin)
+    "notes-levelnotes-keepcheck": ("solvedmem", "truthfix", "notes", "levelnotes", "keepdata", "failcheck"),
 }
 
 # The scored-rerun branch of cell 16, and the rest of the solver contract. Every arm and profile keeps

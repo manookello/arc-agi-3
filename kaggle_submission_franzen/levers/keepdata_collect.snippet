@@ -1,0 +1,109 @@
+        # kaggle_submission_franzen lever `keepdata` (levers/keep_data.py): after the snippet, decide what data the next
+        # call restores. New: a name whose only binding in this snippet is one top-level assignment of a literal (what
+        # ast.literal_eval accepts), kept as its repr if that round-trips. Dropped: a kept name this snippet binds any
+        # other way (a computed value, a loop target, a def, an import, del), so data derived from an old board is never
+        # restored. In-place edits of kept data are kept. Oldest first out past the caps. No docstrings here: this code
+        # lives inside the bootstrap's r-triple-quoted string.
+        _KD_ITEM_CHARS = 1500
+        _KD_TOTAL_CHARS = 6000
+        _KD_MAX_NAMES = 24
+
+        def _kd_is_literal(node):
+            try:
+                ast.literal_eval(node)
+                return True
+            except Exception:
+                return False
+
+        def _kd_repr(value):
+            try:
+                text = repr(value)
+                if len(text) > _KD_ITEM_CHARS or ast.literal_eval(text) != value:
+                    return None
+                return text
+            except Exception:
+                return None
+
+        def _kd_stores(node, out):
+            # every name this module-level code binds, outside function, class, lambda and comprehension scopes
+            for child in ast.iter_child_nodes(node):
+                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    out.add(child.name)
+                    continue
+                if isinstance(child, (ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+                    continue
+                if isinstance(child, ast.Name) and isinstance(child.ctx, (ast.Store, ast.Del)):
+                    out.add(child.id)
+                elif isinstance(child, (ast.Import, ast.ImportFrom)):
+                    out.update((alias.asname or alias.name).split(".")[0] for alias in child.names)
+                elif isinstance(child, ast.ExceptHandler) and child.name:
+                    out.add(child.name)
+                _kd_stores(child, out)
+
+        def _keepdata_collect():
+            if not _kd_enabled:
+                return {}
+            try:
+                try:
+                    tree = ast.parse(_code_text, "<python_tool>")
+                except SyntaxError:
+                    tree = ast.Module(body=[], type_ignores=[])
+                literal, other, rest = [], set(), []
+                for node in tree.body:
+                    if (isinstance(node, ast.Assign) and len(node.targets) == 1
+                            and isinstance(node.targets[0], ast.Name) and _kd_is_literal(node.value)):
+                        literal.append(node.targets[0].id)
+                    elif (isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name)
+                            and node.value is not None and _kd_is_literal(node.value)):
+                        literal.append(node.target.id)
+                    else:
+                        rest.append(node)
+                _kd_stores(ast.Module(body=rest, type_ignores=[]), other)
+                pool = dict(_kd_pool)
+                changed, dropped = [], []
+                for name in [n for n in pool if n in other]:
+                    pool.pop(name)
+                    dropped.append(name)
+                fresh = [n for n in dict.fromkeys(literal) if n not in other]
+                for name in fresh:
+                    if name.startswith("_") or name in _kd_provided or name not in runtime_globals:
+                        continue
+                    text = _kd_repr(runtime_globals[name])
+                    if text is None:
+                        if pool.pop(name, None) is not None:
+                            dropped.append(name)
+                        continue
+                    if pool.get(name) != text:
+                        changed.append(name)
+                    pool.pop(name, None)
+                    pool[name] = text
+                for name in [n for n in pool if n not in fresh]:
+                    text = _kd_repr(runtime_globals[name]) if name in runtime_globals else None
+                    if text is None:
+                        pool.pop(name)
+                        dropped.append(name)
+                    elif text != pool[name]:
+                        pool[name] = text
+                        changed.append(name)
+                while pool and (len(pool) > _KD_MAX_NAMES or sum(len(t) for t in pool.values()) > _KD_TOTAL_CHARS):
+                    oldest = next(iter(pool))
+                    pool.pop(oldest)
+                    dropped.append(oldest)
+                # a function this snippet defines may read the kept data, so it is retainable now
+                _available_names.update(pool)
+                return {"kept_data": [[n, t] for n, t in pool.items()], "kept_data_changed": changed,
+                        "kept_data_dropped": sorted(set(dropped))}
+            except Exception:
+                # bookkeeping never replaces the snippet's own output; the host keeps its old pool
+                return {}
+
+        def _collect_retention_payload():
+            # kept data first: its names join _available_names before the functions are collected
+            kept_data = _keepdata_collect()
+            payload = _collect_retention_payload_base()
+            payload.update(kept_data)
+            return payload
+
+        def _collect_retention_payload_base():
+            if not _persistence_enabled:
+                return {}

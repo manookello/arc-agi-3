@@ -1,0 +1,205 @@
+diff --git a/ARC3-Inference/inference/agent/python_tool_sandbox.py b/ARC3-Inference/inference/agent/python_tool_sandbox.py
+--- a/ARC3-Inference/inference/agent/python_tool_sandbox.py
++++ b/ARC3-Inference/inference/agent/python_tool_sandbox.py
+@@ -648,6 +648,19 @@
+         }
+         _kept_pool = {}
+         _retention_rejected = []
++        # kaggle_submission_franzen lever `keepdata` (levers/keep_data.py): restore the literal data earlier calls kept,
++        # before the retained functions, which may read it. A name the harness provides is never restored over.
++        _kd_enabled = bool(initial.get("kept_data_enabled"))
++        _kd_provided = set(runtime_globals) | set(runtime_globals["__builtins__"])
++        _kd_pool = {}
++        for _kd_item in (initial.get("kept_data") or []) if _kd_enabled else []:
++            try:
++                _kd_name, _kd_text = str(_kd_item[0]), str(_kd_item[1])
++                if _kd_name.isidentifier() and not _kd_name.startswith("_") and _kd_name not in _kd_provided:
++                    runtime_globals[_kd_name] = ast.literal_eval(_kd_text)
++                    _kd_pool[_kd_name] = _kd_text
++            except Exception:
++                pass
+         _available_names = set(runtime_globals) | set(runtime_globals["__builtins__"])
+         if _persistence_enabled:
+             _before_restore = dict(runtime_globals)
+@@ -662,7 +675,113 @@
+                 _kept_pool = {}
+                 _retention_rejected = [{"name": "all", "reason": "restoration failed; redefine needed functions"}]
+ 
++        # kaggle_submission_franzen lever `keepdata` (levers/keep_data.py): after the snippet, decide what data the next
++        # call restores. New: a name whose only binding in this snippet is one top-level assignment of a literal (what
++        # ast.literal_eval accepts), kept as its repr if that round-trips. Dropped: a kept name this snippet binds any
++        # other way (a computed value, a loop target, a def, an import, del), so data derived from an old board is never
++        # restored. In-place edits of kept data are kept. Oldest first out past the caps. No docstrings here: this code
++        # lives inside the bootstrap's r-triple-quoted string.
++        _KD_ITEM_CHARS = 1500
++        _KD_TOTAL_CHARS = 6000
++        _KD_MAX_NAMES = 24
++
++        def _kd_is_literal(node):
++            try:
++                ast.literal_eval(node)
++                return True
++            except Exception:
++                return False
++
++        def _kd_repr(value):
++            try:
++                text = repr(value)
++                if len(text) > _KD_ITEM_CHARS or ast.literal_eval(text) != value:
++                    return None
++                return text
++            except Exception:
++                return None
++
++        def _kd_stores(node, out):
++            # every name this module-level code binds, outside function, class, lambda and comprehension scopes
++            for child in ast.iter_child_nodes(node):
++                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
++                    out.add(child.name)
++                    continue
++                if isinstance(child, (ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
++                    continue
++                if isinstance(child, ast.Name) and isinstance(child.ctx, (ast.Store, ast.Del)):
++                    out.add(child.id)
++                elif isinstance(child, (ast.Import, ast.ImportFrom)):
++                    out.update((alias.asname or alias.name).split(".")[0] for alias in child.names)
++                elif isinstance(child, ast.ExceptHandler) and child.name:
++                    out.add(child.name)
++                _kd_stores(child, out)
++
++        def _keepdata_collect():
++            if not _kd_enabled:
++                return {}
++            try:
++                try:
++                    tree = ast.parse(_code_text, "<python_tool>")
++                except SyntaxError:
++                    tree = ast.Module(body=[], type_ignores=[])
++                literal, other, rest = [], set(), []
++                for node in tree.body:
++                    if (isinstance(node, ast.Assign) and len(node.targets) == 1
++                            and isinstance(node.targets[0], ast.Name) and _kd_is_literal(node.value)):
++                        literal.append(node.targets[0].id)
++                    elif (isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name)
++                            and node.value is not None and _kd_is_literal(node.value)):
++                        literal.append(node.target.id)
++                    else:
++                        rest.append(node)
++                _kd_stores(ast.Module(body=rest, type_ignores=[]), other)
++                pool = dict(_kd_pool)
++                changed, dropped = [], []
++                for name in [n for n in pool if n in other]:
++                    pool.pop(name)
++                    dropped.append(name)
++                fresh = [n for n in dict.fromkeys(literal) if n not in other]
++                for name in fresh:
++                    if name.startswith("_") or name in _kd_provided or name not in runtime_globals:
++                        continue
++                    text = _kd_repr(runtime_globals[name])
++                    if text is None:
++                        if pool.pop(name, None) is not None:
++                            dropped.append(name)
++                        continue
++                    if pool.get(name) != text:
++                        changed.append(name)
++                    pool.pop(name, None)
++                    pool[name] = text
++                for name in [n for n in pool if n not in fresh]:
++                    text = _kd_repr(runtime_globals[name]) if name in runtime_globals else None
++                    if text is None:
++                        pool.pop(name)
++                        dropped.append(name)
++                    elif text != pool[name]:
++                        pool[name] = text
++                        changed.append(name)
++                while pool and (len(pool) > _KD_MAX_NAMES or sum(len(t) for t in pool.values()) > _KD_TOTAL_CHARS):
++                    oldest = next(iter(pool))
++                    pool.pop(oldest)
++                    dropped.append(oldest)
++                # a function this snippet defines may read the kept data, so it is retainable now
++                _available_names.update(pool)
++                return {"kept_data": [[n, t] for n, t in pool.items()], "kept_data_changed": changed,
++                        "kept_data_dropped": sorted(set(dropped))}
++            except Exception:
++                # bookkeeping never replaces the snippet's own output; the host keeps its old pool
++                return {}
++
+         def _collect_retention_payload():
++            # kept data first: its names join _available_names before the functions are collected
++            kept_data = _keepdata_collect()
++            payload = _collect_retention_payload_base()
++            payload.update(kept_data)
++            return payload
++
++        def _collect_retention_payload_base():
+             if not _persistence_enabled:
+                 return {}
+             try:
+@@ -813,6 +932,7 @@
+     kept_functions: list[str] | None = None,
+     retain_imports: bool = False,
+     repair_hints: bool = False,
++    kept_data: dict[str, str] | None = None,
+ ) -> dict[str, Any]:
+     with tempfile.TemporaryDirectory(prefix="rgb_python_tool_") as sandbox_dir:
+         host_action_results: list[dict[str, Any]] = []
+@@ -852,6 +972,9 @@
+             {
+                 "code": code,
+                 "kept_functions": list(kept_functions or []),
++                # kaggle_submission_franzen lever `keepdata`: the literal data earlier calls kept
++                "kept_data": [[name, text] for name, text in (kept_data or {}).items()],
++                "kept_data_enabled": kept_data is not None,
+                 "persistence_enabled": kept_functions is not None,
+                 "retain_imports": retain_imports,
+                 "repair_hints": repair_hints,
+@@ -962,6 +1085,9 @@
+                     "error": str(message.get("error", "") or ""),
+                     "action_results": list(message.get("action_results") or host_action_results),
+                     "keepable_functions": list(message.get("keepable_functions") or []),
++                    # kaggle_submission_franzen lever `keepdata`: the sandbox's pool, absent when it kept none
++                    **({key: message.get(key) for key in ("kept_data", "kept_data_changed", "kept_data_dropped")}
++                       if message.get("kept_data") is not None else {}),
+                     **({"retention_rejected": message.get("retention_rejected", [])}
+                        if kept_functions is not None else {}),
+                 }
+diff --git a/ARC3-Inference/inference/agent/tool_agent.py b/ARC3-Inference/inference/agent/tool_agent.py
+--- a/ARC3-Inference/inference/agent/tool_agent.py
++++ b/ARC3-Inference/inference/agent/tool_agent.py
+@@ -4659,6 +4659,10 @@
+ 
+     def _build_user_message(self, user_prompt: str, current_frame: Frame | None) -> dict[str, Any]:
+         user_prompt += self._retained_function_context()
++        # kaggle_submission_franzen lever `keepdata`: name the data the next python call restores
++        from inference.agent import keep_data as _keep_data
++
++        user_prompt += _keep_data.context(self)
+         image_part = current_grid_image_part(current_frame)
+         diff_part = self._pending_diff_image
+         diff_label = self._pending_diff_image_label
+@@ -5893,6 +5897,9 @@
+         # per snippet: a repeat across snippets is the model choosing, not a
+         # loop failing to converge
+         self._repeat_state_seen.clear()
++        # kaggle_submission_franzen lever `keepdata`: hand the sandbox the data earlier calls kept (None when off)
++        from inference.agent import keep_data as _keep_data
++
+         sandbox_result = run_sandboxed_python(
+             code=code,
+             timeout_seconds=self._python_timeout,
+@@ -5900,6 +5907,7 @@
+             action_handler=_handle_action,
+             animation_handler=_handle_animation if _animation_enabled() else None,
+             kept_functions=self._retained_sources(),
++            kept_data=_keep_data.restore(self),
+             retain_imports=_get_env_bool("ARC3_PERSISTENT_FUNCTIONS_IMPORTS", False),
+             repair_hints=_get_env_bool("ARC3_PERSISTENT_FUNCTIONS_REPAIR_HINTS", False),
+         )
+@@ -5911,6 +5919,7 @@
+         ]
+         payload: dict[str, Any] = {"tool": "python"}
+         self._record_retained_functions(sandbox_result, payload)
++        _keep_data.record(self, sandbox_result, payload)
+         rendered_stdout = str(sandbox_result.get("stdout", "") or "")
+         rendered_error = str(sandbox_result.get("error", "") or "")
+         if rendered_error:

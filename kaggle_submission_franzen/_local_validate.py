@@ -199,7 +199,7 @@ def child(nb_path: Path, scratch: Path) -> int:
         fn = getattr(fn, "__wrapped__", None)
     solved = {"installed": bool(getattr(ta.ToolAgent, "_solved_levels_installed", False)),
               "qualname": next((q for q in chain if q.startswith("solved_levels")), chain[-1])}
-    notes = seednotes = levelnotes = {"skipped": True}
+    notes = seednotes = levelnotes = failcheck = {"skipped": True}
     if os.environ.get("ARC3_SOLVED_LEVEL_MEMORY") == "1":
         with contextlib.redirect_stdout(io.StringIO()):
             solved.update(solvedmem_live(ta, scratch))
@@ -209,6 +209,10 @@ def child(nb_path: Path, scratch: Path) -> int:
             seednotes = seednotes_live(ta, scratch)
         with contextlib.redirect_stdout(io.StringIO()):
             levelnotes = levelnotes_live(ta, scratch)
+        with contextlib.redirect_stdout(io.StringIO()):
+            failcheck = failcheck_live(ta, scratch)
+    with contextlib.redirect_stdout(io.StringIO()):
+        keepdata = keepdata_live(ta, scratch)
     compaction = {"installed": bool(getattr(ta.ToolAgent, "_compaction_installed", False))}
     if os.environ.get("ARC3_EVICTION_COMPACTION") == "1":
         with contextlib.redirect_stdout(io.StringIO()):
@@ -271,6 +275,8 @@ def child(nb_path: Path, scratch: Path) -> int:
         "notes": notes,
         "seednotes": seednotes,
         "levelnotes": levelnotes,
+        "failcheck": failcheck,
+        "keepdata": keepdata,
         "rawhist": rawhist,
         "banner": [ln for ln in printed.getvalue().splitlines() if ln.startswith("FRANZEN_ARM")],
         "applied": [ln for ln in printed.getvalue().splitlines() if "applied successfully" in ln],
@@ -1419,6 +1425,182 @@ def retro_agent_live(ta, scratch: Path) -> dict:
     return out
 
 
+KEEPDATA_STEPS = (
+    # literal tables are kept (not a literal over the size cap, not a name the harness provides); a function that
+    # reads one is retained
+    ("s1", "MOVES = {'UP': (-1, 0), 'DOWN': (1, 0)}\nBTN = [(56, 12), (56, 16)]\nBIG = list(range(2000))\n"
+           "history = [1, 2]\ndef move(p, d):\n    dr, dc = MOVES[d]\n    return (p[0] + dr, p[1] + dc)\n"
+           "print('S1', move((5, 5), 'UP'))"),
+    # the next call sees them, and the function that reads them
+    ("s2", "print('S2', MOVES['DOWN'], BTN[1], move((5, 5), 'DOWN'))"),
+    # an in-place edit is kept; a new literal joins
+    ("s3", "BTN.append((56, 24))\npos = (3, 4)\nprint('S3', len(BTN))"),
+    # a computed value and a loop target drop the names they rebind
+    ("s4", "pos = current_frame.step\nfor MOVES in [1]:\n    pass\nprint('S4', pos)"),
+    ("s5", "try:\n    print('S5 MOVES', MOVES)\nexcept NameError:\n    print('S5 no MOVES')\n"
+           "try:\n    print('S5 pos', pos)\nexcept NameError:\n    print('S5 no pos')\nprint('S5 BTN', BTN)"),
+    # data assigned before an error is still kept
+    ("s6", "KEY = {'a': 1}\nraise ValueError('boom')"),
+)
+
+
+def keepdata_live(ta, scratch: Path) -> dict:
+    """Lever keepdata through the whole real path: model code in the REAL sandbox -> the REAL
+    ToolAgent._run_python_tool (its function retention and the lever's record) -> the next call's restore, then the
+    real opener (_build_user_message) and a level transition through the real prompt builder. Runs in every arm:
+    without the lever nothing but functions carries over, as upstream."""
+    from inference.agent.runtime_state import Frame, HistoryEntry, write_runtime_state
+
+    try:
+        import inference.agent.keep_data as kd
+    except ImportError:                     # an arm without levers.patch (the machinery self-test)
+        kd = None
+    agent = ta.ToolAgent(dispatch_index=0)
+    state_path = scratch / "keepdata" / "kd01-keepdata_p0_tool_runtime_state.json"
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    grid = tuple(tuple(0 for _ in range(64)) for _ in range(64))
+    start = Frame(grid=grid, step=0, level=1)
+    write_runtime_state(state_path, current_frame=start, history=[HistoryEntry("", start)])
+    agent._current_valid_actions = ["LEFT", "RIGHT"]
+    out: dict = {"installed": bool(getattr(ta.ToolAgent, "_keep_data_installed", False)),
+                 "prompt": bool(kd is not None and kd.PROMPT in agent._system_prompt)}
+    stats0 = dict(kd.STATS) if kd is not None else {}
+
+    def call(code: str) -> dict:
+        res = agent._run_python_tool(state_path, {"code": code})
+        try:
+            payload = json.loads(res.content)
+        except Exception:
+            payload = {"raw": str(res.content)}
+        return {k: str(payload.get(k, "")) for k in ("stdout", "error", "function_retention", "data_retention")}
+
+    with windows_bootstrap(scratch):
+        for name, code in KEEPDATA_STEPS:
+            out[name] = call(code)
+        out["pool_after"] = sorted(agent.__dict__.get("_kept_data") or {})
+        out["opener"] = str(agent._build_user_message("OPENER", None)["content"])
+        # a level transition through the real prompt builder clears the pool; the next opener says so, once
+        level2 = Frame(grid=grid, step=9, level=2)
+        ta.ToolAgent._build_user_prompt(agent, 9, valid_actions=["LEFT", "RIGHT"], current_frame=level2,
+                                        history_entries=[HistoryEntry("", start), HistoryEntry("RIGHT", level2)],
+                                        previous_step_summary={"executed_count": 1, "executed_actions": ["RIGHT"],
+                                                               "level_transition": True, "level_completed": True,
+                                                               "level": 2})
+        out["pool_cleared"] = not (agent.__dict__.get("_kept_data") or {})
+        out["opener_cleared"] = str(agent._build_user_message("OPENER", None)["content"])
+        out["opener_after"] = str(agent._build_user_message("OPENER", None)["content"])
+        out["s7"] = call("try:\n    print('S7', BTN)\nexcept NameError:\n    print('S7 cleared')")
+    if kd is not None:
+        out["cleared_text"] = kd.CLEARED
+        out["stats"] = {k: kd.STATS[k] - stats0.get(k, 0) for k in ("calls_restored", "names_kept", "names_dropped",
+                                                                    "level_clears", "errors")}
+        out["last_error"] = kd.STATS["last_error"]
+    return out
+
+
+def failcheck_live(ta, scratch: Path) -> dict:
+    """Lever failcheck through REAL ToolAgents: openers built by the real prompt builder (every wrapper) after steps
+    with and without the trigger, the model's 'Check for level 1:' reply, and evictions through the real trimmer:
+      a. a deliberated plan (>= FAIL_CHECK_MIN_ACTIONS actions after >= FAIL_CHECK_MIN_REASONING chars of reasoning)
+         that stays on the level gets the ask at the end of the opener; the reply's check is captured;
+      b. no ask inside the gap, after a short step, after short reasoning, or after a game over;
+      c. after the gap a second plan is asked again; a reply without a check counts as missing;
+      d. the eviction pins the checks (oldest first), the request fits; a level-up drops them at the next eviction;
+      e. a trim inside the ask's turn takes the check from the turn's own reply.
+    Runs in every arm with solved-level memory; with the lever off nothing is asked or pinned."""
+    import inference.agent.solved_levels as sl
+    from inference.agent.runtime_state import Frame, HistoryEntry
+
+    if not getattr(ta.ToolAgent, "_solved_levels_installed", False):
+        return {"skipped": True}
+    grid = tuple(tuple(0 for _ in range(64)) for _ in range(64))
+    frame = lambda level, step: Frame(grid=grid, step=step, level=level)  # noqa: E731
+    actions = ["UP", "DOWN", "LEFT", "RIGHT"]
+    (scratch / "failcheck").mkdir(parents=True, exist_ok=True)
+    stats0 = {k: v for k, v in sl.STATS.items() if k.startswith("fail_check")}
+    min_actions = getattr(sl, "FAIL_CHECK_MIN_ACTIONS", 5)
+    long_think = "x" * (getattr(sl, "FAIL_CHECK_MIN_REASONING", 6000) + 500)
+    check1 = ["- expected the door to open after the key; it stayed shut",
+              "- refutes: carrying the key is enough to open the door",
+              "- probe: press UP once while standing on the gate"]
+    check2 = ["- expected the block to slide to the wall; it stopped after 2 cells",
+              "- refutes: blocks slide until they hit something"]
+
+    def new_agent(name: str):
+        agent = ta.ToolAgent(dispatch_index=0)
+        ta.ToolAgent._ensure_session(agent, scratch / "failcheck" / f"{name}_p0_tool_runtime_state.json")
+        system = [{"role": "system", "content": agent._system_prompt}]
+        # room enough that level notes (80% of the budget) never fire here
+        agent._context_budget_tokens = agent._estimate_request_input_tokens(system, tools=None) + 100000
+        return agent
+
+    hist = [HistoryEntry("", frame(1, 0))]
+
+    def step(agent, n: int, summary: dict | None, reasoning: str, reply: str = "Acting.", level: int = 1) -> str:
+        """One step: the opener for step n (reporting `summary`), then the model's reply to it."""
+        p = ta.ToolAgent._build_user_prompt(agent, n, valid_actions=actions, current_frame=frame(level, n),
+                                            history_entries=list(hist), previous_step_summary=summary)
+        agent._history_messages = [*agent._history_messages, {"role": "user", "content": p},
+                                   {"role": "assistant", "content": reply, "reasoning_content": reasoning}]
+        return p
+
+    plan = {"executed_count": min_actions, "executed_actions": ["RIGHT"] * min_actions, "gameplay_changed": True,
+            "level": 1}
+    # each opener reports the step before it, whose reasoning is the reply given to the previous opener
+    a = new_agent("ka59-38d34dbb")
+    openers = {}
+    openers["first"] = step(a, 0, None, long_think)                       # deliberates, sends a plan
+    openers["ask1"] = step(a, 1, plan, long_think, reply="Check for level 1:\n" + "\n".join(check1) + "\nNow probing.")
+    openers["gap"] = step(a, 2, plan, long_think)                         # a deliberated plan, inside the gap
+    openers["short_step"] = step(a, 3, {**plan, "executed_count": 2}, "brief")
+    openers["short_think"] = step(a, 4, plan, long_think)                 # the step before thought briefly
+    openers["game_over"] = step(a, 5, {**plan, "game_over": True}, long_think)
+    openers["ask2"] = step(a, 6, plan, long_think, reply="Acting without a check.")   # asked; no check comes back
+    openers["after_missing"] = step(a, 7, plan, long_think)              # inside the gap again
+    openers["gap2"] = step(a, 8, plan, long_think)
+    openers["ask3"] = step(a, 9, plan, "brief", reply="Check for level 1:\n" + "\n".join(check2) + "\nGo.")
+    openers["after3"] = step(a, 10, {**plan, "executed_count": 1}, "brief")
+    # a copy: the level-up below resets the same state in place
+    items = list((a.__dict__["_solved_levels"].get("fail_checks") or {}).get("items") or [])
+    filler = [m for i in range(30) for m in ({"role": "user", "content": f"Current state: step {90 + i}, level 1.\n"
+                                                                          + "y " * 3300},
+                                             {"role": "assistant", "content": "z " * 3300})]
+
+    def evict(agent, tail: list[dict]) -> list[dict]:
+        msgs = [{"role": "system", "content": agent._system_prompt}, *agent._history_messages, *tail]
+        return ta.ToolAgent._trim_messages_for_context(agent, msgs, tools=None, preserve_recent=1)
+
+    out_msgs = evict(a, [*filler, {"role": "user", "content": "current turn"}])
+    pinned = out_msgs[0]["content"]
+    fits = a._estimate_request_input_tokens(out_msgs, tools=None) <= a._context_budget_tokens
+    a._history_messages = out_msgs[1:]
+    step(a, 11, {**plan, "level_transition": True, "level_completed": True, "level": 2}, "brief", level=2)
+    pinned2 = evict(a, [*filler, {"role": "user", "content": "current turn"}])[0]["content"]
+    # e. a trim inside the ask's turn
+    b = new_agent("cn04-2fe56bfb")
+    step(b, 0, None, long_think)
+    pb = ta.ToolAgent._build_user_prompt(b, 1, valid_actions=actions, current_frame=frame(1, 1),
+                                         history_entries=list(hist), previous_step_summary=plan)
+    mid = evict(b, [*filler, {"role": "user", "content": pb},
+                    {"role": "assistant", "content": "Check for level 1:\n" + "\n".join(check1)},
+                    {"role": "tool", "tool_call_id": "c1", "content": "w " * 2000}])[0]["content"]
+    header = getattr(sl, "FAIL_CHECK_HEADER", "=== YOUR CHECKS ON LEVEL {level}").format(level=1)
+    has_ask = {k: "Check for level 1:" in v for k, v in openers.items()}
+    return {
+        "has_ask": has_ask,
+        "ask_at_end": openers["ask1"].rstrip().endswith(
+            getattr(sl, "FAIL_CHECK_ASK", "").format(actions=min_actions, level=1).strip() or "\x00"),
+        "items": items, "expected": ["\n".join(check1), "\n".join(check2)],
+        "pinned": header in pinned and "\n".join(check1) in pinned and "\n".join(check2) in pinned
+                  and pinned.find("\n".join(check1)) < pinned.find("\n".join(check2)),
+        "pin_has_header": header in pinned, "runoff_pinned": "Now probing." in pinned, "fits": fits,
+        "dropped_after_levelup": header not in pinned2,
+        "midturn_ask": "Check for level 1:" in pb, "midturn_pinned": header in mid and check1[1] in mid,
+        "stats": {key: sl.STATS[key] - v for key, v in stats0.items()},
+        "errors": sl.STATS["errors"], "last_error": sl.STATS["last_error"],
+    }
+
+
 def run_child(nb_path: Path, scratch: Path) -> dict | None:
     env = dict(os.environ)
     env.pop("PYTHONPATH", None)
@@ -1600,6 +1782,7 @@ def check_execution(res: dict, arm: str, profile: str, levers: tuple[str, ...], 
         ok(st["errors"] == 0 and st["full_openers"] >= 1 and st["lean_openers"] >= 1
            and st["lines_removed"] >= le["n_lines"], f"lean counters {st}")
     check_retro(res["retro"], levers)
+    check_keepdata(res["keepdata"], levers)
     sx = res.get("schedidx", {})
     if "schedidx" not in levers:
         ok(not sx.get("installed") and not sx.get("qualname", "").startswith("priority_index"),
@@ -1643,6 +1826,7 @@ def check_execution(res: dict, arm: str, profile: str, levers: tuple[str, ...], 
         ok("richmem" not in levers, "lever richmem needs solvedmem")
         ok("seednotes" not in levers, "lever seednotes needs solvedmem")
         ok("levelnotes" not in levers, "lever levelnotes needs solvedmem")
+        ok("failcheck" not in levers, "lever failcheck needs solvedmem")
         return
     ok(sm["ask_kind"] == ("rich" if "richmem" in levers else "plain"),
        f"the level-up ask is the {'structured (richmem)' if 'richmem' in levers else 'plain'} one ({sm['ask_kind']})")
@@ -1676,6 +1860,7 @@ def check_execution(res: dict, arm: str, profile: str, levers: tuple[str, ...], 
            "a game never sees its own lessons, nor those of its other pass (the rerun plays each game once)")
         ok(nt["errors"] == 0, f"no swallowed errors ({nt['last_error'] or 'none'})")
     check_levelnotes(res["levelnotes"], levers)
+    check_failcheck(res["failcheck"], levers)
     sn = res["seednotes"]
     if "seednotes" not in levers:
         ok(sn["loaded"] == 0 and not any(g["header"] or g["starts"] for g in sn["games"].values()),
@@ -1733,6 +1918,77 @@ def check_levelnotes(ln: dict, levers: tuple[str, ...]) -> None:
        and st["level_notes_pinned"] >= 2,
        f"lever counters {st}")
     ok(ln["errors"] == 0, f"no swallowed errors ({ln['last_error'] or 'none'})")
+
+
+def check_keepdata(kd: dict, levers: tuple[str, ...]) -> None:
+    on = "keepdata" in levers
+    s = {name: kd[name] for name, _ in KEEPDATA_STEPS}
+    s["s7"] = kd["s7"]
+    ok("S1 (4, 5)" in s["s1"]["stdout"], "real sandbox through the real ToolAgent: the first snippet runs")
+    if not on:
+        ok(not kd["installed"] and not kd["prompt"] and kd["pool_after"] == []
+           and not any(s[k]["data_retention"] for k in s) and "Your kept data" not in kd["opener"],
+           "kept data is off: nothing kept, no note, no opener line, no system-prompt line")
+        ok("not retained" in s["s1"]["function_retention"] and "MOVES" in s["s1"]["function_retention"]
+           and "NameError" in s["s2"]["error"] and "NameError" in s["s5"]["error"],
+           "as upstream: a function that reads snippet data is refused, and the next call has no such data")
+        return
+    ok(kd["installed"] and kd["prompt"], "kept data wraps the real ToolAgent and the system prompt describes it")
+    dr1 = s["s1"]["data_retention"]
+    ok("MOVES" in dr1 and "BTN" in dr1 and "BIG" not in dr1 and "history" not in dr1,
+       f"literal tables are kept; a literal over {1500} chars and a name the harness provides are not ({dr1!r})")
+    ok("Retained your function move(p, d)" in s["s1"]["function_retention"],
+       f"a function that reads kept data is retained ({s['s1']['function_retention']!r})")
+    ok("S2 (1, 0) (56, 16) (6, 5)" in s["s2"]["stdout"] and not s["s2"]["error"],
+       f"the next call restores the data and the function that reads it ({s['s2']['stdout'] or s['s2']['error']!r})")
+    ok("S3 3" in s["s3"]["stdout"] and "BTN" in s["s3"]["data_retention"] and "pos" in s["s3"]["data_retention"],
+       f"an in-place edit is kept, and a new literal joins ({s['s3']['data_retention']!r})")
+    ok("no longer kept" in s["s4"]["data_retention"] and "MOVES" in s["s4"]["data_retention"]
+       and "pos" in s["s4"]["data_retention"],
+       f"a computed value and a loop target drop the names they rebind ({s['s4']['data_retention']!r})")
+    ok("S5 no MOVES" in s["s5"]["stdout"] and "S5 no pos" in s["s5"]["stdout"]
+       and "S5 BTN [(56, 12), (56, 16), (56, 24)]" in s["s5"]["stdout"],
+       f"dropped names are gone from the next call, the rest is restored ({s['s5']['stdout']!r})")
+    ok("move" in s["s5"]["function_retention"] and "MOVES" in s["s5"]["function_retention"],
+       f"the function that read a dropped name is no longer retained ({s['s5']['function_retention']!r})")
+    ok("ValueError" in s["s6"]["error"] and "KEY" in s["s6"]["data_retention"],
+       "data assigned before an error is kept, and the error is reported as before")
+    ok(kd["pool_after"] == ["BTN", "KEY"], f"the agent's pool holds what the calls left ({kd['pool_after']})")
+    ok("Your kept data" in kd["opener"] and "BTN (list)" in kd["opener"] and "KEY (dict)" in kd["opener"],
+       "the real opener names the kept data after the retained functions")
+    ok(kd["pool_cleared"] and kd["cleared_text"] in kd["opener_cleared"]
+       and kd["cleared_text"] not in kd["opener_after"] and "Your kept data" not in kd["opener_after"],
+       "a level transition through the real prompt builder clears the pool; the next opener says so once")
+    ok("S7 cleared" in s["s7"]["stdout"], "after the level transition nothing is restored")
+    st = kd["stats"]
+    ok(st == {"calls_restored": 5, "names_kept": 4, "names_dropped": 2, "level_clears": 1, "errors": 0},
+       f"lever counters {st} ({kd['last_error'] or 'no errors'})")
+
+
+def check_failcheck(fc: dict, levers: tuple[str, ...]) -> None:
+    if "failcheck" not in levers:
+        ok(not any(fc["has_ask"].values()) and not fc["items"] and not fc["pin_has_header"]
+           and not fc["midturn_pinned"] and not any(fc["stats"].values()),
+           f"the failure check is off: no ask, nothing captured or pinned ({fc['stats']})")
+        return
+    want = {k: k in ("ask1", "ask2", "ask3") for k in fc["has_ask"]}
+    ok(fc["has_ask"] == want, f"asked after a deliberated plan that stayed on the level, and only then "
+                              f"{ {k: v for k, v in fc['has_ask'].items() if v} }")
+    ok(not fc["has_ask"]["gap"] and not fc["has_ask"]["after_missing"] and not fc["has_ask"]["gap2"],
+       "no ask inside the gap after an ask")
+    ok(not fc["has_ask"]["short_step"] and not fc["has_ask"]["short_think"] and not fc["has_ask"]["game_over"],
+       "no ask after a short step, after brief reasoning, or after a game over (the harness asks its own)")
+    ok(fc["ask_at_end"], "the ask ends the opener (the cached prefix is untouched)")
+    ok(fc["items"] == fc["expected"], f"both checks captured, bullets only, oldest first ({fc['items']})")
+    ok(fc["pinned"] and not fc["runoff_pinned"] and fc["fits"],
+       "the real trimmer's eviction pins the checks under their header, oldest first, and the request fits")
+    ok(fc["dropped_after_levelup"], "after a level-up the next eviction drops the old level's checks")
+    ok(fc["midturn_ask"] and fc["midturn_pinned"],
+       "a trim inside the ask's turn takes the check from the turn's own reply, before it is committed")
+    st = fc["stats"]
+    ok(st["fail_check_asks"] == 4 and st["fail_check_captured"] == 3 and st["fail_check_missing"] == 1
+       and st["fail_check_pinned"] == 2, f"lever counters {st}")
+    ok(fc["errors"] == 0, f"no swallowed errors ({fc['last_error'] or 'none'})")
 
 
 def retro_rewords_standing() -> int:
@@ -1915,6 +2171,37 @@ def solvedmem_unit_tests() -> None:
        "render_block: the level notes come last, under their header, after the solved levels")
     ok(sl.STATE_LINE.search("No previous sequence.\nCurrent state: step 12, level 3.\nValid actions").group(1) == "3",
        "STATE_LINE reads the level off the opener's state line")
+    # lever failcheck
+    chk = ["- expected the bar to fill after the third click", "- refutes: each click adds one segment",
+           "- probe: click once and diff the bar"]
+    fch = sl.find_checks
+    two = ("Check for level 4:\n" + "\n".join(chk) + "\nThen act.\n**Check for level 4:** the goal is the left door\n"
+           + chk[2] + "\n\nlater")
+    ok(fch(two, 4) == ["\n".join(chk), "the goal is the left door\n" + chk[2]],
+       "find_checks: every check in a text, oldest first, bullets up to the first non-bullet or blank line")
+    ok(fch("I will write 'Check for level 4:' with three bullets as asked by the harness", 4) == []
+       and fch("Check for level 4:\n" + chk[0], 5) == [] and fch("Check for level 4:\n- short", 4) == [],
+       "find_checks: a quote of the ask in mid-line, another level, or too little text is not a check")
+    block = sl.render_block(recs, level_notes=(6, "\n".join(bullets)), checks=(6, ["\n".join(chk), chk[0]]))
+    head = sl.FAIL_CHECK_HEADER.format(level=6)
+    ok(block.endswith(sl.FAIL_CHECK_FOOTER) and block.find(sl.LEVEL_NOTES_FOOTER) < block.find(head)
+       and "Check 1:\n" + "\n".join(chk) in block and "Check 2:\n" + chk[0] in block,
+       "render_block: the checks come last, numbered, after the level notes")
+    ok(sl.render_block([], checks=(2, [])) == "", "render_block: no checks, nothing pinned")
+    ok(sl.FAIL_CHECK_ASK.format(actions=7, level=3).startswith("\n\nCHECK: your last 7 actions did not clear level 3.")
+       and "'Check for level 3:'" in sl.FAIL_CHECK_ASK.format(actions=7, level=3),
+       "FAIL_CHECK_ASK names the level's check header")
+    # lever keepdata (host half; the sandbox half runs for real in every arm's child)
+    spec = importlib.util.spec_from_file_location("keep_data_unit", HERE / "levers" / "keep_data.py")
+    kdm = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(kdm)
+    ok([kdm.describe(t) for t in ("{'a': 1}", "{1, 2}", "[(1, 2)]", "(1,)", "'s'", "-3", "2.5", "None")]
+       == ["dict", "set", "list", "tuple", "str", "number", "number", "value"],
+       "keep_data.describe names each kept repr's type without evaluating it")
+    kd_agent = types_ns()
+    os.environ.pop(kdm.ENV, None)
+    ok(kdm.restore(kd_agent) is None and kdm.context(kd_agent) == "",
+       "keep_data off: the sandbox gets no pool (keeps nothing) and the opener gets no line")
 
 
 def seednotes_unit_tests() -> None:

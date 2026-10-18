@@ -285,6 +285,17 @@ parallel:
     per pass against 99 / 44.62, at equal tokens. Notes were pinned at 62 of 63 own-turn trims. Paired d is +7.2
     (t 1.9), and the control drew low twice. It is the best non-schedidx crowded run. LB draw 1 was submitted 10-17
     (ref 57326205); judge it on >= 2 draws.
+  - Levers `keepdata` and `failcheck` (2026-10-17, levelnotes v3; arm `notes-levelnotes-keepcheck`). They came from a
+    free audit of levelnotes rerun v1. The model acts only through the `python` tool, and reasoning is 89% of its
+    output. 27% of reasoning was plans simulated in prose, and 15% of those reached a level-up soon after.
+    `benchmark.json` histories replay exactly on the bundled games.
+    - `keepdata` (`levers/keep_data.py` + `patches/keepdata.patch`, `ARC3_KEEP_DATA`): literal top-level snippet data
+      is restored in later calls on the same level, and retained functions may read it. Any other binding of the name
+      drops it. The pool clears at level-up. The sandbox half sees no env, so the patch is its switch.
+    - `failcheck` (`ARC3_FAIL_CHECK`, in `solved_levels.py`): after a deliberated plan (>= 5 actions, >= 6K chars of
+      reasoning) stays on the level, the opener asks for 'Check for level N:'. The checks join the pin at evictions.
+    - Validated PASS through the real sandbox, ToolAgent, prompt builder and trimmer. Pre-registered as a 4 h pair
+      against `notes-levelnotes-rerun` (also a levelnotes replicate); treatment staged in `_push_amos/`.
   - The schedidx table refit on 14 newer passes (`level_costs.py --with-new`, `scheduler_replay.py --refit`) LOST
     0.5-1.5 in every replay world. The shipped table stays.
   - Free analysis tools (run on `data/run_traces/<run>`): `serve_stats.py` (prefix reuse, throughput, pool),

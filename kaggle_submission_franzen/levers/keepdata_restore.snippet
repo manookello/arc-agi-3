@@ -1,0 +1,16 @@
+        _kept_pool = {}
+        _retention_rejected = []
+        # kaggle_submission_franzen lever `keepdata` (levers/keep_data.py): restore the literal data earlier calls kept,
+        # before the retained functions, which may read it. A name the harness provides is never restored over.
+        _kd_enabled = bool(initial.get("kept_data_enabled"))
+        _kd_provided = set(runtime_globals) | set(runtime_globals["__builtins__"])
+        _kd_pool = {}
+        for _kd_item in (initial.get("kept_data") or []) if _kd_enabled else []:
+            try:
+                _kd_name, _kd_text = str(_kd_item[0]), str(_kd_item[1])
+                if _kd_name.isidentifier() and not _kd_name.startswith("_") and _kd_name not in _kd_provided:
+                    runtime_globals[_kd_name] = ast.literal_eval(_kd_text)
+                    _kd_pool[_kd_name] = _kd_text
+            except Exception:
+                pass
+        _available_names = set(runtime_globals) | set(runtime_globals["__builtins__"])

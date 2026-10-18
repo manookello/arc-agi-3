@@ -71,6 +71,12 @@ LEVERS_HOOK = (
     "    from inference.agent.retro import install as _install_retro\n"
     "\n"
     "    _install_retro(ToolAgent, log)\n"
+    "# lever `keepdata`: the system-prompt line and the per-level pool; the sandbox and its plumbing are\n"
+    "# patches/keepdata.patch\n"
+    'if _get_env_bool("ARC3_KEEP_DATA", False):\n'
+    "    from inference.agent.keep_data import install as _install_keep_data\n"
+    "\n"
+    "    _install_keep_data(ToolAgent, log)\n"
 )
 
 # Lever `truthfix`: two python-tool failures the failure census found (kaggle_submission_franzen/tool_errors.py
@@ -219,6 +225,44 @@ RETRO_DETAIL = (
     "            )\n"
 ) + RETRO_DETAIL_ANCHOR
 
+# Lever `keepdata` (2026-10-17): typed-in literal data carries over between python calls. The sandbox restores the pool
+# before the retained functions and collects it after the snippet (levers/keepdata_*.snippet); the host passes it in
+# and out (python_tool_sandbox.run_sandboxed_python) and the agent keeps it per level (levers/keep_data.py, which does
+# nothing unless ARC3_KEEP_DATA is on). No anchor overlaps truthfix's or retro's.
+KEEPDATA_RESTORE_ANCHOR = ('        _kept_pool = {}\n        _retention_rejected = []\n'
+                           '        _available_names = set(runtime_globals) | set(runtime_globals["__builtins__"])\n')
+KEEPDATA_COLLECT_ANCHOR = ("        def _collect_retention_payload():\n            if not _persistence_enabled:\n"
+                           "                return {}\n")
+KEEPDATA_SIGNATURE_ANCHOR = "    repair_hints: bool = False,\n) -> dict[str, Any]:\n"
+KEEPDATA_SIGNATURE = ("    repair_hints: bool = False,\n"
+                      "    kept_data: dict[str, str] | None = None,\n"
+                      ") -> dict[str, Any]:\n")
+KEEPDATA_SEND_ANCHOR = '                "kept_functions": list(kept_functions or []),\n'
+KEEPDATA_SEND = (KEEPDATA_SEND_ANCHOR
+                 + "                # kaggle_submission_franzen lever `keepdata`: the literal data earlier calls kept\n"
+                 '                "kept_data": [[name, text] for name, text in (kept_data or {}).items()],\n'
+                 '                "kept_data_enabled": kept_data is not None,\n')
+KEEPDATA_RETURN_ANCHOR = '                    "keepable_functions": list(message.get("keepable_functions") or []),\n'
+KEEPDATA_RETURN = (KEEPDATA_RETURN_ANCHOR
+                   + "                    # kaggle_submission_franzen lever `keepdata`: the sandbox's pool, absent when it kept none\n"
+                   '                    **({key: message.get(key) for key in ("kept_data", "kept_data_changed", "kept_data_dropped")}\n'
+                   '                       if message.get("kept_data") is not None else {}),\n')
+AGENT = "ARC3-Inference/inference/agent/tool_agent.py"
+KEEPDATA_RUN_ANCHOR = "        sandbox_result = run_sandboxed_python(\n"
+KEEPDATA_RUN = ("        # kaggle_submission_franzen lever `keepdata`: hand the sandbox the data earlier calls kept (None when off)\n"
+                "        from inference.agent import keep_data as _keep_data\n"
+                "\n" + KEEPDATA_RUN_ANCHOR)
+KEEPDATA_ARG_ANCHOR = "            kept_functions=self._retained_sources(),\n"
+KEEPDATA_ARG = KEEPDATA_ARG_ANCHOR + "            kept_data=_keep_data.restore(self),\n"
+KEEPDATA_RECORD_ANCHOR = "        self._record_retained_functions(sandbox_result, payload)\n"
+KEEPDATA_RECORD = KEEPDATA_RECORD_ANCHOR + "        _keep_data.record(self, sandbox_result, payload)\n"
+KEEPDATA_CONTEXT_ANCHOR = "        user_prompt += self._retained_function_context()\n"
+KEEPDATA_CONTEXT = (KEEPDATA_CONTEXT_ANCHOR
+                    + "        # kaggle_submission_franzen lever `keepdata`: name the data the next python call restores\n"
+                    "        from inference.agent import keep_data as _keep_data\n"
+                    "\n"
+                    "        user_prompt += _keep_data.context(self)\n")
+
 # patch file -> {"new": {tree path: source under this dir}, "append": {tree path: text},
 #                "replace": {tree path: [(anchor, replacement), ...]}}  (each anchor must occur exactly once)
 PATCHES: dict[str, dict] = {
@@ -230,7 +274,8 @@ PATCHES: dict[str, dict] = {
                 "ARC3-Inference/inference/agent/plan_tools.py": "levers/plan_tools.py",
                 "ARC3-Inference/inference/agent/raw_history.py": "levers/raw_history.py",
                 "ARC3-Inference/inference/agent/lean_prompts.py": "levers/lean_prompts.py",
-                "ARC3-Inference/inference/agent/retro.py": "levers/retro.py"},
+                "ARC3-Inference/inference/agent/retro.py": "levers/retro.py",
+                "ARC3-Inference/inference/agent/keep_data.py": "levers/keep_data.py"},
         "append": {"ARC3-Inference/inference/agent/tool_agent.py": LEVERS_HOOK},
     },
     "truthfix.patch": {
@@ -252,6 +297,17 @@ PATCHES: dict[str, dict] = {
                               (ASSAY_HANDLER_ANCHOR, RETRO_HANDLER)],
                     SOLVER: [(RETRO_PARSE_ANCHOR, RETRO_PARSE), (RETRO_CHECK_ANCHOR, RETRO_CHECK),
                              (RETRO_DETAIL_ANCHOR, RETRO_DETAIL)]},
+    },
+    "keepdata.patch": {
+        "replace": {SANDBOX: [(KEEPDATA_RESTORE_ANCHOR,
+                               (HERE / "levers" / "keepdata_restore.snippet").read_text(encoding="utf-8")),
+                              (KEEPDATA_COLLECT_ANCHOR,
+                               (HERE / "levers" / "keepdata_collect.snippet").read_text(encoding="utf-8")),
+                              (KEEPDATA_SIGNATURE_ANCHOR, KEEPDATA_SIGNATURE),
+                              (KEEPDATA_SEND_ANCHOR, KEEPDATA_SEND),
+                              (KEEPDATA_RETURN_ANCHOR, KEEPDATA_RETURN)],
+                    AGENT: [(KEEPDATA_RUN_ANCHOR, KEEPDATA_RUN), (KEEPDATA_ARG_ANCHOR, KEEPDATA_ARG),
+                            (KEEPDATA_RECORD_ANCHOR, KEEPDATA_RECORD), (KEEPDATA_CONTEXT_ANCHOR, KEEPDATA_CONTEXT)]},
     },
 }
 

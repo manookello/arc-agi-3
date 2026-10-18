@@ -1064,6 +1064,79 @@ Control `nancyadhiambo/franzen-solvedmem-truth-notes-rerun` v1, pushed by the us
    amosokello451, ref **57326205** (draw 1, the team's 10-17 slot). Draw 2 of the same kernel version is planned for
    10-18.
 
+## Level notes v3: kept data + failure check -- pre-registered 2026-10-17, before any push
+
+**Ask (user, 10-17):** "persistent memory ... better reasoning and tools", and a harness that enables the seven
+capabilities (hypotheses, act, observe, preserve state, revise, recover, long horizon). The user believed we used no
+tools. In fact the model acts only through the `python` tool.
+
+**Audit first, free** (levelnotes rerun v1, 50 game-runs; scratchpad `tool_audit.py`, `replay_runs.py`,
+`repeat_audit.py`, `deliberation_audit.py`, `prose_plan_outcome.py`, `failcheck_trigger.py`).
+- *Tool use.* 4,468 python calls, 49% of them act. Code is 11.3% of output and reasoning 88.7%, so helpers that
+  shorten code can save little.
+- *Data.* Every call is a fresh sandbox: functions are retained, data never. There were 48 NameErrors on a name an
+  earlier call assigned, and ~330 functions were refused retention for reading snippet data.
+- *Repeats.* `benchmark.json` histories replayed on the bundled games reproduce 100 of 100 runs exactly. Repeated
+  (board, action) pairs are 1.3% of actions, and repeated no-ops 0.2%, because Franzen's guards already refuse known
+  no-ops, deaths and same-board repeats. So no experiment-memory tool.
+- *Reasoning.* Messages over 10K characters are 15% of messages and carry 51% of reasoning.
+  - 454 plans simulated in prose (>= 15 written position updates) took 27% of reasoning.
+  - 15% of them reached a level-up within three replies, and after ~48% the next reasoning opened by saying it was
+    wrong.
+  - Only 4.8% of code defines a model, search or plan function.
+- *Closed, not rebuilt.* Optional checking tools (checkplan: used in 1 of 50 game-runs), forced simulator play (part
+  of retro, LB 20.83) and text nudges on thinking length (brief).
+
+**The arm** `notes-levelnotes-keepcheck` = notes-levelnotes + two generic levers (nothing from the public 25):
+- *`keepdata`* (`levers/keep_data.py` + `patches/keepdata.patch`, `ARC3_KEEP_DATA`).
+  - A top-level assignment of a literal (dict, list, tuple, set, number, string) is restored in later python calls
+    on the same level, and retained functions may read it.
+  - Any other binding of the name (a computed value, a loop target, a def, an import, del) drops it, so nothing
+    derived from an old board is restored. In-place edits are kept. Limits: 1,500 chars per name and 6,000 in all.
+  - The pool is cleared at level transitions. A tool-result note says what was kept or dropped, the opener lists
+    the kept names, and one system-prompt line describes the feature.
+- *`failcheck`* (`levers/solved_levels.py`, `ARC3_FAIL_CHECK`).
+  - Trigger: a step ran >= 5 actions on the level without clearing it, after >= 6K chars of reasoning.
+  - The next opener asks for 'Check for level N:': what was expected and did not happen, the belief it refutes, and
+    the cheapest probe.
+  - At most one ask per 3 steps and 6 per level. Never alongside the rule or level-notes ask, and never after a
+    game over (Franzen's harness gives its own diagnosis there).
+  - The newest 4 checks join the pin at evictions and drop after a level change.
+  - On the audited logs the trigger matches ~7% of steps.
+- *Validated PASS* (rerun profile). The real sandbox runs through the real ToolAgent on six snippets plus a level
+  transition (keepdata). Real openers, replies and trims run cases a-e (failcheck). Control `notes-levelnotes-rerun`
+  is PASS, with both levers off.
+
+**Design.** A same-day pair in the `--rerun` profile, at the scored per-game share:
+- treatment `amosokello451/franzen-notes-levelnotes-keepcheck-rerun`, staged in
+  `_push_amos/notes-levelnotes-keepcheck-rerun`;
+- control `nancyadhiambo/franzen-notes-levelnotes-rerun`, which is levelnotes v2 and so also its first replicate.
+  Its notebook carries the rebuilt levers.patch, inert with the new switches off.
+
+Both dry runs passed. Quota used this week: amos 7.2 h, Nancy 6.5 h, against the 30 h cap; refresh 10-24.
+
+**Read, in order:**
+1. *Health.* 50 of 50 game-runs in both; prefix reuse within +-0.5 pp; generated tokens within +-5%.
+2. *Mechanism.*
+   - keepdata: 'Kept your data' notes in >= 15 game-runs. Fewer NameErrors on earlier-assigned names, and fewer
+     functions refused for data, than the control (`tool_audit.py`). 0 errors.
+   - failcheck: asks in >= 15 game-runs, >= 70% answered, checks pinned at evictions, 0 errors.
+3. *Target.* Prose-plan share of reasoning, and level-up within three replies after a prose plan
+   (`deliberation_audit.py`, `prose_plan_outcome.py`), treatment against control.
+4. *Offline,* per-pass mean d = treatment - control. Harm gate only: d > -2 points and > -3 levels per pass.
+   - The control is a levelnotes replicate. If it reads near 110 levels again, levelnotes' +7 against notes-only
+     stands. If it reads ~100, the 4 h pair's d was mostly luck.
+5. *LB.* A passing treatment gets >= 2 LB draws, judged against the 12-draw band (28.79, sd 1.77) and against
+   levelnotes' own draws. The 10-18 slot is levelnotes' draw 2.
+
+**Pushed 2026-10-17 by the user:** treatment `amosokello451/franzen-notes-levelnotes-keepcheck-rerun` v1.
+- RUNNING from ~23:54 UTC. The pulled code cells are identical to the local build; GPU on, internet off, RTX PRO 6000.
+- Expected done ~04:10 UTC on 10-18.
+- Control `nancyadhiambo/franzen-notes-levelnotes-rerun` v1, pushed by the user 2026-10-18: RUNNING from ~01:37 UTC
+  (1 h 43 min after the treatment). The pulled code cells are identical to the local build; GPU on, internet off,
+  RTX PRO 6000. Expected done ~05:55 UTC on 10-18. Pull it to `data/run_traces/franzen_notes_levelnotes_rerun_v2`
+  (v1 is the 10-17 run under the same name).
+
 ## Levers `brief` + `checkplan` -- pre-registered 2026-10-08, before any push
 
 **What and why.** These come from the user's 10-08 idea review: Csaky's adaptive thinking, plus the "checked

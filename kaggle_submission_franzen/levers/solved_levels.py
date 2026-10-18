@@ -51,6 +51,19 @@ tokens came after such a loss. The boards are not lost (`transitions` keeps ever
     and drop out at the first eviction after the level changes.
 Franzen's rolling summaries (a separate request on a token schedule, ARC3_SUMMARY_INTERVAL_TOKENS) showed no clear
 gain; this is narrower: inside the normal reply, only before a trim that would cut the level's own turns.
+
+Lever `failcheck` (ARC3_FAIL_CHECK, 2026-10-17; needs solvedmem): recovery from a wrong assumption, written down and
+kept. In levelnotes rerun v1, 27% of all reasoning went into plans simulated in prose (>= 15 written position
+updates); 15% of those reached a level-up within three replies, and after ~48% the model's next reasoning opened by
+saying it was wrong. Nothing recorded what each failure refuted, so after a trim a refuted idea could come back.
+  - After a step that ran >= FAIL_CHECK_MIN_ACTIONS actions on the level without clearing it, following
+    >= FAIL_CHECK_MIN_REASONING chars of reasoning (a deliberated plan, not a probe), the opener asks for
+    'Check for level N:': what was expected and did not happen, the belief it refutes, the cheapest next probe.
+    At most one ask per FAIL_CHECK_GAP steps and FAIL_CHECK_MAX_PER_LEVEL per level; never in a turn that already
+    carries the rule ask or the level-notes ask, and never after a game over (the harness asks for its own diagnosis).
+    In that run the trigger matched ~7% of steps.
+  - The newest FAIL_CHECK_KEEP checks on the current level join the pin at evictions (no extra prefill) and drop out
+    after a level change, like the level notes.
 """
 from __future__ import annotations
 
@@ -114,6 +127,23 @@ LEVEL_NOTES_ASK = ("\n\nCONTEXT: the oldest turns of this level will soon be tri
 LEVEL_NOTES_HEADER = ("=== YOUR NOTES ON LEVEL {level} (written by you before older turns of this level were trimmed from "
                       "your context) ===")
 LEVEL_NOTES_FOOTER = "=== END NOTES ==="
+FAIL_CHECK_ENV = "ARC3_FAIL_CHECK"
+# the step that ran the plan: at least this many actions, after at least this much reasoning (chars) in the step. In
+# levelnotes rerun v1, 5 actions with 4K / 8K chars matched 11% / 6% of steps
+FAIL_CHECK_MIN_ACTIONS = 5
+FAIL_CHECK_MIN_REASONING = 6000
+FAIL_CHECK_GAP = 3
+FAIL_CHECK_MAX_PER_LEVEL = 6
+FAIL_CHECK_KEEP = 4
+FAIL_CHECK_LINES = 4
+FAIL_CHECK_CHARS = 500
+FAIL_CHECK_ASK = ("\n\nCHECK: your last {actions} actions did not clear level {level}. In your reply this turn, before "
+                  "planning again, write 'Check for level {level}:' followed by at most 3 lines that each start with "
+                  "'- ': what you expected that did not happen, the belief this refutes (or 'none: the plan only needs "
+                  "more moves'), and the cheapest probe that would test your next idea.")
+FAIL_CHECK_HEADER = ("=== YOUR CHECKS ON LEVEL {level} (written by you after attempts that did not clear it; oldest "
+                     "first) ===")
+FAIL_CHECK_FOOTER = "=== END CHECKS ==="
 # the harness's opener states the level on this line (every arm's opener carries it; the validator checks)
 STATE_LINE = re.compile(r"Current state: step \d+, level (\d+)\.")
 _BULLET = re.compile(r"\s*(?:[-*•]|\d+[.)])\s+\S")
@@ -133,6 +163,10 @@ def rich_on() -> bool:
 
 def level_notes_on() -> bool:
     return os.environ.get(LEVEL_NOTES_ENV, "").strip().lower() in {"1", "true", "on", "yes"}
+
+
+def fail_check_on() -> bool:
+    return os.environ.get(FAIL_CHECK_ENV, "").strip().lower() in {"1", "true", "on", "yes"}
 
 
 def find_lessons(text: str) -> list[str]:
@@ -207,7 +241,8 @@ _LOCK = threading.Lock()
 STATS = {"levels_recorded": 0, "rules_captured": 0, "rules_missing": 0, "rules_at_cap": 0, "asks": 0, "applied": 0,
          "block_chars_max": 0, "lessons_added": 0, "seeds_loaded": 0, "seed_starts": 0,
          "level_notes_asks": 0, "level_notes_captured": 0, "level_notes_missing": 0, "level_notes_pinned": 0,
-         "level_notes_evictions": 0, "errors": 0, "last_error": ""}
+         "level_notes_evictions": 0, "fail_check_asks": 0, "fail_check_captured": 0, "fail_check_missing": 0,
+         "fail_check_pinned": 0, "errors": 0, "last_error": ""}
 
 
 def _bump(key: str, value: int = 1) -> None:
@@ -284,10 +319,16 @@ def find_level_notes(text: str, level: int) -> str | None:
     matches = list(re.finditer(r"(?mi)^[ \t>#*_-]*Notes for level\s*%d\s*:[*_ \t]*" % int(level), text or ""))
     if not matches:
         return None
-    lines = text[matches[-1].end():].split("\n")
+    notes = _block_body(text[matches[-1].end():], LEVEL_NOTES_LINES, LEVEL_NOTES_CHARS)
+    return notes if len(notes) >= 40 else None
+
+
+def _block_body(rest: str, max_lines: int, max_chars: int) -> str:
+    """A header's own line if it carries text, then the bullet lines after it; the first non-bullet line ends them."""
+    lines = rest.split("\n")
     out = [lines[0].strip()] if lines[0].strip() else []
     for line in lines[1:]:
-        if len(out) >= LEVEL_NOTES_LINES:
+        if len(out) >= max_lines:
             break
         if not line.strip():
             if out:
@@ -296,12 +337,22 @@ def find_level_notes(text: str, level: int) -> str | None:
         if not _BULLET.match(line):
             break
         out.append(" ".join(line.split()))
-    notes = "\n".join(out)[:LEVEL_NOTES_CHARS]
-    return notes if len(notes) >= 40 else None
+    return "\n".join(out)[:max_chars]
+
+
+def find_checks(text: str, level: int) -> list[str]:
+    """Every 'Check for level N:' in `text` (lever failcheck), oldest first, each parsed like the level notes. A
+    header must start its line, so a reply quoting the ask is not taken for a check."""
+    out = []
+    for match in re.finditer(r"(?mi)^[ \t>#*_-]*Check for level\s*%d\s*:[*_ \t]*" % int(level), text or ""):
+        body = _block_body(text[match.end():], FAIL_CHECK_LINES, FAIL_CHECK_CHARS)
+        if len(body) >= 30:
+            out.append(body)
+    return out
 
 
 def render_block(records: list[dict[str, Any]], notes: list[str] | None = None, seeds: list[str] | None = None,
-                 level_notes: tuple[int, str] | None = None) -> str:
+                 level_notes: tuple[int, str] | None = None, checks: tuple[int, list[str]] | None = None) -> str:
     text = _render_levels(records)
     if seeds:
         lessons = [SEED_HEADER, *(f"- {s}" for s in seeds),
@@ -316,6 +367,11 @@ def render_block(records: list[dict[str, Any]], notes: list[str] | None = None, 
         own = [LEVEL_NOTES_HEADER.format(level=level), body,
                "These are your own conclusions so far, not verified facts: keep what the board confirms and drop what "
                "it contradicts.", LEVEL_NOTES_FOOTER]
+        text = (text + "\n" if text else "") + "\n".join(own)
+    if checks and checks[1]:
+        level, items = checks
+        own = [FAIL_CHECK_HEADER.format(level=level), *(f"Check {i}:\n{body}" for i, body in enumerate(items, 1)),
+               "A belief you found refuted stays refuted unless the board shows otherwise.", FAIL_CHECK_FOOTER]
         text = (text + "\n" if text else "") + "\n".join(own)
     return text
 
@@ -476,6 +532,94 @@ def note_eviction(agent: Any, messages: list[Any]) -> None:
     _bump("level_notes_evictions")
 
 
+# ------------------------------------------------------------------------------------------- lever failcheck
+
+def _fail_check_state(state: dict[str, Any]) -> dict[str, Any]:
+    fc = state.get("fail_checks")
+    if fc is None:
+        # per level: the checks kept (oldest first) and the keys of every check seen; steps counts openers on the level
+        fc = {"level": None, "items": [], "keys": [], "asks": 0, "steps": 0, "last_ask_step": None, "pending": False}
+        state["fail_checks"] = fc
+    return fc
+
+
+def _fail_check_level(fc: dict[str, Any], level: int) -> None:
+    if fc["level"] != level:
+        fc.update(level=level, items=[], keys=[], asks=0, steps=0, last_ask_step=None, pending=False)
+
+
+def _take_checks(fc: dict[str, Any], messages: list[Any]) -> bool:
+    """Keep every new 'Check for level N:' on the current level found in `messages` (assistant turns, read oldest
+    first). True if any is new."""
+    level = fc.get("level")
+    if not isinstance(level, int):
+        return False
+    added = False
+    for msg in messages or []:
+        if not (isinstance(msg, dict) and msg.get("role") == "assistant"):
+            continue
+        # the reply text first: thinking may hold a draft of what the reply then states
+        found = next(filter(None, (find_checks(message_text({key: msg.get(key)}), level)
+                                   for key in ("content", "reasoning_content", "reasoning"))), [])
+        for body in found:
+            key = re.sub(r"[^a-z0-9]", "", body.lower())[:200]
+            if key and key not in fc["keys"]:
+                fc["keys"].append(key)
+                fc["items"] = (fc["items"] + [body])[-FAIL_CHECK_KEEP:]
+                fc["pending"] = False
+                added = True
+                _bump("fail_check_captured")
+    return added
+
+
+def step_reasoning_chars(history: list[Any]) -> int:
+    """Reasoning chars of the assistant messages since the newest user message: the step whose result this opener
+    reports (a step can hold several requests)."""
+    total = 0
+    for msg in reversed(history or []):
+        if not isinstance(msg, dict):
+            continue
+        if msg.get("role") == "user":
+            break
+        if msg.get("role") == "assistant":
+            for key in ("reasoning_content", "reasoning"):
+                if isinstance(msg.get(key), str):
+                    total += len(msg[key])
+                    break
+    return total
+
+
+def fail_check_turn(agent: Any, state: dict[str, Any], level: int, summary: dict[str, Any],
+                    busy: bool) -> tuple[str, bool]:
+    """(the ask for this turn's opener or '', whether a new check was captured from the replies since)."""
+    fc = _fail_check_state(state)
+    _fail_check_level(fc, level)
+    history = getattr(agent, "_history_messages", None) or []
+    captured = _take_checks(fc, history[-24:])
+    if fc["pending"]:
+        # asked last time and the replies since carry no check: count it once, then wait out the gap
+        fc["pending"] = False
+        _bump("fail_check_missing")
+    fc["steps"] += 1
+    if busy or not summary or summary.get("stale"):
+        return "", captured
+    try:
+        executed = int(summary.get("executed_count") or 0)
+    except (TypeError, ValueError):
+        executed = 0
+    if (executed < FAIL_CHECK_MIN_ACTIONS or summary.get("game_over") or summary.get("level_transition")
+            or summary.get("level_completed") or summary.get("run_complete")):
+        return "", captured
+    if fc["asks"] >= FAIL_CHECK_MAX_PER_LEVEL or (
+            fc["last_ask_step"] is not None and fc["steps"] - fc["last_ask_step"] < FAIL_CHECK_GAP):
+        return "", captured
+    if step_reasoning_chars(history) < FAIL_CHECK_MIN_REASONING:
+        return "", captured
+    fc.update(asks=fc["asks"] + 1, last_ask_step=fc["steps"], pending=True)
+    _bump("fail_check_asks")
+    return FAIL_CHECK_ASK.format(actions=executed, level=level), captured
+
+
 def _save(agent: Any, state: dict[str, Any]) -> None:
     runtime_dir = getattr(agent, "_session_runtime_dir", None)
     if runtime_dir is None or not state.get("file"):
@@ -487,6 +631,14 @@ def _save(agent: Any, state: dict[str, Any]) -> None:
             ln = state.get("level_notes") or {}
             doc["level_notes"] = {"level": ln.get("level"), "text": ln.get("text", ""),
                                   "fill_cycles": ln.get("evictions", 0)}
+        if fail_check_on():
+            fc = state.get("fail_checks") or {}
+            doc["fail_checks"] = {"level": fc.get("level"), "items": list(fc.get("items") or []),
+                                  "asks_on_level": fc.get("asks", 0)}
+        keep_data = sys.modules.get("inference.agent.keep_data")
+        if keep_data is not None and keep_data.on():
+            # lever keepdata's counters (process-global, like these: take the max over games, never the sum)
+            doc["keep_data_stats"] = dict(keep_data.STATS)
         (runtime_dir / state["file"]).write_text(json.dumps(doc, indent=1), encoding="utf-8")
     except Exception:            # an artifact, never worth interrupting a game for
         pass
@@ -526,13 +678,20 @@ def on_prompt(agent: Any, prompt: str, kwargs: dict[str, Any]) -> str:
         if add_lessons(recent, game_code(state)):
             changed = True
     last = records[-1] if records else None
+    busy = False
     if last is not None and not last["rule"] and last["asks"] < ASK_TURNS:
         last["asks"] += 1
         _bump("asks")
         prompt += (RICH_ASK if rich_on() else ASK).format(level=last["level"]) + (NOTE_ASK if notes_on() else "")
-        changed = True
+        changed = busy = True
     if level_notes_on() and isinstance(level_now, int):
         ask, captured = level_notes_turn(agent, state, level_now)
+        prompt += ask
+        changed = changed or captured or bool(ask)
+        busy = busy or bool(ask)
+    if fail_check_on() and isinstance(level_now, int):
+        # lever failcheck: after the asks above, so a turn carries at most one of them besides the rule ask
+        ask, captured = fail_check_turn(agent, state, level_now, summary, busy)
         prompt += ask
         changed = changed or captured or bool(ask)
     if changed:
@@ -549,12 +708,18 @@ def refresh_system_prompt(agent: Any) -> bool:
     # lever levelnotes: the current level's notes only; a level-up drops them at the next eviction
     own = ((ln["level"], ln["text"]) if level_notes_on() and ln.get("text") and ln.get("level") == ln.get("level_now")
            else None)
+    # lever failcheck: the current level's checks only (the state resets at the first opener of a new level)
+    fc = state.get("fail_checks") or {}
+    checks = ((fc["level"], list(fc["items"])) if fail_check_on() and fc.get("items") and isinstance(fc.get("level"), int)
+              else None)
     block = render_block(state["records"], notes_for(game) if notes_on() else None,
-                         seeds_for(game) if notes_on() else None, own)
+                         seeds_for(game) if notes_on() else None, own, checks)
     if block == state["applied"]:
         return False
     if own:
         _bump("level_notes_pinned")
+    if checks:
+        _bump("fail_check_pinned")
     if state["base_prompt"] is None:
         state["base_prompt"] = agent._system_prompt
     agent._system_prompt = state["base_prompt"].rstrip("\n") + ("\n\n" + block if block else "")
@@ -592,6 +757,9 @@ def install(cls: type, log: Any = None) -> None:
             evicted = len(result) != len(messages) or any(a is not b for a, b in zip(result, messages))
             if evicted and level_notes_on():
                 note_eviction(self, messages)
+            if evicted and fail_check_on():
+                # a mid-turn trim sees the turn's own reply before it is committed, as for the level notes
+                _take_checks(_fail_check_state(_state(self)), messages)
             if evicted and result and result[0].get("role") == "system" and refresh_system_prompt(self):
                 # re-run the budget with the longer system prompt; it drops more only if it no longer fits
                 result = inner_trim(self, [{**result[0], "content": self._system_prompt}, *result[1:]], *args, **kwargs)
