@@ -1,0 +1,284 @@
+{
+ "format": "flat-zstd",
+ "index_digest": "sha256:8a69ffad015f138d7170c4ddc429e230a3bc1c1719f67e14324749df200a4b90",
+ "image": "vllm/vllm-openai:v0.30.0",
+ "runtime_manifest_sha256": "20947fbc374e5599d93a0bb31f4bdd2cdba29519f3bc08ee970c3b168863712c",
+ "source_layers": [
+  {
+   "index": 2,
+   "sha256": "0b3b5bd928240da4156c41fcfb400c1f4f8674acd2faee0413ab5a032dfb5f76",
+   "size": 105166716
+  },
+  {
+   "index": 8,
+   "sha256": "1c8ea55558c7cdc4cbc0ca8dfef8425d1d94fb52adc76105a5fbb469cf92b7b9",
+   "size": 1453065768
+  },
+  {
+   "index": 18,
+   "sha256": "d4819562c6f5bf63bd3f6360b7e811a2e3684500666cb52fac944845fad44450",
+   "size": 5113006184
+  },
+  {
+   "index": 19,
+   "sha256": "72a6c87f05fc584624468463a7f44162902fa52072f4cb15685bbbe29cdb53a2",
+   "size": 1016496432
+  },
+  {
+   "index": 22,
+   "sha256": "08725c661696ad9eb516a23bf7561d40d7120c260f9e72ec38fe4af68502016c",
+   "size": 61741903
+  },
+  {
+   "index": 25,
+   "sha256": "573620a6ecbf2c45d03db06218908b2f4582fc98e63b7e25e25e326e809cbcb5",
+   "size": 309870272
+  },
+  {
+   "index": 28,
+   "sha256": "64f463222af78aeb1f4fbc6b61139d6b86d67763aba2e420b8dd8e2f59a933db",
+   "size": 14479779
+  }
+ ],
+ "whiteouts_applied": [
+  "opaque:etc/perl",
+  "opaque:usr/include/c++",
+  "opaque:usr/include/x86_64-linux-gnu/c++",
+  "opaque:usr/lib/bfd-plugins",
+  "opaque:usr/lib/compat-ld",
+  "opaque:usr/lib/gcc",
+  "opaque:usr/lib/gold-ld",
+  "opaque:usr/lib/pkgconfig",
+  "opaque:usr/lib/x86_64-linux-gnu/bfd-plugins",
+  "opaque:usr/lib/x86_64-linux-gnu/gprofng",
+  "opaque:usr/lib/x86_64-linux-gnu/ldscripts",
+  "opaque:usr/lib/x86_64-linux-gnu/perl",
+  "opaque:usr/libexec/gcc",
+  "opaque:usr/local/cuda-13.0/bin",
+  "opaque:usr/local/cuda-13.0/nvvm",
+  "opaque:usr/local/cuda-13.0/src",
+  "opaque:usr/local/cuda-13.0/targets/x86_64-linux/include",
+  "opaque:usr/local/cuda-13.0/targets/x86_64-linux/lib/cmake",
+  "opaque:usr/local/cuda-13.0/targets/x86_64-linux/lib/stubs",
+  "opaque:usr/share/bug/binutils",
+  "opaque:usr/share/build-essential",
+  "opaque:usr/share/doc/binutils",
+  "opaque:usr/share/doc/binutils-common",
+  "opaque:usr/share/doc/build-essential",
+  "opaque:usr/share/doc/bzip2",
+  "opaque:usr/share/doc/cpp-x86-64-linux-gnu",
+  "opaque:usr/share/doc/cuda-cccl-13-0",
+  "opaque:usr/share/doc/cuda-crt-13-0",
+  "opaque:usr/share/doc/cuda-cudart-dev-13-0",
+  "opaque:usr/share/doc/cuda-culibos-dev-13-0",
+  "opaque:usr/share/doc/cuda-cuobjdump-13-0",
+  "opaque:usr/share/doc/cuda-driver-dev-13-0",
+  "opaque:usr/share/doc/cuda-nvcc-13-0",
+  "opaque:usr/share/doc/cuda-nvrtc-13-0",
+  "opaque:usr/share/doc/cuda-nvrtc-dev-13-0",
+  "opaque:usr/share/doc/dpkg/spec",
+  "opaque:usr/share/doc/dpkg-dev",
+  "opaque:usr/share/doc/gcc-13-base",
+  "opaque:usr/share/doc/libctf-nobfd0",
+  "opaque:usr/share/doc/libcublas-13-0",
+  "opaque:usr/share/doc/libcublas-dev-13-0",
+  "opaque:usr/share/doc/libcurand-13-0",
+  "opaque:usr/share/doc/libcurand-dev-13-0",
+  "opaque:usr/share/doc/libdpkg-perl",
+  "opaque:usr/share/doc/libgdbm-compat4t64",
+  "opaque:usr/share/doc/libgdbm6t64",
+  "opaque:usr/share/doc/libisl23",
+  "opaque:usr/share/doc/libjansson4",
+  "opaque:usr/share/doc/libmpc3",
+  "opaque:usr/share/doc/libmpfr6",
+  "opaque:usr/share/doc/libnuma-dev",
+  "opaque:usr/share/doc/libnvptxcompiler-13-0",
+  "opaque:usr/share/doc/libnvvm-13-0",
+  "opaque:usr/share/doc/libperl5.38t64",
+  "opaque:usr/share/doc/libsframe1",
+  "opaque:usr/share/doc/lto-disabled-list",
+  "opaque:usr/share/doc/make",
+  "opaque:usr/share/doc/numactl",
+  "opaque:usr/share/doc/patch",
+  "opaque:usr/share/doc/perl-modules-5.38",
+  "opaque:usr/share/doc/xz-utils",
+  "opaque:usr/share/lto-disabled-list",
+  "opaque:usr/share/perl",
+  "opaque:usr/share/perl5/Dpkg",
+  "whiteout:tmp/common.txt",
+  "whiteout:tmp/requirements-cuda.txt"
+ ],
+ "excludes": [
+  "*/__pycache__",
+  "*/__pycache__/*",
+  "*.pyc",
+  "*.pyo",
+  ".wh.*",
+  "*/.wh.*"
+ ],
+ "entries": 160787,
+ "chunks": [
+  {
+   "file": "chunk-00-skeleton.tar.zst",
+   "size": 127164,
+   "sha256": "fa8a9441073cb8b36cba8521131358598fb733c90f0115411f2df1da303196c5",
+   "tar_bytes": 6737920,
+   "tar_sha256": "06c20689a2e0e6a7e4a1b67347296f1151ec5df01bd995e44aeb448d1f38334c",
+   "members": 9687,
+   "stage": "skeleton"
+  },
+  {
+   "file": "chunk-01-data.tar.zst",
+   "size": 492678163,
+   "sha256": "b0598a6bf9536d331ea82145f29e10ed43a0f4ce2a91e40e3ce4b8cb01b5fa1f",
+   "tar_bytes": 1240299520,
+   "tar_sha256": "8623dc3d8f8136bb023681e49454d006926628d34e5e79b3225e2e86e3577992",
+   "members": 6529,
+   "stage": "data"
+  },
+  {
+   "file": "chunk-02-data.tar.zst",
+   "size": 533023843,
+   "sha256": "a93b005da63de0f29e4941022cb86f5a44906e58de29432438bebb9372d5a523",
+   "tar_bytes": 1240606720,
+   "tar_sha256": "983f8a12ed5aacf52ef58cbe192949d57a7f4633a853533e5ce9cc54e3dacb9f",
+   "members": 6715,
+   "stage": "data"
+  },
+  {
+   "file": "chunk-03-data.tar.zst",
+   "size": 506209888,
+   "sha256": "40b753d5670ab6115d7a0e44e35dea09bd74e4a5216ea2e870023a7b3b01fbcb",
+   "tar_bytes": 1240606720,
+   "tar_sha256": "c5f0edaf957235eb35d31bef89103b0669ceff06e630ff12e71ba25737fd5d9b",
+   "members": 6715,
+   "stage": "data"
+  },
+  {
+   "file": "chunk-04-data.tar.zst",
+   "size": 479938648,
+   "sha256": "37dab1ebf09a8f0f465bda8acbc769d77de27bccb1c34b9c5537b42b1b3193d4",
+   "tar_bytes": 1240616960,
+   "tar_sha256": "79f20ef51baaa992fff4f6a25b0cf3a4a14bc0098d2211a3d9f8049c5a1b684e",
+   "members": 6716,
+   "stage": "data"
+  },
+  {
+   "file": "chunk-05-data.tar.zst",
+   "size": 316236462,
+   "sha256": "4d013517ba5a35534b309d7a3442c7ff0bfbb78b22582ff83edd061c0943cef4",
+   "tar_bytes": 1240688640,
+   "tar_sha256": "1c0b2e345d04eb50ae9872dd8356cc99e544859f3cae9ef0e471c2d42c154bba",
+   "members": 6717,
+   "stage": "data"
+  },
+  {
+   "file": "chunk-06-data.tar.zst",
+   "size": 338824435,
+   "sha256": "89b4f7d6a2b57313e2f7cfa29d99607db360393e6c92e8bd4708b9680b5a5788",
+   "tar_bytes": 1240657920,
+   "tar_sha256": "72e3275cbb97bb9bf1d1ca30788e58350f32d5e0677875fd419aab0c75aec256",
+   "members": 6717,
+   "stage": "data"
+  },
+  {
+   "file": "chunk-07-data.tar.zst",
+   "size": 341558531,
+   "sha256": "f5d9fbbcee0880d0be3327f0e038ff11cb7860580e91f5fd21c3e0be8aad043a",
+   "tar_bytes": 1240637440,
+   "tar_sha256": "02035b5cbc3d9ddbd13539ccc9c3b59dddfffe80659b4406f3ed779be9345668",
+   "members": 6718,
+   "stage": "data"
+  },
+  {
+   "file": "chunk-08-data.tar.zst",
+   "size": 454215233,
+   "sha256": "64bd89c0132d62b7509b8915196ea1f70ba58f482a069de428770eefb9f530cf",
+   "tar_bytes": 1240606720,
+   "tar_sha256": "d37a055a6ebcc3e05d88d5e07ad515d40edcc73d79c232140d24d0ff85a086fc",
+   "members": 6718,
+   "stage": "data"
+  },
+  {
+   "file": "chunk-09-data.tar.zst",
+   "size": 505983741,
+   "sha256": "083c122d363e59624ff3c30b89e6591a93ca9fb1874224581d92883235611ce1",
+   "tar_bytes": 1306920960,
+   "tar_sha256": "126735280ac110d5ef33ecb124aaa8e73c2ebea46d1bae2e26f8d66452481676",
+   "members": 50529,
+   "stage": "data"
+  },
+  {
+   "file": "chunk-10-data.tar.zst",
+   "size": 469196961,
+   "sha256": "5d4bf61224b4414d87280ab1b8363b7bd827d422faff30db933abf7542cb3187",
+   "tar_bytes": 1240668160,
+   "tar_sha256": "d7ede5eb5d7c50b1da22898d50b7cacc90b21971ebe82b249856ff8f2206e1f2",
+   "members": 6716,
+   "stage": "data"
+  },
+  {
+   "file": "chunk-11-data.tar.zst",
+   "size": 505564522,
+   "sha256": "bc4dffcd2d0abb817080194d7025181c0e60868cb112fc820823b41d29d5d984",
+   "tar_bytes": 1240627200,
+   "tar_sha256": "2abdd77af4644681bc8fa85a3e9116ded189fe79300fac31f1a7c59c8d3bba96",
+   "members": 6716,
+   "stage": "data"
+  },
+  {
+   "file": "chunk-12-data.tar.zst",
+   "size": 389261943,
+   "sha256": "678bfcf3cbde9f67e5d96e76a02017d9ae1d1bc35833d8a22a87738737d115d6",
+   "tar_bytes": 1240586240,
+   "tar_sha256": "ea546b43f2620ef7fdc315a87e8f8fdcc5a2a61ebf413ab03e575f054391a330",
+   "members": 6718,
+   "stage": "data"
+  },
+  {
+   "file": "chunk-13-data.tar.zst",
+   "size": 350358164,
+   "sha256": "74cf50378225382e05da27d2efbbaffeb3d9158996fec1806212a075f4f616c8",
+   "tar_bytes": 1240627200,
+   "tar_sha256": "f6d93af608c5bfdb70542b4b732cfe47d80fee475f119116f023e035ed7c24b9",
+   "members": 6718,
+   "stage": "data"
+  },
+  {
+   "file": "chunk-14-data.tar.zst",
+   "size": 355945551,
+   "sha256": "d1f459534b0a0dab6f93c8479d3364fd4ccb0933fd5ee3a822358198c5b0fa34",
+   "tar_bytes": 1240637440,
+   "tar_sha256": "5b5286ae27b512eaef98f2df07eefa12dfdd99cc1ea4e2b0da87448818a07047",
+   "members": 6718,
+   "stage": "data"
+  },
+  {
+   "file": "chunk-15-data.tar.zst",
+   "size": 456075011,
+   "sha256": "379dc31ef8d1173cc9fe6ad912cb20ac3e4dc3f084d528372cdb1af04b7215d8",
+   "tar_bytes": 1240606720,
+   "tar_sha256": "dc65b4628bcbaec59c5ac362cb6286a7517da1e9eebf9d05fc56c886245fa6b5",
+   "members": 6718,
+   "stage": "data"
+  },
+  {
+   "file": "chunk-16-data.tar.zst",
+   "size": 405865609,
+   "sha256": "21212e1b2005d32e544199add6d5da0413844015a713667ce2d1846ea8e1090c",
+   "tar_bytes": 1240657920,
+   "tar_sha256": "089a73eeef281dedeae35bd929d31bd0700a7f7a80bf67166b5f0d15ab2e1084",
+   "members": 6718,
+   "stage": "data"
+  },
+  {
+   "file": "chunk-17-links.tar.zst",
+   "size": 154,
+   "sha256": "43f5cb4115e55c465fef2d51366ef94745f65afe23ecaf9559fdb9cfc49b1472",
+   "tar_bytes": 10240,
+   "tar_sha256": "e8a1b21a84b274ad4cce896d11efe048ef5f51ae2e314569aa77bb39bf7c4c7a",
+   "members": 4,
+   "stage": "links"
+  }
+ ]
+}

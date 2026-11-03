@@ -1,0 +1,24 @@
+{
+ "run": "franzen-ducks-q8genp",
+ "serving_setup_sha256": "6a3135219a9d02b88cd13f54afa97131703024e60b1f166f65c2296c466bbfb2",
+ "bf16c_sha256": "35b90275407de8ada1e6d9ad1a5d8381d609330314db4840ffd1f7e9f8bfadbe",
+ "seeds": [
+  "compile-seed.tar",
+  "pyc-seed.tar"
+ ],
+ "seed_sha256": {
+  "compile-seed.tar": "b73dad7e3e09dbc0e3e72580d87dcd1114d2fae9b92c2ce1b881dd5e8a754fa3",
+  "pyc-seed.tar": "66549cbb8530d084642b1829936de0e1ac2386652d098288bfe17a652c779cac"
+ },
+ "carried": [
+  "pyc-seed.tar"
+ ],
+ "compile_files": 24732,
+ "libraries": [
+  "compile/taaf_marlin/taaf_marlin_silu-71c55aa33161/taaf_marlin_silu_71c55aa33161.so",
+  "compile/taaf_marlin/taaf_marlin_sum-58c14937d18d/taaf_marlin_sum_58c14937d18d.so",
+  "compile/taaf_marlin/taaf_marlin_sum_i8-1b47f1bb5f15/taaf_marlin_sum_i8_1b47f1bb5f15.so",
+  "compile/triton/MIH4X24CEAJDWYGXCZ4EKW6DTWSUG2ZBSBPV7NGI62HAUKJ7F7BQ/cuda_utils.cpython-312-x86_64-linux-gnu.so"
+ ],
+ "pyc_files": 7809
+}

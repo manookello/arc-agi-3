@@ -1,0 +1,566 @@
+{
+ "amd64_manifest_digest": "sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
+ "built_at_utc": "2026-09-26T08:13:49+00:00",
+ "built_on": {
+  "kaggle_kernel_run_type": "Batch",
+  "python": "3.12.13"
+ },
+ "config_digest": "sha256:d076d77d8dade699041dbcb6bb989a058e51b532e6367f13f80b5a4e63ee5c53",
+ "cpu_smoke": {
+  "cutlass_dsl_import": {
+   "file": "/tmp/vllm-0.30.0-runtime/usr/local/lib/python3.12/dist-packages/nvidia_cutlass_dsl/dsl_packages/cutlass/__init__.py"
+  },
+  "dists": {
+   "compressed-tensors": {
+    "location": "/tmp/vllm-0.30.0-runtime/usr/local/lib/python3.12/dist-packages",
+    "version": "0.17.0"
+   },
+   "fastapi": {
+    "location": "/tmp/vllm-0.30.0-runtime/usr/local/lib/python3.12/dist-packages",
+    "version": "0.136.3"
+   },
+   "flashinfer-cubin": {
+    "location": "/tmp/vllm-0.30.0-runtime/usr/local/lib/python3.12/dist-packages",
+    "version": "0.6.18.post1"
+   },
+   "flashinfer-jit-cache": {
+    "location": "/tmp/vllm-0.30.0-runtime/usr/local/lib/python3.12/dist-packages",
+    "version": "0.6.18.post1+cu130"
+   },
+   "flashinfer-python": {
+    "location": "/tmp/vllm-0.30.0-runtime/usr/local/lib/python3.12/dist-packages",
+    "version": "0.6.18.post1"
+   },
+   "humming-kernels": {
+    "location": "/tmp/vllm-0.30.0-runtime/usr/local/lib/python3.12/dist-packages",
+    "version": "0.1.12"
+   },
+   "numpy": {
+    "location": "/tmp/vllm-0.30.0-runtime/usr/local/lib/python3.12/dist-packages",
+    "version": "2.3.5"
+   },
+   "nvidia-cutlass-dsl": {
+    "location": "/tmp/vllm-0.30.0-runtime/usr/local/lib/python3.12/dist-packages",
+    "version": "4.7.1"
+   },
+   "nvidia-nccl-cu13": {
+    "location": "/tmp/vllm-0.30.0-runtime/usr/local/lib/python3.12/dist-packages",
+    "version": "2.30.7"
+   },
+   "openai": {
+    "location": "/tmp/vllm-0.30.0-runtime/usr/local/lib/python3.12/dist-packages",
+    "version": "3.16.2"
+   },
+   "pydantic": {
+    "location": "/tmp/vllm-0.30.0-runtime/usr/local/lib/python3.12/dist-packages",
+    "version": "2.13.5"
+   },
+   "safetensors": {
+    "location": "/tmp/vllm-0.30.0-runtime/usr/local/lib/python3.12/dist-packages",
+    "version": "0.8.0"
+   },
+   "tokenizers": {
+    "location": "/tmp/vllm-0.30.0-runtime/usr/local/lib/python3.12/dist-packages",
+    "version": "0.23.2"
+   },
+   "torch": {
+    "location": "/tmp/vllm-0.30.0-runtime/usr/local/lib/python3.12/dist-packages",
+    "version": "2.13.0+cu130"
+   },
+   "transformers": {
+    "location": "/tmp/vllm-0.30.0-runtime/usr/local/lib/python3.12/dist-packages",
+    "version": "5.17.0"
+   },
+   "triton": {
+    "location": "/tmp/vllm-0.30.0-runtime/usr/local/lib/python3.12/dist-packages",
+    "version": "3.7.1"
+   },
+   "vllm": {
+    "location": "/tmp/vllm-0.30.0-runtime/usr/local/lib/python3.12/dist-packages",
+    "version": "0.30.0"
+   },
+   "xgrammar": {
+    "location": "/tmp/vllm-0.30.0-runtime/usr/local/lib/python3.12/dist-packages",
+    "version": "0.2.7"
+   }
+  },
+  "executable": "/usr/bin/python3",
+  "flashinfer": {
+   "file": "/tmp/vllm-0.30.0-runtime/usr/local/lib/python3.12/dist-packages/flashinfer/__init__.py",
+   "version": "0.6.18.post1"
+  },
+  "flashinfer_jit_cache": {
+   "root": "/tmp/vllm-0.30.0-runtime/usr/local/lib/python3.12/dist-packages/flashinfer_jit_cache",
+   "sm120_named": 12,
+   "so_files": 906
+  },
+  "imported_outside_runtime": [],
+  "modelopt_source": {
+   "FP8_BLOCK_SCALES_alias": true,
+   "ModelOptMixedPrecisionConfig": true
+  },
+  "python": "3.12.13",
+  "quant_methods": {
+   "modelopt": true,
+   "modelopt_fp4": true,
+   "modelopt_mixed": true
+  },
+  "qwen4_exp_import": {
+   "file": "/tmp/vllm-0.30.0-runtime/usr/local/lib/python3.12/dist-packages/vllm/models/qwen4_exp/__init__.py"
+  },
+  "registry": {
+   "Qwen4ExpForCausalLM": true,
+   "Qwen4ExpForConditionalGeneration": true,
+   "Qwen4ExpMTP": true
+  },
+  "torch": {
+   "cuda": "13.0",
+   "file": "/tmp/vllm-0.30.0-runtime/usr/local/lib/python3.12/dist-packages/torch/__init__.py",
+   "version": "2.13.0+cu130"
+  },
+  "vllm": {
+   "file": "/tmp/vllm-0.30.0-runtime/usr/local/lib/python3.12/dist-packages/vllm/__init__.py",
+   "version": "0.30.0"
+  },
+  "vllm_envs": {
+   "VLLM_PLE_CPU_OFFLOAD": true
+  }
+ },
+ "cuda_dev_files_found": {
+  "cuda_runtime_api.h": [
+   "usr/local/cuda-13.0/targets/x86_64-linux/include/cuda_runtime_api.h",
+   "usr/local/lib/python3.12/dist-packages/nvidia/cu13/include/cuda_runtime_api.h",
+   "usr/local/lib/python3.12/dist-packages/tokenspeed_triton/backends/nvidia/include/cuda_runtime_api.h",
+   "usr/local/lib/python3.12/dist-packages/triton/backends/nvidia/include/cuda_runtime_api.h"
+  ],
+  "dangling_before_fixups": [],
+  "libcudart": [
+   "usr/local/cuda-13.0/targets/x86_64-linux/lib/libcudart.so",
+   "usr/local/cuda-13.0/targets/x86_64-linux/lib/libcudart.so.13",
+   "usr/local/cuda-13.0/targets/x86_64-linux/lib/libcudart.so.13.0.96",
+   "usr/local/cuda-13.0/targets/x86_64-linux/lib/libcudart_static.a",
+   "usr/local/lib/python3.12/dist-packages/nvidia/cu13/lib/libcudart.so.13",
+   "usr/local/lib/python3.12/dist-packages/nvidia/cu13/lib/libcudart_static.a",
+   "usr/local/lib/python3.12/dist-packages/pynvvideocodec./libcudart-c64a25f3.so.12.3.101",
+   "usr/local/lib/python3.12/dist-packages/torchvision.libs/libcudart.faf08d9a.so.13"
+  ]
+ },
+ "extract_seconds_cpu": 376.6,
+ "extracted_bytes": 19760729807,
+ "fixups": [],
+ "gates": {
+  "cutlass_dsl_imports": true,
+  "flashinfer_jit_cache_present": true,
+  "fp8_block_scales_alias": true,
+  "imports_resolve_inside_runtime": true,
+  "jit_cudart_runtime_13000": true,
+  "jit_link_lcudart_ok": true,
+  "jit_nvcc_compile_ok": true,
+  "modelopt_mixed_available": true,
+  "ninja_gcc_gxx_on_path": true,
+  "nvcc_release_13_0": true,
+  "ple_cpu_offload_default_on": true,
+  "qwen4exp_mtp_registered": true,
+  "qwen4exp_registered": true,
+  "required_paths_present": true,
+  "torch_cuda_13_0": true,
+  "vllm_is_0_30_0": true
+ },
+ "image": "vllm/vllm-openai:v0.30.0",
+ "index_digest": "sha256:8a69ffad015f138d7170c4ddc429e230a3bc1c1719f67e14324749df200a4b90",
+ "index_digest_at_build": "sha256:8a69ffad015f138d7170c4ddc429e230a3bc1c1719f67e14324749df200a4b90",
+ "jit_probe": {
+  "compile": {
+   "returncode": 0,
+   "stderr": ""
+  },
+  "cuda_runtime_version": "13000",
+  "g++": "/usr/bin/g++",
+  "gcc": "/usr/bin/gcc",
+  "link": {
+   "returncode": 0,
+   "stderr": ""
+  },
+  "ninja": "/tmp/vllm-0.30.0-runtime/usr/local/bin/ninja"
+ },
+ "layout": {
+  "cuda_home": "usr/local/cuda-13.0",
+  "cuda_lib": "usr/local/cuda-13.0/targets/x86_64-linux/lib",
+  "nvcc": "usr/local/cuda-13.0/bin/nvcc",
+  "pth_contents": {
+   "distutils-precedence.pth": "import os; var = 'SETUPTOOLS_USE_DISTUTILS'; enabled = os.environ.get(var, 'local') == 'local'; enabled and __import__('_distutils_hack').add_shim(); \n",
+   "nvidia_cutlass_dsl_packages.pth": "import sys, os, nvidia_cutlass_dsl; sys.path.insert(0, os.path.join(nvidia_cutlass_dsl.__path__[0], 'dsl_packages'))"
+  },
+  "pth_files": [
+   "distutils-precedence.pth",
+   "nvidia_cutlass_dsl_packages.pth"
+  ],
+  "pythonpath_prepend": [
+   "usr/local/lib/python3.12/dist-packages/nvidia_cutlass_dsl/dsl_packages"
+  ],
+  "site_packages": "usr/local/lib/python3.12/dist-packages"
+ },
+ "nvcc_version": "nvcc: NVIDIA (R) Cuda compiler driver\nCopyright (c) 2005-2025 NVIDIA Corporation\nBuilt on Wed_Aug_20_01:58:59_PM_PDT_2025\nCuda compilation tools, release 13.0, V13.0.88\nBuild cuda_13.0.r13.0/compiler.36424714_0",
+ "schema": "vllm-runtime-layers/1",
+ "selected_compressed_bytes": 8073827054,
+ "selected_layers": [
+  {
+   "created_by_sha256": "5670e4c6ad62b3fd6e62fcda26ce8a4dd3489cfef4818dece2cbae88e712dc7a",
+   "diff_id": "sha256:b5c4de646bbad7dd50f917376023047d99ff9a1e806943dd86799e933b6a6294",
+   "digest": "sha256:0b3b5bd928240da4156c41fcfb400c1f4f8674acd2faee0413ab5a032dfb5f76",
+   "file": "layer-02-0b3b5bd92824.tar.gz.blob",
+   "index": 2,
+   "members": 95,
+   "sha256": "0b3b5bd928240da4156c41fcfb400c1f4f8674acd2faee0413ab5a032dfb5f76",
+   "size": 105166716,
+   "what": "apt (base): cuda-cudart-13-0 runtime, cuda-compat-13-0",
+   "whiteouts": []
+  },
+  {
+   "created_by_sha256": "ef83667d3d3c8f4082a64cbc6650288125177a03afb8874ace19b1b27af5f7ca",
+   "diff_id": "sha256:4db05c0f6741f29459eda0789ee9f7f6eb5be29f063d3bf284f1372bd3fd1b8d",
+   "digest": "sha256:1c8ea55558c7cdc4cbc0ca8dfef8425d1d94fb52adc76105a5fbb469cf92b7b9",
+   "file": "layer-08-1c8ea55558c7.tar.gz.blob",
+   "index": 8,
+   "members": 6874,
+   "sha256": "1c8ea55558c7cdc4cbc0ca8dfef8425d1d94fb52adc76105a5fbb469cf92b7b9",
+   "size": 1453065768,
+   "what": "apt: cuda-nvcc, cudart, nvrtc(-dev), cuobjdump, curand-dev, cublas-dev 13.0, numactl",
+   "whiteouts": [
+    {
+     "kind": "opaque",
+     "path": "etc/perl"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/include/c++"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/include/x86_64-linux-gnu/c++"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/lib/bfd-plugins"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/lib/compat-ld"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/lib/gcc"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/lib/gold-ld"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/lib/pkgconfig"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/lib/x86_64-linux-gnu/bfd-plugins"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/lib/x86_64-linux-gnu/gprofng"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/lib/x86_64-linux-gnu/ldscripts"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/lib/x86_64-linux-gnu/perl"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/libexec/gcc"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/local/cuda-13.0/bin"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/local/cuda-13.0/nvvm"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/local/cuda-13.0/src"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/local/cuda-13.0/targets/x86_64-linux/include"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/local/cuda-13.0/targets/x86_64-linux/lib/cmake"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/local/cuda-13.0/targets/x86_64-linux/lib/stubs"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/bug/binutils"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/build-essential"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/doc/binutils"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/doc/binutils-common"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/doc/build-essential"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/doc/bzip2"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/doc/cpp-x86-64-linux-gnu"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/doc/cuda-cccl-13-0"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/doc/cuda-crt-13-0"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/doc/cuda-cudart-dev-13-0"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/doc/cuda-culibos-dev-13-0"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/doc/cuda-cuobjdump-13-0"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/doc/cuda-driver-dev-13-0"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/doc/cuda-nvcc-13-0"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/doc/cuda-nvrtc-13-0"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/doc/cuda-nvrtc-dev-13-0"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/doc/dpkg/spec"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/doc/dpkg-dev"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/doc/gcc-13-base"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/doc/libctf-nobfd0"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/doc/libcublas-13-0"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/doc/libcublas-dev-13-0"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/doc/libcurand-13-0"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/doc/libcurand-dev-13-0"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/doc/libdpkg-perl"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/doc/libgdbm-compat4t64"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/doc/libgdbm6t64"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/doc/libisl23"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/doc/libjansson4"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/doc/libmpc3"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/doc/libmpfr6"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/doc/libnuma-dev"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/doc/libnvptxcompiler-13-0"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/doc/libnvvm-13-0"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/doc/libperl5.38t64"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/doc/libsframe1"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/doc/lto-disabled-list"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/doc/make"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/doc/numactl"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/doc/patch"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/doc/perl-modules-5.38"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/doc/xz-utils"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/lto-disabled-list"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/perl"
+    },
+    {
+     "kind": "opaque",
+     "path": "usr/share/perl5/Dpkg"
+    }
+   ]
+  },
+  {
+   "created_by_sha256": "834cf82c43dceaee44d05524d76fcc3ebca6ade1aee34bf4e5219a5221d5676c",
+   "diff_id": "sha256:c6f2b9a8b969aa1b830e033f87a857896cb5acaf74cb00614984f079966bcc43",
+   "digest": "sha256:d4819562c6f5bf63bd3f6360b7e811a2e3684500666cb52fac944845fad44450",
+   "file": "layer-18-d4819562c6f5.tar.gz.blob",
+   "index": 18,
+   "members": 138115,
+   "sha256": "d4819562c6f5bf63bd3f6360b7e811a2e3684500666cb52fac944845fad44450",
+   "size": 5113006184,
+   "what": "uv pip: requirements/cuda.txt (torch cu130, flashinfer, triton, ...)",
+   "whiteouts": [
+    {
+     "kind": "whiteout",
+     "path": "tmp/common.txt"
+    },
+    {
+     "kind": "whiteout",
+     "path": "tmp/requirements-cuda.txt"
+    }
+   ]
+  },
+  {
+   "created_by_sha256": "9713dd24abdca1863b3c7cdd1349a77281c8d07af56cf5018721482c5c3524dc",
+   "diff_id": "sha256:7b95ad1d5323643257d6d97b1ec755aaaafe67e0d8cb9a625e401c0ca65e3623",
+   "digest": "sha256:72a6c87f05fc584624468463a7f44162902fa52072f4cb15685bbbe29cdb53a2",
+   "file": "layer-19-72a6c87f05fc.tar.gz.blob",
+   "index": 19,
+   "members": 1830,
+   "sha256": "72a6c87f05fc584624468463a7f44162902fa52072f4cb15685bbbe29cdb53a2",
+   "size": 1016496432,
+   "what": "uv pip: flashinfer-jit-cache (cu130)",
+   "whiteouts": []
+  },
+  {
+   "created_by_sha256": "7502b8e321f3825c266a00e127ed8e12edf9dd426517cd5bea374828c3365f80",
+   "diff_id": "sha256:326021465d947cd15f28d0e6b323f53ac91621e629ffc94908118662b00e5e13",
+   "digest": "sha256:08725c661696ad9eb516a23bf7561d40d7120c260f9e72ec38fe4af68502016c",
+   "file": "layer-22-08725c661696.tar.gz.blob",
+   "index": 22,
+   "members": 8329,
+   "sha256": "08725c661696ad9eb516a23bf7561d40d7120c260f9e72ec38fe4af68502016c",
+   "size": 61741903,
+   "what": "uv pip: accelerate, modelscope, timm, runai-model-streamer",
+   "whiteouts": []
+  },
+  {
+   "created_by_sha256": "0b48070aee30bb816ff3cade1ee424fbcb42fcad9f57f6c91322bff1be29f7be",
+   "diff_id": "sha256:338575a99af38b9c75fd630e410e6bb5ec3731fef8bcfe7cb517d47b7c4bccce",
+   "digest": "sha256:573620a6ecbf2c45d03db06218908b2f4582fc98e63b7e25e25e326e809cbcb5",
+   "file": "layer-25-573620a6ecbf.tar.gz.blob",
+   "index": 25,
+   "members": 5624,
+   "sha256": "573620a6ecbf2c45d03db06218908b2f4582fc98e63b7e25e25e326e809cbcb5",
+   "size": 309870272,
+   "what": "uv pip: vllm 0.30.0 wheel",
+   "whiteouts": []
+  },
+  {
+   "created_by_sha256": "cf6038a74d59a2a2606ff8bcb50e8026bec478c7d485db0cacfbc1ac9eaaffc6",
+   "diff_id": "sha256:8bfda261631239fd65ff99980f96050267d7295db4b5c2a2a131a8dc7790bccb",
+   "digest": "sha256:64f463222af78aeb1f4fbc6b61139d6b86d67763aba2e420b8dd8e2f59a933db",
+   "file": "layer-28-64f463222af7.tar.gz.blob",
+   "index": 28,
+   "members": 61,
+   "sha256": "64f463222af78aeb1f4fbc6b61139d6b86d67763aba2e420b8dd8e2f59a933db",
+   "size": 14479779,
+   "what": "uv pip: ep_kernels wheels",
+   "whiteouts": []
+  }
+ ],
+ "tar_excludes": [
+  "--exclude=*/__pycache__",
+  "--exclude=*/__pycache__/*",
+  "--exclude=*.pyc",
+  "--exclude=*.pyo",
+  "--exclude=.wh.*",
+  "--exclude=*/.wh.*"
+ ]
+}

@@ -1,0 +1,15 @@
+{
+ "kind": "int6",
+ "rows": 320001536,
+ "width": 160,
+ "first": 106667178,
+ "end": 213334357,
+ "index": 1,
+ "count": 3,
+ "fingerprint": "5547d7d429fcc92fc9a6dca3cdaf160cc4932032d23beefb34746427b18c38b3",
+ "df11_checked": 22,
+ "df11_probes": 22,
+ "size": 13013461374,
+ "probes": 174,
+ "source_sha256": "9c790b0ea259be624e0c56e61b462f503cb32d6e528cb84c6a18e4b07bf51b1f"
+}
